@@ -1,0 +1,52 @@
+"""Client for the perception service; needs only numpy + stdlib (works in the gz and MoveIt images).
+
+    from autodemo_perception.client import segment     # or copy this file
+    dets = segment(rgb, {"plate": ["beige plate", "plate"]})   # {obj: {"mask": HxW bool, "score", "box", ...}}
+"""
+import base64
+import io
+import json
+import urllib.request
+
+import numpy as np
+
+URL = "http://127.0.0.1:47200"
+
+
+def _post(path, obj, url, timeout):
+    req = urllib.request.Request(url + path, json.dumps(obj).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def segment(rgb, prompts=None, url=URL, timeout=60):
+    buf = io.BytesIO()
+    np.save(buf, np.ascontiguousarray(rgb, dtype=np.uint8))
+    req = {"rgb_npy_b64": base64.b64encode(buf.getvalue()).decode()}
+    if prompts:
+        req["prompts"] = prompts
+    res = _post("/segment", req, url, timeout)
+    if "error" in res:
+        raise RuntimeError(res["error"])
+    out = {}
+    for o, d in res["objects"].items():
+        h, w = d.pop("shape")
+        bits = np.frombuffer(base64.b64decode(d.pop("mask_npy_b64")), np.uint8)
+        d["mask"] = np.unpackbits(bits)[: h * w].reshape(h, w).astype(bool)
+        out[o] = d
+    return out
+
+
+def segment_capture(capture_dir, out_dir, cams=None, prompts=None, url=URL, timeout=120):
+    """Paths as the service container sees them (/demo = gz_mujoco_demo)."""
+    req = {"capture_dir": capture_dir, "out_dir": out_dir}
+    if cams:
+        req["cams"] = cams
+    if prompts:
+        req["prompts"] = prompts
+    return _post("/segment_capture", req, url, timeout)
+
+
+def health(url=URL, timeout=5):
+    with urllib.request.urlopen(url + "/health", timeout=timeout) as r:
+        return json.loads(r.read())
