@@ -164,8 +164,9 @@ def write_obj(path, v, fc):
 
 
 class Gen:
-    def __init__(self, out):
+    def __init__(self, out, wrist_seg=False):
         self.out = out
+        self.wrist_seg = wrist_seg      # scorer-only segmentation cameras on the wrist cams too
         self.rig = pk.Rig(str(DESC / "urdf" / "bimanual_rig.urdf"))
         self.cams = yaml.safe_load((DESC / "cameras.yaml").read_text())["cameras"]
         self.T0 = self.rig.fk()
@@ -219,7 +220,7 @@ class Gen:
           <iyy>{I[1, 1]:.9g}</iyy><iyz>{I[1, 2]:.9g}</iyz><izz>{I[2, 2]:.9g}</izz></inertia>
       </inertial>"""
 
-    def camera_sensors(self, cam, T_parent_depth, scene=False):
+    def camera_sensors(self, cam, T_parent_depth, scene=False, seg=None):
         """colour + depth (+ segmentation) sensors on a camera's optical frame."""
         c = self.cams[cam]
         P = pose(T_parent_depth @ R_OPT_GZ)
@@ -251,7 +252,7 @@ class Gen:
           {cam_el(dep, 'R_FLOAT32', f'''
             <depth_camera><clip><near>{dep['near']}</near><far>{dep['far']}</far></clip></depth_camera>''')}
         </sensor>""")
-        if scene:   # ground-truth labels, co-located with the colour camera; SCORERS only
+        if scene if seg is None else seg:   # ground-truth labels, co-located with the colour camera; SCORERS only
             out.append(f"""
         <sensor name="{cam}_segmentation" type="segmentation"><pose>{P}</pose>
           <update_rate>{c['rate']}</update_rate><always_on>true</always_on>
@@ -299,7 +300,7 @@ class Gen:
                         frames.append(f"""
     <frame name="{n}" attached_to="{b}"><pose relative_to="{b}">{pose(Tb)}</pose></frame>""")
                     if n.endswith("_depth") and n[:-6] in self.cams:
-                        sensors += self.camera_sensors(n[:-6], Tb)
+                        sensors += self.camera_sensors(n[:-6], Tb, seg=self.wrist_seg)
                 parts.append(f"""
     <joint name="{j['name']}" type="{j['type']}">
       <pose relative_to="{parent}">{pose(Tj)}</pose>
@@ -348,7 +349,7 @@ class Gen:
         <collision name="{name}"><pose>{pose(origin_of(c))}</pose><geometry><box><size>{f(*box_size(c))}</size></box></geometry></collision>""")
         return "".join(out)
 
-    def world(self, name=WORLD, objects=""):
+    def world(self, name=WORLD, objects="", light_scale=1.0):
         T0 = self.T0
         stands = "".join(f"""
       <link name="{a}_stand"><pose>{pose(T0[f'{a}_stand'])}</pose>{self.static_blocks(f'{a}_stand', [('stand', (0.12, 0.12, 0.13))], LABELS['bench'])}
@@ -359,11 +360,13 @@ class Gen:
         Tcl = np.linalg.inv(T0[f"{cam}_depth"]) @ T0[f"{cam}_link"]
         # Directional lights only: point lights render a white screen-space square in
         # every headless ogre2 camera image (seen with this Kura build).
-        lights = """
+        fill = f(*(light_scale * np.array([0.35, 0.35, 0.34])))
+        room = f(*(light_scale * np.array([0.45, 0.45, 0.45])))
+        lights = f"""
     <light type="directional" name="lightbox_fill">
       <cast_shadows>false</cast_shadows>
       <pose>-1 0 1 0 0 0</pose>
-      <diffuse>0.35 0.35 0.34 1</diffuse><specular>0.05 0.05 0.05 1</specular>
+      <diffuse>{fill} 1</diffuse><specular>0.05 0.05 0.05 1</specular>
       <direction>1 0 -0.35</direction>
     </light>"""
         return f"""<?xml version="1.0"?>
@@ -400,7 +403,7 @@ class Gen:
     <light type="directional" name="room">
       <cast_shadows>true</cast_shadows>
       <pose>-1 0 3 0 0 0</pose>
-      <diffuse>0.45 0.45 0.45 1</diffuse><specular>0.1 0.1 0.1 1</specular>
+      <diffuse>{room} 1</diffuse><specular>0.1 0.1 0.1 1</specular>
       <direction>0.25 0.1 -1</direction>
     </light>{lights}
 
@@ -491,24 +494,37 @@ def main():
     ap.add_argument("--scene", choices=("rig", "table_clean"), default="rig")
     ap.add_argument("--out", default=str(ROOT / "models" / NAME))
     ap.add_argument("--world", default="")
+    ap.add_argument("--wrist-seg", action="store_true",
+                    help="scorer-only segmentation cameras on the wrist cameras too (task 5 scoring)")
+    ap.add_argument("--jitter", type=int, default=-1,
+                    help="table_clean: seed for small random object pose (+-2 cm, +-10 deg) and light (x0.85-1.15) changes")
     a = ap.parse_args()
     world_name = WORLD if a.scene == "rig" else f"{WORLD.split('_')[0]}_{a.scene}"
     world_path = a.world or str(ROOT / "worlds" / f"{world_name}.sdf")
     out = pathlib.Path(a.out)
     if (out / "meshes").exists():
         shutil.rmtree(out / "meshes")
-    g = Gen(out)
+    g = Gen(out, a.wrist_seg)
     g.model()
-    objects = ""
+    objects, light_scale = "", 1.0
+    rng = np.random.default_rng(a.jitter) if a.jitter >= 0 else None
+    if rng is not None:
+        light_scale = float(rng.uniform(0.85, 1.15))
     if a.scene == "table_clean":
         for n, (x, y, z, yaw) in TABLE_CLEAN.items():
+            if rng is not None:
+                x, y = x + rng.uniform(-0.02, 0.02), y + rng.uniform(-0.02, 0.02)
+                yaw += rng.uniform(-10, 10)
+                print(f"jitter {n}: x {x:.4f} y {y:.4f} yaw {yaw:.1f} deg")
             object_model(n, out.parent)
             objects += f"""
     <include>
       <uri>model://table_{n}</uri><name>{n}</name>
       <pose>{f(x, y, z)} 0 0 {math.radians(yaw):.9g}</pose>
     </include>"""
-    pathlib.Path(world_path).write_text(g.world(world_name, objects))
+    if rng is not None:
+        print(f"jitter light scale {light_scale:.3f}")
+    pathlib.Path(world_path).write_text(g.world(world_name, objects, light_scale))
     print(f"Wrote {out / 'model.sdf'} and {world_path}")
 
 
