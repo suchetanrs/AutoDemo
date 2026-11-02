@@ -153,7 +153,7 @@ def model(name):
 
 # ---------------------------------------------------------------- grasps (object frame, = task 4)
 def object_grasps(name):
-    """Task 4's grasp candidates in the object frame (scripts/table_clean_gt.py Planner.rim_grasps),
+    """Task 4's grasp candidates in the object frame (scripts/pick_planner.py Planner.rim_grasps),
     in its preference order: [(label, T_obj_tcp 4x4, outward normal n (obj frame))].
     The bowl is symmetric: its candidates are given at azimuths 0..345 (15 deg); bowl_front_grasp()
     gives the one facing the robot exactly."""
