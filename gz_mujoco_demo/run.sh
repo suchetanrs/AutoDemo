@@ -187,7 +187,7 @@ fi
 
 # ---- Task 5: text-prompted segmentation (perception image, own container) ----
 SEG_IMAGE=autodemo-perception:latest
-SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+clip-l
+SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+siglip
 [[ "$MODE" == seg-* ]] && mkdir -p perception/.cache
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -224,10 +224,10 @@ if [[ "$MODE" == seg-test ]]; then
   CAPS=()
   for i in $(seq 1 "${SEG_RUNS:-3}"); do
     J=""; [[ $i -gt 1 ]] && J=$((i + ${SEG_SEED:-0}))
-    echo "== capture run$i (jitter seed: ${J:-none})"
-    seg_capture $OUT/captures/run$i "$J" > $OUT/capture_run$i.log 2>&1 || { cat $OUT/capture_run$i.log; echo "FAIL capture run$i"; exit 1; }
-    tail -n 5 $OUT/capture_run$i.log
-    CAPS+=(/demo/$OUT/captures/run$i)
+    echo "== capture cap$i (jitter seed: ${J:-none})"
+    seg_capture $OUT/captures/cap$i "$J" > $OUT/capture_cap$i.log 2>&1 || { cat $OUT/capture_cap$i.log; echo "FAIL capture cap$i"; exit 1; }
+    tail -n 5 $OUT/capture_cap$i.log
+    CAPS+=(/demo/$OUT/captures/cap$i)
   done
   RC=0
   timeout "${SEG_TEST_TIMEOUT:-3600}" docker run "${SEG_ARGS[@]}" $SEG_IMAGE \
@@ -235,11 +235,11 @@ if [[ "$MODE" == seg-test ]]; then
     --models "${SEG_MODELS:-$SEG_MODEL_DEFAULT}" || RC=$?
   cp $OUT/eval/summary.txt $OUT/eval/results.json $OUT/ 2>/dev/null || true
   if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
-    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/results.json $OUT/capture_run*.log "$SIM_METRICS_DIR"/
+    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/results.json $OUT/capture_cap*.log "$SIM_METRICS_DIR"/
   fi
   if [[ -n "${SIM_DATA_DIR:-}" ]]; then
     M="${SEG_MODELS:-$SEG_MODEL_DEFAULT}"; M=${M%%,*}
-    for d in $OUT/eval/$M/run*/*/; do
+    for d in $OUT/eval/$M/cap*/*/; do
       r=$(basename "$(dirname "$d")"); c=$(basename "$d"); mkdir -p "$SIM_DATA_DIR/$r"
       cp "$d/scored.png" "$SIM_DATA_DIR/$r/${c}_scored.png" 2>/dev/null || cp "$d/overlay.png" "$SIM_DATA_DIR/$r/${c}_overlay.png"
     done
