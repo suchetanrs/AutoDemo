@@ -18,7 +18,8 @@ Layout (what perception reads):
 Scorer only (--gt, never read by the perception pipeline):
   DIR/gt/<cam>_labels.png    semantic labels (uint8, gen_piperx_rig.LABELS) from the
                              co-located segmentation camera, when the world has one
-No object poses are read or written.
+  DIR/gt/object_poses.json   world poses of the objects at the capture stamp (task 6 scorer)
+No object poses are read or written outside DIR/gt/.
 """
 import argparse
 import json
@@ -31,6 +32,7 @@ import numpy as np
 from gz.msgs.boolean_pb2 import Boolean
 from gz.msgs.camera_info_pb2 import CameraInfo
 from gz.msgs.image_pb2 import Image
+from gz.msgs.pose_v_pb2 import Pose_V
 from gz.msgs.stringmsg_pb2 import StringMsg
 from gz.msgs.world_control_pb2 import WorldControl
 from gz.transport import Node
@@ -48,7 +50,7 @@ class Capture:
     def __init__(self, cams, gt):
         self.node = Node()
         self.lock = threading.Lock()
-        self.state, self.info, self.buf = None, {}, {}
+        self.state, self.info, self.buf, self.poses = None, {}, {}, {}
         self.node.subscribe(StringMsg, "/piperx/state", self.on_state)
         self.streams = [(c, k) for c in cams for k in ("color", "depth")]
         self.gt = [(c, "segmentation") for c in cams] if gt else []
@@ -59,6 +61,15 @@ class Capture:
     def on_state(self, m):
         with self.lock:
             self.state = json.loads(m.data)
+
+    def on_poses(self, m):
+        """Scorer only (--gt): object world poses, kept per sim stamp."""
+        out = {p.name: [p.position.x, p.position.y, p.position.z, p.orientation.w, p.orientation.x,
+                        p.orientation.y, p.orientation.z] for p in m.pose if p.name in ("plate", "bowl", "bin")}
+        with self.lock:
+            self.poses[round(stamp(m), 4)] = out
+            if len(self.poses) > 400:
+                del self.poses[min(self.poses)]
 
     def on_info(self, k, m):
         with self.lock:
@@ -106,6 +117,8 @@ def main():
     a = ap.parse_args()
     cams = a.cams.split(",")
     cap = Capture(cams, a.gt)
+    if a.gt:
+        cap.node.subscribe(Pose_V, f"/world/{a.world}/dynamic_pose/info", cap.on_poses)
     end = time.time() + a.timeout
     play = WorldControl()
     play.pause = False
@@ -169,6 +182,15 @@ def main():
                                  "note": "gz sensor frame (x forward, y left, z up); optical = R_OPT_GZ"} if pose else None
         with open(os.path.join(d_out, "camera_info.json"), "w") as fh:
             json.dump(ci, fh, indent=1)
+    if a.gt:
+        with cap.lock:
+            poses = dict(cap.poses)
+        if poses:
+            k = min(poses, key=lambda s: abs(s - ts))       # objects are at rest: nearest stamp
+            os.makedirs(os.path.join(a.out, "gt"), exist_ok=True)
+            with open(os.path.join(a.out, "gt", "object_poses.json"), "w") as fh:
+                json.dump({"stamp": k, "capture_stamp": ts, "format": "x y z qw qx qy qz (world)",
+                           "poses": poses[k]}, fh, indent=1)
     for cam, _ in gt_topics:
         os.makedirs(os.path.join(a.out, "gt"), exist_ok=True)
         m = msgs[(cam, "segmentation")]

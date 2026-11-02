@@ -498,7 +498,10 @@ def main():
                     help="scorer-only segmentation cameras on the wrist cameras too (task 5 scoring)")
     ap.add_argument("--jitter", type=int, default=-1,
                     help="table_clean: seed for small random object pose (+-2 cm, +-10 deg) and light (x0.85-1.15) changes")
+    ap.add_argument("--yaw-offset", action="append", default=[], metavar="NAME=DEG",
+                    help="table_clean: add DEG to an object's yaw (after --jitter), e.g. plate=180 (task 6)")
     a = ap.parse_args()
+    yaw_off = {k: float(v) for k, v in (s.split("=") for s in a.yaw_offset)}
     world_name = WORLD if a.scene == "rig" else f"{WORLD.split('_')[0]}_{a.scene}"
     world_path = a.world or str(ROOT / "worlds" / f"{world_name}.sdf")
     out = pathlib.Path(a.out)
@@ -516,6 +519,9 @@ def main():
                 x, y = x + rng.uniform(-0.02, 0.02), y + rng.uniform(-0.02, 0.02)
                 yaw += rng.uniform(-10, 10)
                 print(f"jitter {n}: x {x:.4f} y {y:.4f} yaw {yaw:.1f} deg")
+            if n in yaw_off:
+                yaw += yaw_off[n]
+                print(f"yaw offset {n}: {yaw_off[n]:+.1f} -> yaw {yaw:.1f} deg")
             object_model(n, out.parent)
             objects += f"""
     <include>
