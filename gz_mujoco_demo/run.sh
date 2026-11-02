@@ -3,6 +3,11 @@
 #   ./run.sh            GUI on your desktop + MP4 in output/
 #   ./run.sh headless   server only (GPU EGL rendering) + MP4 in output/
 #   ./run.sh shell      interactive shell in the container
+#   ./run.sh rig        bimanual PiperX rig (worlds/piperx_rig.sdf, generated): headless
+#                       PASS/FAIL test (scripts/rig_test.py) + camera frames in
+#                       output/piperx_rig/frames/; SIM_FRAMES_DIR=/abs/path copies them
+#   ./run.sh rig-gui    the rig with the Gazebo GUI, idle (drive it over
+#                       /piperx/<arm>/joint_cmd, /piperx/<arm>/gripper_cmd)
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
 # output/can_on_plate/summary.{json,txt}; exit code 0 = PASS.
 # SIM_METRICS_DIR=/abs/path also copies the summary there.
@@ -11,12 +16,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ -f gz_ws/install/setup.bash ]] || { echo "Build Gazebo first: ./build_gz.sh"; exit 1; }
-SCENE=can_on_plate
 MODE="${1:-gui}"
+SCENE=can_on_plate
+[[ "$MODE" == rig* ]] && SCENE=piperx_rig
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
-if [[ "$MODE" != headless ]]; then
+if [[ "$MODE" != headless && "$MODE" != rig ]]; then
   xhost +SI:localuser:"$(id -un)" >/dev/null
 fi
 
@@ -43,6 +49,33 @@ DOCKER_ARGS=(
 
 if [[ "$MODE" == shell ]]; then
   exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash
+fi
+
+if [[ "$MODE" == rig || "$MODE" == rig-gui ]]; then
+  OUT=output/$SCENE
+  mkdir -p $OUT
+  RC=0
+  docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+    set +u; source /opt/gz_ws/install/setup.bash; set -u
+    python3 scripts/gen_piperx_rig.py
+    cd $OUT && rm -f MUJOCO_LOG.TXT
+    if [[ '$MODE' == rig-gui ]]; then exec gz sim -r -v 3 /demo/worlds/$SCENE.sdf; fi
+    rm -rf frames
+    gz sim -s --headless-rendering -v 3 /demo/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
+    GZ_PID=\$!
+    RC=0
+    python3 /demo/scripts/rig_test.py --out /demo/$OUT --frames /demo/$OUT/frames --log gz_sim.log \
+      --allow 'huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000' || RC=\$?
+    kill \$GZ_PID; wait \$GZ_PID 2>/dev/null
+    exit \$RC
+  " || RC=$?
+  if [[ "$MODE" == rig && -n "${SIM_METRICS_DIR:-}" ]]; then
+    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.json $OUT/summary.txt $OUT/gz_sim.log "$SIM_METRICS_DIR"/
+  fi
+  if [[ "$MODE" == rig && -n "${SIM_FRAMES_DIR:-}" ]]; then
+    mkdir -p "$SIM_FRAMES_DIR" && cp $OUT/frames/*.png "$SIM_FRAMES_DIR"/
+  fi
+  exit $RC
 fi
 
 # starts paused; scripts/sim_test.py starts recording, then unpauses

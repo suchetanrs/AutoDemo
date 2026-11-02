@@ -53,6 +53,67 @@ So `build_gz.sh` builds the unreleased **Gazebo Kura** collection from source
 `scripts/panda_plan.py` plans the motion without Gazebo. Demo code (`scripts/`,
 `worlds/`, `models/`) is mounted too, so editing it needs no rebuild at all.
 
+## Bimanual PiperX rig (`./run.sh rig`)
+
+The BiManualRig in sim: two AgileX PiperX followers with parallel grippers and
+wrist cameras, the lightbox, the arm stands and the scene camera. No objects yet.
+
+| Path | What |
+|---|---|
+| `rig_description/` | Copied read-only from the rig repo (cbot-autonomy-dev `RAA-531_BiManualRig` @ 0308a6a, tf_publisher @ 1d755a0): `urdf/bimanual_rig.urdf.xacro`, `urdf/piper_x/piper_x_follower.xacro`, `urdf/bimanual_rig.urdf` (expanded; identical to a local `xacro` run), `meshes/` (AgileX agx_arm_urdf, MIT, licence alongside). `cameras.yaml`: intrinsics + sources |
+| `scripts/piperx_kin.py` | URDF parser, FK, merged bodies, gravity compensation (numpy only) |
+| `scripts/gen_piperx_rig.py` | Generates `models/piperx_rig/` and `worlds/piperx_rig.sdf` (git-ignored) from `rig_description/`. CoACD pieces are cached in `models/.piperx_collision_cache/` (first run ~80 s) |
+| `scripts/piperx_rig_system.py` | In-sim controller (1 kHz): joint-position servo, gripper, command topics, `/piperx/state` |
+| `scripts/rig_test.py` | PASS/FAIL test + frame dump (used by `./run.sh rig`) |
+| `scripts/rig_compare.py` | Host-side (PIL) sheet: real screenshots vs sim frames |
+
+```bash
+./run.sh rig        # headless: generate, test, frames -> output/piperx_rig/{summary.txt,frames/}
+                    # SIM_METRICS_DIR / SIM_FRAMES_DIR copy summary + gz log / frames
+./run.sh rig-gui    # GUI, idle at home; drive it over the topics below
+```
+
+World frame = the rig URDF's `world`: on the lightbox floor, midway between the
+arm bases, x into the lightbox, y toward the left arm. Joint names are the URDF's
+(`left_joint1` .. `right_joint6`, `<arm>_gripper_joint1/2`).
+
+**Command interface** (gz transport, partition `piperx_rig` under `run.sh`):
+
+| Topic | Type | Meaning |
+|---|---|---|
+| `/piperx/<arm>/joint_cmd` | `gz.msgs.Double_V` | 6 joint targets [rad], clipped to the URDF limits; setpoint slews at <= `PIPERX_MAX_JOINT_VEL` (1.5 rad/s) |
+| `/piperx/<arm>/gripper_cmd` | `gz.msgs.Double` | jaw opening [m], 0 .. 0.1 (the rig's `<arm>_gripper`; each finger moves half) |
+| `/piperx/state` | `gz.msgs.StringMsg` (JSON, 50 Hz sim) | per arm `q`, `qd`, `sp`, `target`, `grip`, `tcp`, `link6`, `base`; world pose of every camera sensor (`[x y z qw qx qy qz]`) |
+| `/world/piperx_rig/model/piperx_rig/joint_state` | `gz.msgs.Model` | JointStatePublisher |
+
+`<arm>` = `left` | `right`. Start: both arms at the rig's home
+(`arms_ll.yaml`: `[-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405]`), gripper closed.
+
+**Cameras** (gz topics mirror camera_hal names; `camera_info` next to each image):
+
+| Camera | Mount | Colour | Depth |
+|---|---|---|---|
+| `cam_335lg` (Gemini 335Lg) | world, URDF pose (0.30 m behind, 0.90 m up, 41 deg down) | `/cam_hal/cam_335lg/color/image` 1280x720 | `/cam_hal/cam_335lg/depth/image` 848x480, 0.34-6 m |
+| `cam_305g` (Gemini 305g) | left wrist (URDF mapping, unverified on hardware) | `/cam_hal/cam_305g/color/image` 848x480 | `/cam_hal/cam_305g/depth/image` 848x480, 0.04-1 m |
+| `cam_305g_b` (Gemini 305g) | right wrist (URDF mapping, unverified on hardware) | `/cam_hal/cam_305g_b/color/image` 848x480 | `/cam_hal/cam_305g_b/depth/image` 848x480, 0.04-1 m |
+
+Sensors sit on the URDF `<camera>_depth` optical frames, colour co-located with
+depth (the real colour/depth baseline is not modelled). Intrinsics (`fx fy cx cy`)
+go into `<lens><intrinsics>`; distortion is ignored. Depth is float32 metres,
+inf outside the range (`rig_test.py` saves it as 16-bit mm with 0 = invalid, like
+the Orbbec). `/cam_hal/cam_335lg/segmentation/{labels_map,colored_map}`: semantic
+labels (lightbox 1, stands/bench 2, left arm 10, right arm 20), co-located with
+the scene camera, for scorers only. `/cam_335lg/record_video` records an MP4.
+
+Modelling notes: fixed-joint links are merged (flange, gripper base, camera mount
+and wrist camera ride on `<arm>_link6`; `<arm>_tcp` etc. are SDF frames); the
+mimic joint `<arm>_gripper` is replaced by two force-controlled fingers with a
+centring PD; collisions are hulls / CoACD pieces, one `.obj` per collision per
+arm; arm links do not collide with each other or with the other arm (only with
+the world). Not in the URDF, guessed from the screenshots: the bench under the
+stands (top at z = 0), the front rail (visual), colours, lights, the office floor
+0.75 m below.
+
 ## Asset pipeline (articulated URDF -> SDF)
 
 `asset_pipeline/urdf_to_gz.py INPUT OUT_DIR [--config cfg.yaml] [--name NAME]`
@@ -123,6 +184,10 @@ What it took to get a stable friction grasp, and why:
   `mj_forward` after a recompile (Base.cc) apparently sees stale `ctrl`; MuJoCo zeroes it and
   the plugin clears `ctrl` after every step. `run.sh` allows exactly this line
   (`sim_test.py --allow`).
+- Point lights make every headless ogre2 camera image show a white
+  screen-space square (the rig world uses directional lights + emissive panels).
+- A camera renders only while something subscribes to it: subscribe to images
+  only when needed (8 rig streams at 30 Hz cut the RTF from ~0.9 to ~0.1).
 - The can lies on its side, so it is grasped across its diameter, level with
   its centre of mass. The upright can failed with the earlier (velocity-servo)
   controller and hasn't been re-tested with the current one.
