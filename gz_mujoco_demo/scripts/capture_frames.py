@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Dump one synchronized RGB / depth / camera_info set per camera from a running sim.
+
+Runs in the gz image next to `gz sim` (any rig world). Unpauses the world if needed,
+waits until sim time >= --settle, subscribes to the image topics (gz renders a camera
+only while subscribed) and keeps the first sim stamp that every stream has.
+
+  capture_frames.py --out DIR [--world piperx_table_clean] [--cams cam_335lg,cam_305g,cam_305g_b]
+                    [--settle 1.5] [--gt]
+
+Layout (what perception reads):
+  DIR/<cam>/color.png        RGB uint8
+  DIR/<cam>/depth.npy        float32 metres, 0 = invalid (outside near..far, like the Orbbec)
+  DIR/<cam>/depth_mm.png     uint16 mm (same data), depth_vis.png false colour
+  DIR/<cam>/camera_info.json color/depth intrinsics (K 3x3, size, frame), stamp,
+                             camera pose in the world (the sim's FK of the rig = URDF FK)
+  DIR/meta.json              world, sim time, arm joint positions (proprioception)
+Scorer only (--gt, never read by the perception pipeline):
+  DIR/gt/<cam>_labels.png    semantic labels (uint8, gen_piperx_rig.LABELS) from the
+                             co-located segmentation camera, when the world has one
+No object poses are read or written.
+"""
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+
+import numpy as np
+from gz.msgs.boolean_pb2 import Boolean
+from gz.msgs.camera_info_pb2 import CameraInfo
+from gz.msgs.image_pb2 import Image
+from gz.msgs.stringmsg_pb2 import StringMsg
+from gz.msgs.world_control_pb2 import WorldControl
+from gz.transport import Node
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rig_test import CAMS, false_colour, write_png  # noqa: E402
+from sim_test import call  # noqa: E402
+
+
+def stamp(m):
+    return m.header.stamp.sec + m.header.stamp.nsec * 1e-9
+
+
+class Capture:
+    def __init__(self, cams, gt):
+        self.node = Node()
+        self.lock = threading.Lock()
+        self.state, self.info, self.buf = None, {}, {}
+        self.node.subscribe(StringMsg, "/piperx/state", self.on_state)
+        self.streams = [(c, k) for c in cams for k in ("color", "depth")]
+        self.gt = [(c, "segmentation") for c in cams] if gt else []
+        for cam, kind in self.streams:
+            self.node.subscribe(CameraInfo, f"/cam_hal/{cam}/{kind}/camera_info",
+                                lambda m, k=(cam, kind): self.on_info(k, m))
+
+    def on_state(self, m):
+        with self.lock:
+            self.state = json.loads(m.data)
+
+    def on_info(self, k, m):
+        with self.lock:
+            self.info[k] = m
+
+    def on_image(self, k, m):
+        with self.lock:
+            d = self.buf.setdefault(k, {})
+            d[round(stamp(m), 4)] = m
+            if len(d) > 30:
+                del d[min(d)]
+
+    def subscribe_images(self, gt_topics):
+        for cam, kind in self.streams:
+            self.node.subscribe(Image, f"/cam_hal/{cam}/{kind}/image",
+                                lambda m, k=(cam, kind): self.on_image(k, m))
+        for cam, kind in gt_topics:
+            self.node.subscribe(Image, f"/cam_hal/{cam}/segmentation/labels_map",
+                                lambda m, k=(cam, kind): self.on_image(k, m))
+
+    def t(self):
+        with self.lock:
+            return self.state["t"] if self.state else -1.0
+
+    def common_stamp(self, keys):
+        with self.lock:
+            if any(k not in self.buf for k in keys):
+                return None
+            common = set.intersection(*(set(self.buf[k]) for k in keys))
+            return min(common) if common else None
+
+
+def K_of(m):
+    return [list(m.intrinsics.k[0:3]), list(m.intrinsics.k[3:6]), list(m.intrinsics.k[6:9])]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--world", default="piperx_table_clean")
+    ap.add_argument("--cams", default=",".join(CAMS))
+    ap.add_argument("--settle", type=float, default=1.5, help="sim seconds before capturing")
+    ap.add_argument("--gt", action="store_true", help="also save scorer-only label maps to OUT/gt/")
+    ap.add_argument("--timeout", type=float, default=180)
+    a = ap.parse_args()
+    cams = a.cams.split(",")
+    cap = Capture(cams, a.gt)
+    end = time.time() + a.timeout
+    play = WorldControl()
+    play.pause = False
+    if not call(cap.node, f"/world/{a.world}/control", play, WorldControl, Boolean):
+        print("Could not unpause the world", flush=True)
+        return 2
+    while cap.t() < a.settle:
+        if time.time() > end:
+            print(f"sim time stuck at {cap.t():.2f}", flush=True)
+            return 2
+        time.sleep(0.05)
+    # a segmentation stream exists only if the world has one for that camera
+    gt_topics = []
+    if a.gt:
+        topics = set()
+        for _ in range(20):         # discovery can lag a little
+            topics = set(cap.node.topic_list())
+            if any(t.endswith("/labels_map") for t in topics):
+                break
+            time.sleep(0.1)
+        gt_topics = [(c, k) for c, k in cap.gt if f"/cam_hal/{c}/segmentation/labels_map" in topics]
+    cap.subscribe_images(gt_topics)
+    keys = cap.streams + gt_topics
+    t0 = time.time()
+    ts = None
+    while ts is None:
+        if time.time() > end:
+            with cap.lock:
+                have = {f"{k[0]}/{k[1]}": len(cap.buf.get(k, {})) for k in keys}
+            print(f"no common stamp across streams: {have}", flush=True)
+            return 2
+        time.sleep(0.05)
+        ts = cap.common_stamp(keys)
+    t_wait = time.time() - t0
+    with cap.lock:
+        msgs = {k: cap.buf[k][ts] for k in keys}
+        info = dict(cap.info)
+        st = cap.state
+    os.makedirs(a.out, exist_ok=True)
+    for cam in cams:
+        d_out = os.path.join(a.out, cam)
+        os.makedirs(d_out, exist_ok=True)
+        m = msgs[(cam, "color")]
+        rgb = np.frombuffer(m.data, np.uint8).reshape(m.height, m.step // 3 if m.step else m.width, 3)[:, :m.width]
+        write_png(os.path.join(d_out, "color.png"), rgb)
+        m = msgs[(cam, "depth")]
+        d = np.frombuffer(m.data, np.float32).reshape(m.height, m.width).copy()
+        ref = CAMS[cam]["depth"]
+        d[~np.isfinite(d) | (d < ref["near"]) | (d > ref["far"])] = 0.0
+        np.save(os.path.join(d_out, "depth.npy"), d)
+        write_png(os.path.join(d_out, "depth_mm.png"), np.round(d * 1000).astype(np.uint16))
+        write_png(os.path.join(d_out, "depth_vis.png"), false_colour(d, ref["near"], ref["far"]))
+        ci = {"stamp": ts}
+        for kind in ("color", "depth"):
+            im = info.get((cam, kind))
+            ci[kind] = {"width": im.width, "height": im.height, "K": K_of(im),
+                        "frame_id": f"{cam}_depth (optical: z forward, x right, y down)"} if im else None
+        ci["depth"]["near"], ci["depth"]["far"] = ref["near"], ref["far"]
+        pose = (st or {}).get("cameras", {}).get(f"{cam}_color")
+        ci["T_world_optical"] = {"pose7_xyz_wxyz": pose,
+                                 "note": "gz sensor frame (x forward, y left, z up); optical = R_OPT_GZ"} if pose else None
+        with open(os.path.join(d_out, "camera_info.json"), "w") as fh:
+            json.dump(ci, fh, indent=1)
+    for cam, _ in gt_topics:
+        os.makedirs(os.path.join(a.out, "gt"), exist_ok=True)
+        m = msgs[(cam, "segmentation")]
+        lab = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, -1)[..., 0]
+        write_png(os.path.join(a.out, "gt", f"{cam}_labels.png"), np.ascontiguousarray(lab))
+    meta = {"world": a.world, "sim_time": ts, "cams": cams, "gt_cams": [c for c, _ in gt_topics],
+            "arms": {n: {"q": v["q"], "grip": v["grip"]} for n, v in (st or {}).get("arms", {}).items()},
+            "wall_wait_s": round(t_wait, 2)}
+    with open(os.path.join(a.out, "meta.json"), "w") as fh:
+        json.dump(meta, fh, indent=1)
+    print(f"captured {len(cams)} cameras at sim t={ts:.3f} s (gt: {meta['gt_cams']}) -> {a.out} "
+          f"({t_wait:.1f} s wall)", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
