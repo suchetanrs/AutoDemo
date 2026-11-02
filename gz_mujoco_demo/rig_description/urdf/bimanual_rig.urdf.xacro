@@ -1,0 +1,132 @@
+<?xml version="1.0"?>
+<!--
+  The BiManualRig: two PiperX followers at the open front of the workspace lightbox, each with its wrist
+  camera, and the scene camera behind them. The robot's one URDF: collision checking sees all of it, and arms_ll
+  loads it for each arm's ros2_control stack. bimanual_rig.urdf is this file rendered; after editing it,
+  regenerate:
+
+    xacro bimanual_rig.urdf.xacro -o bimanual_rig.urdf
+
+  world is on the lightbox's floor, the surface the arms work on, midway between the two arm bases: x points
+  into the lightbox, y toward the left arm, z up. Each arm's links and joints carry its arms_ll name and an
+  underscore as a prefix (left_base_link, left_joint1, right_tcp, ...), the names arms_ll's ros2_control blocks
+  use; <arm>_world is where the arm bolts to the rig. The cameras' frames are camera_hal's: <camera>_depth is
+  the depth optical frame its images and point clouds are stamped in.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="bimanual_rig">
+  <xacro:include filename="piper_x/piper_x_follower.xacro"/>
+
+  <!-- The rig as measured, metres; the lightbox's panel thickness is nominal. -->
+  <xacro:property name="arm_spacing" value="0.75"/>          <!-- base to base -->
+  <xacro:property name="arm_above_lightbox" value="0.13"/>   <!-- the arm bases above the lightbox's floor, on their stands -->
+  <xacro:property name="lightbox_width" value="1.40"/>
+  <xacro:property name="lightbox_depth" value="0.90"/>
+  <xacro:property name="lightbox_height" value="0.80"/>
+  <xacro:property name="lightbox_gap" value="0.10"/>         <!-- from the arm bases to the lightbox's open front -->
+  <xacro:property name="lightbox_panel" value="0.01"/>       <!-- the thickness of its floor, walls and roof -->
+  <xacro:property name="scene_camera_behind" value="0.30"/>  <!-- midway between the arms, behind their bases -->
+  <xacro:property name="scene_camera_height" value="0.90"/>  <!-- above the lightbox's floor -->
+  <xacro:property name="scene_camera_pitch_deg" value="41"/> <!-- down from level -->
+  <!-- camera_hal's names for the wrist cameras, which go by serial. cam_305g sees what the scene camera shows
+       on the left. -->
+  <xacro:property name="left_wrist_camera" value="cam_305g"/>
+  <xacro:property name="right_wrist_camera" value="cam_305g_b"/>
+
+  <!-- A box, as both its visual and its collision. -->
+  <xacro:macro name="block" params="xyz size">
+    <visual><origin xyz="${xyz}"/><geometry><box size="${size}"/></geometry></visual>
+    <collision><origin xyz="${xyz}"/><geometry><box size="${size}"/></geometry></collision>
+  </xacro:macro>
+
+  <!-- A camera: its body, <name>_link (x forward, z up), a box for collision; and camera_hal's depth optical
+       frame, <name>_depth (z forward, x right, y down), on the middle of its front face. The optical frame is
+       nominal: where the depth sensor really is, and the camera's exact pose, come from calibration. -->
+  <xacro:macro name="camera" params="name parent depth width height *origin">
+    <link name="${name}_link">
+      <visual><geometry><box size="${depth} ${width} ${height}"/></geometry></visual>
+      <collision><geometry><box size="${depth} ${width} ${height}"/></geometry></collision>
+    </link>
+    <joint name="${name}_link_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="${name}_link"/>
+      <xacro:insert_block name="origin"/>
+    </joint>
+    <link name="${name}_depth"/>
+    <joint name="${name}_depth_joint" type="fixed">
+      <parent link="${name}_link"/>
+      <child link="${name}_depth"/>
+      <origin xyz="${depth / 2} 0 0" rpy="${-pi / 2} 0 ${-pi / 2}"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- The wrist camera: a Gemini 305g, a 40 mm cube, on our mount. The mount's ring clamps the gripper's 57 mm
+       collar and its front face screws to the back of the gripper's plate (gripper_base z 46 mm) with two M3s;
+       its frame is gripper_base's axes moved onto that face. The camera sits flush on the mount's 40 x 40 mm
+       plate and looks toward the jaws, 39.4 deg off the roll axis: the plate is 40 deg to the CAD's z axis, the
+       ring and its mating face are 0.7 deg off that axis. -->
+  <xacro:macro name="wrist_camera" params="arm camera">
+    <link name="${arm}_wrist_camera_mount">
+      <visual><geometry><mesh filename="package://tf_publisher/meshes/bimanual_rig/piper_x_wrist_camera_mount.stl"/></geometry></visual>
+      <collision><geometry><mesh filename="package://tf_publisher/meshes/bimanual_rig/piper_x_wrist_camera_mount.stl"/></geometry></collision>
+    </link>
+    <joint name="${arm}_wrist_camera_mount_joint" type="fixed">
+      <parent link="${arm}_gripper_base"/>
+      <child link="${arm}_wrist_camera_mount"/>
+      <origin xyz="0 0 0.046" rpy="0 0 0"/>
+    </joint>
+    <xacro:camera name="${camera}" parent="${arm}_wrist_camera_mount" depth="0.04" width="0.04" height="0.04">
+      <origin xyz="-0.09317 -0.00532 -0.00275" rpy="-0.00461 -0.88349 0.00597"/>
+    </xacro:camera>
+  </xacro:macro>
+
+  <!-- An arm: the PiperX follower on its stand, its base facing the lightbox, and its wrist camera. The stand is a
+       block from the lightbox's floor up to the base, the base's own footprint (base_link.stl: x -58.5 to 40 mm,
+       y -40 to 40 mm). -->
+  <xacro:macro name="arm" params="name y camera">
+    <joint name="${name}_world_joint" type="fixed">
+      <parent link="world"/>
+      <child link="${name}_world"/>
+      <origin xyz="0 ${y} ${arm_above_lightbox}" rpy="0 0 0"/>
+    </joint>
+    <link name="${name}_stand">
+      <xacro:block xyz="-0.00925 0 ${-arm_above_lightbox / 2}" size="0.0985 0.08 ${arm_above_lightbox}"/>
+    </link>
+    <joint name="${name}_stand_joint" type="fixed">
+      <parent link="${name}_world"/>
+      <child link="${name}_stand"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+    <xacro:piper_x_follower prefix="${name}_"/>
+    <xacro:wrist_camera arm="${name}" camera="${camera}"/>
+  </xacro:macro>
+
+  <link name="world"/>
+
+  <!-- The lightbox: a floor, two side walls, a back wall and a roof, open at the front where the arms reach in.
+       Its frame is the middle of its floor, the surface the arms work on. -->
+  <xacro:property name="d" value="${lightbox_depth}"/>
+  <xacro:property name="w" value="${lightbox_width}"/>
+  <xacro:property name="h" value="${lightbox_height}"/>
+  <xacro:property name="t" value="${lightbox_panel}"/>
+  <link name="lightbox">
+    <xacro:block xyz="0 0 ${-t / 2}" size="${d} ${w} ${t}"/>
+    <xacro:block xyz="0 ${(w - t) / 2} ${h / 2}" size="${d} ${t} ${h}"/>
+    <xacro:block xyz="0 ${-(w - t) / 2} ${h / 2}" size="${d} ${t} ${h}"/>
+    <xacro:block xyz="${(d - t) / 2} 0 ${h / 2}" size="${t} ${w} ${h}"/>
+    <xacro:block xyz="0 0 ${h - t / 2}" size="${d} ${w} ${t}"/>
+  </link>
+  <joint name="lightbox_joint" type="fixed">
+    <parent link="world"/>
+    <child link="lightbox"/>
+    <origin xyz="${lightbox_gap + d / 2} 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <xacro:arm name="left" y="${arm_spacing / 2}" camera="${left_wrist_camera}"/>
+  <xacro:arm name="right" y="${-arm_spacing / 2}" camera="${right_wrist_camera}"/>
+
+  <!-- The scene camera, a Gemini 335Lg looking over the arms into the lightbox: a box a little larger than its
+       body. What it is mounted on is not modelled. -->
+  <xacro:camera name="cam_335lg" parent="world" depth="0.04" width="0.13" height="0.04">
+    <origin xyz="${-scene_camera_behind} 0 ${scene_camera_height}" rpy="0 ${radians(scene_camera_pitch_deg)} 0"/>
+  </xacro:camera>
+</robot>

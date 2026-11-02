@@ -1,0 +1,38 @@
+# Camera intrinsics of the BiManualRig's Orbbec cameras, as the sim uses them.
+# Poses come from urdf/bimanual_rig.urdf (<camera>_depth optical frames); this file has
+# only what the URDF does not: resolution, pinhole intrinsics, depth range, rate.
+# Distortion is ignored in sim (real depth arrives rectified, D = 0; real colour has a
+# 5-coefficient plumb_bob that is not modelled).
+#
+# Sources (rig: Bi-Manual-Rig-PiperX/cbot-autonomy-dev @ 0308a6a, camera_hal f99f07c):
+#   resolutions/rates/depth ranges: config/boards/BiManualRig.yaml, camera_hal cam_hal.yaml
+#   335Lg depth: factory intrinsics a 335Lg reported on rovie1 (camera_hal ARCHITECTURE.md:184),
+#     the same model; this rig's unit (CP4R84P00023) was never logged.
+#   305g colour+depth: datasheet typical values quoted in camera_hal ARCHITECTURE.md:624
+#     (fx = fy 410.7 at 848 wide, cx 424; cy 265 at 848x530 -> 240 at 848x480, centre crop).
+#   335Lg colour 1280x720: no factory value on record. Derived from the datasheet RGB FOV
+#     (H 94 deg at 1280 wide -> fx = 640 / tan(47 deg) = 596.8), centred principal point.
+# TODO(user): replace with the CameraInfo this rig's cameras publish
+#   (ros2 topic echo /cam_hal/<cam>/{color,depth}/camera_info --once).
+cameras:
+  cam_335lg:                 # Gemini 335Lg scene camera, behind the arm bases
+    serial: CP4R84P00023
+    parent: world
+    color: {width: 1280, height: 720, fx: 596.8, fy: 596.8, cx: 640.0, cy: 360.0, source: datasheet_fov}
+    depth: {width: 848, height: 480, fx: 411.10, fy: 411.10, cx: 424.66, cy: 239.67, near: 0.34, far: 6.0,
+            source: factory_rovie1_335Lg}
+    rate: 30
+  cam_305g:                  # Gemini 305g wrist camera; on the LEFT arm per the URDF (unverified on hardware)
+    serial: CV3N8610017R
+    parent: left
+    color: {width: 848, height: 480, fx: 410.7, fy: 410.7, cx: 424.0, cy: 240.0, source: datasheet}
+    depth: {width: 848, height: 480, fx: 410.7, fy: 410.7, cx: 424.0, cy: 240.0, near: 0.04, far: 1.0,
+            source: datasheet}
+    rate: 30
+  cam_305g_b:                # Gemini 305g wrist camera; on the RIGHT arm per the URDF (unverified on hardware)
+    serial: CV3N861000SX
+    parent: right
+    color: {width: 848, height: 480, fx: 410.7, fy: 410.7, cx: 424.0, cy: 240.0, source: datasheet}
+    depth: {width: 848, height: 480, fx: 410.7, fy: 410.7, cx: 424.0, cy: 240.0, near: 0.04, far: 1.0,
+            source: datasheet}
+    rate: 30

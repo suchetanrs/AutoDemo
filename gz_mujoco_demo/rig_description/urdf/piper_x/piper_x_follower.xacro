@@ -1,0 +1,328 @@
+<?xml version="1.0"?>
+<!--
+  The PiperX follower arm: AgileX's piper_x model (agilexrobotics/agx_arm_urdf @ f6642ce, MIT; the licence is
+  in meshes/piper_x/), with its collision meshes and our tcp frame, and no hardware.
+
+  The joint limits are the ones the arm's own controller enforces on position targets (its limit table, read on
+  the BiManualRig's arms on 2026-10-27: J1 +-150, J2 0..180, J3 -170..0, J4 +-89, J5 +-89, J6 +-170 deg),
+  except where the arm's mechanical stop comes first, measured by hand: there they are 3 deg inside the stop
+  (joint4's lower, joint6). Commanding past either only parts command from arm. They are written here in
+  degrees; the rendered URDF has them in radians, the only unit URDF has.
+
+  A macro, so that one robot can carry several arms: prefix goes in front of every link and joint name, as in
+  bimanual_rig.urdf.xacro's left_ and right_. The arm has no URDF of its own: it is rendered only inside
+  bimanual_rig.urdf, and arms_ll takes each arm out of that. After editing this file, regenerate the rig (see
+  bimanual_rig.urdf.xacro).
+
+  AgileX's model came out of the SolidWorks to URDF Exporter (1.6.0-4-g7f85cfe, build 1.6.7995.38578).
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="piper_x_follower" params="prefix">
+
+    <link name="${prefix}world"/>
+    <joint name="${prefix}world_to_base_link" type="fixed">
+        <parent link="${prefix}world"/>
+        <child link="${prefix}base_link"/>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+    <link name="${prefix}base_link">
+        <inertial>
+            <origin xyz="-0.00473641164191482 2.56829134630247E-05 0.041451518036016" rpy="0 0 0"/>
+            <mass value="1.02" />
+            <inertia ixx="0.00267433" ixy="-0.00000073" ixz="-0.00017389" iyy="0.00282612" iyz="0.0000004" izz="0.00089624"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/base_link.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/base_link.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <link name="${prefix}link1">
+        <inertial>
+            <origin xyz="0.00053 -0.00039 -0.00315" rpy="0 0 0"/>
+            <mass value="0.71"/>
+            <inertia ixx="0.00050027" ixy="0.00000078" ixz="0.00000626" iyy="0.00040879" iyz="0.00000462" izz="0.00045802"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link1.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link1.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}joint1" type="revolute">
+        <origin xyz="0 0 0.123" rpy="0 0 3.1415926"/>
+        <parent link="${prefix}base_link"/>
+        <child link="${prefix}link1"/>
+        <axis xyz="0 0 1"/>
+        <limit lower="${radians(-150)}" upper="${radians(150)}" effort="100" velocity="5"/>
+    </joint>
+    <link name="${prefix}link2">
+        <inertial>
+            <origin xyz="0.21856 -0.00859 0.00227" rpy="0 0 0"/>
+            <mass value="1.16"/>
+            <inertia ixx="0.00111915" ixy="0.00182916" ixz="0.00019233" iyy="0.06763251" iyz="0.00000767" izz="0.067559"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link2.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link2.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}joint2" type="revolute">
+        <origin xyz="0 0 0" rpy="-1.5707963 -3.005806 -3.1415926"/>
+        <parent link="${prefix}link1"/>
+        <child link="${prefix}link2"/>
+        <axis xyz="0 0 1"/>
+        <!-- The firmware's 180, though the arms reach 196 to 198 deg by hand: a commanded joint2 stops at 181. -->
+        <limit lower="0" upper="${radians(180)}" effort="100" velocity="5"/>
+    </joint>
+    <link name="${prefix}link3">
+        <inertial>
+            <origin xyz="0.2014 -0.00418 -0.00141" rpy="0 0 0"/>
+            <mass value="0.67"/>
+            <inertia ixx="0.00033471" ixy="0.00026891" ixz="0.00013918" iyy="0.03360411" iyz="0.00000052" izz="0.03356941"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link3.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link3.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}joint3" type="revolute">
+        <origin xyz="0.28503 0 0" rpy="0 0 2.8380798"/>
+        <parent link="${prefix}link2"/>
+        <child link="${prefix}link3"/>
+        <axis xyz="0 0 1"/>
+        <limit lower="${radians(-170)}" upper="0" effort="100" velocity="5"/>
+    </joint>
+    <link name="${prefix}link4">
+        <inertial>
+            <origin xyz="0.059 -0.05831 0.002" rpy="0 0 0"/>
+            <mass value="0.39"/>
+            <inertia ixx="0.00120173" ixy="0.00138165" ixz="0.00001187" iyy="0.00209324" iyz="0.00000217" izz="0.00307814"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link4.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link4.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}joint4" type="revolute">
+        <origin xyz="0.27364 0 0" rpy="0 0 0.0806342"/>
+        <parent link="${prefix}link3"/>
+        <child link="${prefix}link4"/>
+        <axis xyz="0 0 1"/>
+        <!-- From -81, not the firmware's -89: the arms stop at -87 and -84 by hand. -->
+        <limit lower="${radians(-81)}" upper="${radians(89)}" effort="100" velocity="5"/>
+    </joint>
+    <link name="${prefix}link5">
+        <inertial>
+            <origin xyz="0.00005 -0.01282 -0.00429" rpy="0 0 0"/>
+            <mass value="0.35"/>
+            <inertia ixx="0.00022660" ixy="0.00000019" ixz="0.00000005" iyy="0.00017740" iyz="0.00000085" izz="0.00019425"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link5.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link5.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}joint5" type="revolute">
+        <origin xyz="0.07466 0 0" rpy="-1.5707963 1.5707963 0"/>
+        <parent link="${prefix}link4"/>
+        <child link="${prefix}link5"/>
+        <axis xyz="0 0 1"/>
+        <limit lower="${radians(-89)}" upper="${radians(89)}" effort="100" velocity="5"/>
+    </joint>
+    <link name="${prefix}link6">
+        <inertial>
+            <origin xyz="0 0 -0.0035" rpy="0 0 0"/>
+            <mass value="0.007"/>
+            <inertia ixx="0.00152112" ixy="0.00000202" ixz="0.00000261" iyy="0.00138626" iyz="0.00000002" izz="0.00031152"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link6.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/link6.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}joint6" type="revolute">
+        <origin xyz="0 -0.035 0" rpy="1.5707963 0 0"/>
+        <parent link="${prefix}link5"/>
+        <child link="${prefix}link6"/>
+        <axis xyz="0 0 1"/>
+        <!-- +-163, not the firmware's +-170 (or AgileX's model's +-120): the arms stop at -166 by hand. -->
+        <limit lower="${radians(-163)}" upper="${radians(163)}" effort="100" velocity="5"/>
+    </joint>
+
+    <link name="${prefix}flange_link">
+        <inertial>
+            <origin xyz="1.151691e-03 0.782428e-03 4.798051e-03" rpy="0 0 0"/>
+            <mass value="0.04"/>
+            <inertia ixx="9.935389e-06" ixy="0.0" ixz="0.0" iyy="10.508003e-06" iyz="0.0" izz="19.652873e-06"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/flange.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/flange.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}flange_joint" type="fixed">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <parent link="${prefix}link6"/>
+        <child link="${prefix}flange_link"/>
+    </joint>
+    <link name="${prefix}gripper_base">
+        <inertial>
+            <origin xyz="-0.000183807162235591 8.05033155577911E-05 0.0321436689908876" rpy="0 0 0"/>
+            <mass value="0.45"/>
+            <inertia ixx="0.00092934" ixy="0.00000034" ixz="-0.00000738" iyy="0.00071447" iyz="0.00000005" izz="0.00039442"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/gripper_base.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/gripper_base.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}gripper_base_joint" type="fixed">
+        <origin xyz="0 0 0.0045" rpy="0 0 1.5707963"/>
+        <parent link="${prefix}flange_link"/>
+        <child link="${prefix}gripper_base"/>
+    </joint>
+    <link name="${prefix}gripper_link"/>
+    <joint name="${prefix}gripper" type="prismatic">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <parent link="${prefix}gripper_base"/>
+        <child link="${prefix}gripper_link"/>
+        <axis xyz="0 0 1"/>
+        <limit lower="0" upper="0.1" effort="10" velocity="3"/>
+    </joint>
+    <link name="${prefix}gripper_link1">
+        <inertial>
+            <origin xyz="0.00065123185041968 -0.0491929869131989 0.00972258769184025" rpy="0 0 0"/>
+            <mass value="0.025"/>
+            <inertia ixx="0.00007371" ixy="-0.00000113" ixz="0.00000021" iyy="0.00000781" iyz="-0.00001372" izz="0.0000747"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/gripper_link1.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/gripper_link1.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}gripper_joint1" type="prismatic">
+        <origin xyz="0 0 0.138" rpy="1.5707963 0 0"/>
+        <parent link="${prefix}gripper_base"/>
+        <child link="${prefix}gripper_link1"/>
+        <axis xyz="0 0 1"/>
+        <limit lower="0" upper="0.05" effort="10" velocity="3"/>
+        <mimic joint="${prefix}gripper" multiplier="0.5" offset="0.0"/>
+    </joint>
+    <link name="${prefix}gripper_link2">
+        <inertial>
+            <origin xyz="0.00065123185041968 -0.0491929869131989 0.00972258769184025" rpy="0 0 0"/>
+            <mass value="0.025"/>
+            <inertia ixx="0.00007371" ixy="-0.00000113" ixz="0.00000021" iyy="0.00000781" iyz="-0.00001372" izz="0.0000747"/>
+        </inertial>
+        <visual>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/gripper_link2.stl"/>
+            </geometry>
+        </visual>
+        <collision>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+            <geometry>
+                <mesh filename="package://tf_publisher/meshes/piper_x/gripper_link2.stl"/>
+            </geometry>
+        </collision>
+    </link>
+    <joint name="${prefix}gripper_joint2" type="prismatic">
+        <origin xyz="0 0 0.138" rpy="1.5707963 0 -3.1415926"/>
+        <parent link="${prefix}gripper_base"/>
+        <child link="${prefix}gripper_link2"/>
+        <axis xyz="0 0 -1"/>
+        <limit lower="-0.05" upper="0" effort="10" velocity="3"/>
+        <mimic joint="${prefix}gripper" multiplier="-0.5" offset="0.0"/>
+    </joint>
+
+    <!-- Ours, not AgileX's: tcp, the end-effector frame, between the fingertips: X = jaw opening,
+         Y down, Z out. Massless and fixed, so it changes neither the model's joints nor its mass,
+         which the gravity model's calibration checks. -->
+    <link name="${prefix}tcp"/>
+    <joint name="${prefix}tcp_joint" type="fixed">
+        <origin xyz="0 0 0.12" rpy="0 0 -1.5707963"/>
+        <parent link="${prefix}gripper_base"/>
+        <child link="${prefix}tcp"/>
+    </joint>
+  </xacro:macro>
+</robot>
