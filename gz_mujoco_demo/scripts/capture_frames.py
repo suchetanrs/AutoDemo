@@ -207,4 +207,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    sys.stdout.flush()
+    # skip interpreter teardown: gz-transport callbacks racing the Node destructor segfaulted
+    # once in ~25 captures, after everything had been written
+    os._exit(rc)
