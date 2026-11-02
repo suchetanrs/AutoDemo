@@ -37,15 +37,22 @@ MASS = {"plate": 0.07, "bowl": 0.13, "bin": 1.4}
 COLOUR = {"plate": (0.80, 0.77, 0.66), "bowl": (0.98, 0.16, 0.56), "bin": (0.06, 0.09, 0.30)}
 
 
-def rounded_rect(hx, hy, r, n_corner=5):
-    """Closed loop (N x 2) of a rounded rectangle, counter-clockwise, starting on +x side."""
+def rounded_rect(hx, hy, r, n_corner=5, n_side=(0, 0)):
+    """Closed loop (N x 2) of a rounded rectangle, counter-clockwise, starting on +x side.
+    n_side: extra points inside the (x-parallel, y-parallel) straight sides."""
     r = max(min(r, hx, hy), 1e-4)
     pts = []
-    for cx, cy, a0 in ((hx - r, hy - r, 0), (-hx + r, hy - r, 90), (-hx + r, -hy + r, 180),
-                       (hx - r, -hy + r, 270)):
+    corners = ((hx - r, hy - r, 0), (-hx + r, hy - r, 90), (-hx + r, -hy + r, 180), (hx - r, -hy + r, 270))
+    for c, (cx, cy, a0) in enumerate(corners):
         for k in range(n_corner):
             a = math.radians(a0 + 90 * k / (n_corner - 1))
             pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+        nx, ny, _ = corners[(c + 1) % 4]
+        a = math.radians(a0 + 90)
+        p0 = np.array(pts[-1])
+        p1 = np.array((nx + r * math.cos(a), ny + r * math.sin(a)))
+        m = n_side[0] if c % 2 == 0 else n_side[1]
+        pts += [tuple(p0 + (p1 - p0) * (k + 1) / (m + 1)) for k in range(m)]
     return np.array(pts)
 
 
@@ -89,12 +96,30 @@ def segment_pieces(loops):
             for i in range(n)]
 
 
+def banded_pieces(ob, ot, it, ib, n_bands):
+    """Wall between outer (foot ob -> top ot) and inner (foot ib -> top it) rings, cut into
+    n_bands height bands x azimuth segments. MuJoCo makes ONE contact per convex pair, so a
+    finger pad needs several pieces (along and up the wall) under it to resist a moment."""
+    out = []
+    for b in range(n_bands):
+        f0, f1 = b / n_bands, (b + 1) / n_bands
+        o0, o1 = ob + (ot - ob) * f0, ob + (ot - ob) * f1
+        i0, i1 = ib + (it - ib) * f0, ib + (it - ib) * f1
+        out += segment_pieces([o0, o1, i1, i0])
+    return out
+
+
+def box_between(lo, hi):
+    lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+    return trimesh.creation.box(hi - lo, trimesh.transformations.translation_matrix((lo + hi) / 2))
+
+
 def prism(xy, z0, z1):
     return trimesh.convex.convex_hull(np.vstack([loop3(xy, z0), loop3(xy, z1)]))
 
 
-def offset_rr(hx, hy, r, d, n_corner):
-    return rounded_rect(hx + d, hy + d, r + d, n_corner)
+def offset_rr(hx, hy, r, d, n_corner, n_side=(0, 0)):
+    return rounded_rect(hx + d, hy + d, r + d, n_corner, n_side)
 
 
 # --- objects -----------------------------------------------------------------
@@ -103,22 +128,34 @@ def make_plate():
     t, tf, draft = 0.003, 0.003, 0.005    # wall, floor thickness, inward draft at the foot
     r = 0.03
     nc = 5
-    ob = offset_rr(L / 2 - draft, W / 2 - draft, r, 0, nc)           # outer foot
-    ot = offset_rr(L / 2, W / 2, r, 0, nc)                           # outer top
-    it = offset_rr(L / 2 - t, W / 2 - t, r, -t, nc)                  # inner top
-    ib = offset_rr(L / 2 - draft - t, W / 2 - draft - t, r, -t, nc)  # inner foot
+    ns = (int((L - 2 * r) / 0.02), int((W - 2 * r) / 0.02))        # ~2 cm pieces on the sides
+    ob = offset_rr(L / 2 - draft, W / 2 - draft, r, 0, nc, ns)           # outer foot
+    ot = offset_rr(L / 2, W / 2, r, 0, nc, ns)                           # outer top
+    it = offset_rr(L / 2 - t, W / 2 - t, r, -t, nc, ns)                  # inner top
+    ib = offset_rr(L / 2 - draft - t, W / 2 - draft - t, r, -t, nc, ns)  # inner foot
     wall_loops = [loop3(ob, 0.0), loop3(ot, H), loop3(it, H), loop3(ib, tf)]
-    pieces = segment_pieces(wall_loops)
+    pieces = banded_pieces(*wall_loops, n_bands=2)
     pieces.insert(0, prism(ob, 0.0, tf))                             # floor
     # dividers: one along the long axis (big compartment at -y), one across the +y half
-    hd, td = 0.018, 0.003
+    hd, td = 0.018, 0.006                # dividers: moulded ridges, 6 mm wide
     ya = 0.015
-    pieces.append(trimesh.creation.box((L - 2 * draft - 2 * t, td, hd),
-                                       trimesh.transformations.translation_matrix((0, ya, hd / 2))))
     yb0, yb1 = ya, W / 2 - draft - t
-    pieces.append(trimesh.creation.box((td, yb1 - yb0, hd), trimesh.transformations.translation_matrix(
-        (0, (yb0 + yb1) / 2, hd / 2))))
-    visual = trimesh.util.concatenate([loft(wall_loops, closed=True), pieces[0], pieces[-2], pieces[-1]])
+    xa = L / 2 - draft - t
+    div_a = box_between((-xa, ya - td / 2, 0), (xa, ya + td / 2, hd))
+    div_b = box_between((-td / 2, yb0, 0), (td / 2, yb1, hd))
+    # collision: the dividers in ~2 cm x half-height blocks (one MuJoCo contact per pair; the
+    # divider is the plate's grasp edge, several contacts per pad resist twisting). 1 cm blocks
+    # overflowed MuJoCo's arena (mj_stackAlloc, ncon 331) with this plugin's default memory.
+    na, nb = int(round(2 * xa / 0.02)), max(1, int(round((yb1 - yb0) / 0.02)))
+    for k in range(na):
+        for z0, z1 in ((0, hd / 2), (hd / 2, hd)):
+            x0 = -xa + 2 * xa * k / na
+            pieces.append(box_between((x0, ya - td / 2, z0), (x0 + 2 * xa / na, ya + td / 2, z1)))
+    for k in range(nb):
+        for z0, z1 in ((0, hd / 2), (hd / 2, hd)):
+            y0 = yb0 + (yb1 - yb0) * k / nb
+            pieces.append(box_between((-td / 2, y0, z0), (td / 2, y0 + (yb1 - yb0) / nb, z1)))
+    visual = trimesh.util.concatenate([loft(wall_loops, closed=True), pieces[0], div_a, div_b])
     meta = dict(size=[L, W, H], wall=t, floor=tf, rim_height=H, corner_radius=r, foot_inset=draft,
                 dividers=dict(long=dict(y=ya, height=hd, thickness=td),
                               short=dict(x=0.0, y=[yb0, yb1], height=hd, thickness=td)),
@@ -140,7 +177,9 @@ def make_bowl():
                   loop3(c(R_top + lip_w), H),
                   loop3(c(R_top - t), H),                             # inner rim
                   loop3(c(R_bot - t + slope * tb), tb)]               # inner foot
-    pieces = [prism(c(R_bot), 0.0, tb)] + segment_pieces(wall_loops)
+    W = wall_loops
+    pieces = ([prism(c(R_bot), 0.0, tb)] + banded_pieces(W[0], W[1], W[4], W[5], n_bands=3)
+              + segment_pieces(W[1:5]))                               # lip ring
     visual = loft(wall_loops[::-1], cap_first=True, cap_last=True)
     meta = dict(size=[2 * (R_top + lip_w), 2 * (R_top + lip_w), H], rim_outer_radius=R_top,
                 foot_radius=R_bot, depth=H, wall=t, floor=tb, lip=[lip_w, lip_h],
