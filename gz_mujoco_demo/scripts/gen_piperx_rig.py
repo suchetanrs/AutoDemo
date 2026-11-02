@@ -1,0 +1,445 @@
+#!/usr/bin/env python3
+"""Generate the bimanual PiperX rig for Gazebo + MuJoCo from the rig's own URDF.
+
+Source of truth: rig_description/ (copied read-only from the rig repo
+cbot-autonomy-dev, tf_publisher @ 1d755a0): urdf/bimanual_rig.urdf (the calibrated
+xacro, expanded), meshes/ (AgileX agx_arm_urdf, MIT) and cameras.yaml (intrinsics).
+
+Writes (both git-ignored, regenerated on every run):
+  models/piperx_rig/   model.sdf (both arms, wrist cameras), meshes/, model.config
+  worlds/piperx_rig.sdf  lightbox + stands + bench, scene camera (colour, depth,
+                         segmentation), the arms, controller system
+
+What the conversion does:
+- links welded by fixed joints are merged into one body (flange, gripper_base,
+  camera mount and wrist camera all ride on <arm>_link6); inertia is combined;
+  URDF frames that disappear are kept as SDF <frame>s (<arm>_tcp, <arm>_gripper_base,
+  camera frames);
+- the gripper's mimic joint (<arm>_gripper, 0..0.1 m) is dropped: its two fingers
+  (<arm>_gripper_joint1/2, +-0.05 m) are force-controlled by piperx_rig_system.py;
+- collisions: convex pieces of each STL (hull, or CoACD for non-convex links),
+  each piece in its own .obj, per arm (gz-physics#1162); arm links do not collide
+  with each other (category 2, collide with 1), only with the world;
+- revolute <effort> unset (-1): a saturating servo limit-cycles in the plugin;
+- cameras: gz sensors on the URDF's <camera>_depth optical frames, intrinsics
+  from cameras.yaml (fx, fy, cx, cy via <lens><intrinsics>, matching
+  horizontal_fov); colour and depth are separate sensors (different resolutions on
+  the 335Lg). Depth range = the camera's min/max depth.
+
+Assumptions not in the URDF (guessed from the screenshots, see PROGRESS.md):
+the bench the arm stands sit on (top at the lightbox floor, z = 0) and the front
+rail (visual only); materials/colours; light placement.
+
+Usage: gen_piperx_rig.py [--out models/piperx_rig] [--world worlds/piperx_rig.sdf]
+"""
+import argparse
+import hashlib
+import math
+import os
+import pathlib
+import shutil
+import sys
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import piperx_kin as pk  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DESC = ROOT / "rig_description"
+NAME = "piperx_rig"
+WORLD = "piperx_rig"
+
+# Per mesh: how its collision is built (non-convex links -> CoACD).
+COLLISION_MODE = {"base_link": "coacd", "link2": "coacd", "link3": "coacd", "link4": "coacd",
+                  "gripper_base": "coacd"}
+COACD = dict(threshold=0.08, max_convex_hull=8, preprocess_resolution=40, seed=0)
+# Joint damping [N m s/rad] (fingers: N s/m). Integrated implicitly by MuJoCo:
+# the controller's D term lives here (see README "Notes on the MuJoCo plugin").
+DAMPING = {"joint1": 6.0, "joint2": 8.0, "joint3": 4.0, "joint4": 0.4, "joint5": 0.3,
+           "joint6": 0.1, "gripper_joint1": 2.0, "gripper_joint2": 2.0}
+ARM_MASK = ("<surface><contact><category_bitmask>2</category_bitmask>"
+            "<collide_bitmask>1</collide_bitmask></contact></surface>")
+# gz camera frame (x forward, y left, z up) in the optical frame (z forward, x right, y down)
+R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
+
+BLACK = (0.08, 0.08, 0.09)
+COLOURS = {"link2": (0.62, 0.63, 0.65), "link3": (0.62, 0.63, 0.65)}   # aluminium tubes
+LIGHTBOX = [("floor", (0.86, 0.83, 0.76)), ("wall_left", (0.95, 0.95, 0.95)),
+            ("wall_right", (0.95, 0.95, 0.95)), ("back", (0.72, 0.75, 0.78)),
+            ("roof", (0.95, 0.95, 0.95))]
+# Semantic labels for the segmentation camera (scorers only)
+LABELS = {"lightbox": 1, "bench": 2, "left": 10, "right": 20}
+
+
+def f(*v):
+    return " ".join(f"{x:.9g}" for x in v)
+
+
+def pose(T):
+    r, p, y = pk.matrix_rpy(T[:3, :3])
+    return f(*T[:3, 3], r, p, y)
+
+
+def mat(rgb, spec=0.2, emissive=0.0):
+    e = f"<emissive>{f(*[emissive * c for c in rgb])} 1</emissive>" if emissive else ""
+    return (f"<material><ambient>{f(*rgb)} 1</ambient><diffuse>{f(*rgb)} 1</diffuse>"
+            f"<specular>{f(spec, spec, spec)} 1</specular>{e}</material>")
+
+
+def label(n):
+    return (f'<plugin filename="gz-sim-label-system" name="gz::sim::systems::Label">'
+            f"<label>{n}</label></plugin>")
+
+
+def origin_of(el):
+    o = el.find("origin")
+    if o is None:
+        return np.eye(4)
+    return pk.tf(pk._vec(o.get("xyz")), pk._vec(o.get("rpy")))
+
+
+def mesh_file(el):
+    m = el.find("geometry/mesh")
+    return None if m is None else m.get("filename").split("/meshes/", 1)[1]
+
+
+def box_size(el):
+    b = el.find("geometry/box")
+    return None if b is None else [float(v) for v in b.get("size").split()]
+
+
+# --- collision pieces (cached: CoACD takes ~10 s per link) -------------------
+def convex_pieces(rel, cache_dir):
+    import trimesh
+    src = DESC / "meshes" / rel
+    stem = pathlib.Path(rel).stem
+    mode = COLLISION_MODE.get(stem, "hull")
+    key = hashlib.sha1(src.read_bytes() + repr((mode, COACD)).encode()).hexdigest()[:12]
+    cache = cache_dir / f"{stem}_{key}.npz"
+    if cache.exists():
+        d = np.load(cache)
+        return [(d[f"v{i}"], d[f"f{i}"]) for i in range(int(d["n"]))]
+    mesh = trimesh.load(src, force="mesh")
+    if mode == "coacd":
+        import coacd
+        coacd.set_log_level("error")
+        parts = coacd.run_coacd(coacd.Mesh(np.asarray(mesh.vertices), np.asarray(mesh.faces)),
+                                **COACD)
+        pieces = [trimesh.Trimesh(v, fc).convex_hull for v, fc in parts]
+    else:
+        pieces = [mesh.convex_hull]
+    out = [(np.asarray(p.vertices), np.asarray(p.faces)) for p in pieces]
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    np.savez(cache, n=len(out), **{f"v{i}": v for i, (v, _) in enumerate(out)},
+             **{f"f{i}": fc for i, (_, fc) in enumerate(out)})
+    return out
+
+
+def write_obj(path, v, fc):
+    with open(path, "w") as fh:
+        fh.writelines(f"v {x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in v)
+        fh.writelines(f"f {a + 1} {b + 1} {c + 1}\n" for a, b, c in fc)
+
+
+class Gen:
+    def __init__(self, out):
+        self.out = out
+        self.rig = pk.Rig(str(DESC / "urdf" / "bimanual_rig.urdf"))
+        self.cams = yaml.safe_load((DESC / "cameras.yaml").read_text())["cameras"]
+        self.T0 = self.rig.fk()
+        self.cache = out.parent / ".piperx_collision_cache"
+        (out / "meshes" / "collision").mkdir(parents=True, exist_ok=True)
+        self.visual_meshes = set()
+
+    # one URDF link's visuals/collisions, placed in its body frame
+    def geometry(self, link, T_body, arm=None):
+        el = self.rig.links[link]
+        stem = link.split("_", 1)[1] if arm else link
+        rgb = COLOURS.get(stem, BLACK)
+        vis, col = [], []
+        for k, v in enumerate(el.findall("visual")):
+            T = T_body @ origin_of(v)
+            m, b = mesh_file(v), box_size(v)
+            geo = (f"<mesh><uri>model://{NAME}/meshes/visual/{m}</uri></mesh>" if m
+                   else f"<box><size>{f(*b)}</size></box>")
+            if m:
+                self.visual_meshes.add(m)
+            lab = label(LABELS[arm]) if arm else ""
+            vis.append(f"""
+      <visual name="{link}_visual{k}"><pose>{pose(T)}</pose>
+        <geometry>{geo}</geometry>{mat(rgb)}{lab}
+      </visual>""")
+        for k, c in enumerate(el.findall("collision")):
+            T = T_body @ origin_of(c)
+            m, b = mesh_file(c), box_size(c)
+            if b:
+                col.append((f"{link}_collision{k}", T, f"<box><size>{f(*b)}</size></box>"))
+                continue
+            for i, (pv, pf) in enumerate(convex_pieces(m, self.cache)):
+                fn = f"{link}_c{k}_{i}.obj"          # one file per collision (gz-physics#1162)
+                write_obj(self.out / "meshes" / "collision" / fn, pv, pf)
+                col.append((f"{link}_collision{k}_{i}", T,
+                            f"<mesh><uri>model://{NAME}/meshes/collision/{fn}</uri></mesh>"))
+        cols = "".join(f"""
+      <collision name="{n}"><pose>{pose(T)}</pose>
+        <geometry>{g}</geometry>{ARM_MASK if arm else ''}
+      </collision>""" for n, T, g in col)
+        return "".join(vis) + cols
+
+    def inertial(self, d):
+        I = d["inertia"].copy()
+        # sdformat rejects tensors violating the triangle inequality: pad isotropically
+        e = np.sort(np.linalg.eigvalsh(I))
+        I += np.eye(3) * max(0.0, e[2] - e[0] - e[1]) * 1.05
+        return f"""
+      <inertial><pose>{f(*d['com'])} 0 0 0</pose><mass>{d['mass']:.9g}</mass>
+        <inertia><ixx>{I[0, 0]:.9g}</ixx><ixy>{I[0, 1]:.9g}</ixy><ixz>{I[0, 2]:.9g}</ixz>
+          <iyy>{I[1, 1]:.9g}</iyy><iyz>{I[1, 2]:.9g}</iyz><izz>{I[2, 2]:.9g}</izz></inertia>
+      </inertial>"""
+
+    def camera_sensors(self, cam, T_parent_depth, scene=False):
+        """colour + depth (+ segmentation) sensors on a camera's optical frame."""
+        c = self.cams[cam]
+        P = pose(T_parent_depth @ R_OPT_GZ)
+        out = []
+
+        def cam_el(s, fmt, extra=""):
+            hfov = 2 * math.atan(s["width"] / (2 * s["fx"]))
+            return f"""<camera name="{cam}">
+            <horizontal_fov>{hfov:.9g}</horizontal_fov>
+            <image><width>{s['width']}</width><height>{s['height']}</height><format>{fmt}</format></image>
+            <clip><near>0.01</near><far>20</far></clip>{extra}
+            <lens><intrinsics><fx>{s['fx']}</fx><fy>{s['fy']}</fy><cx>{s['cx']}</cx><cy>{s['cy']}</cy><s>0</s></intrinsics></lens>
+          </camera>"""
+        col, dep = c["color"], c["depth"]
+        rec = f"""
+          <plugin filename="gz-sim-camera-video-recorder-system" name="gz::sim::systems::CameraVideoRecorder">
+            <service>/{cam}/record_video</service><use_sim_time>true</use_sim_time>
+            <fps>30</fps><bitrate>8000000</bitrate>
+          </plugin>""" if scene else ""
+        out.append(f"""
+        <sensor name="{cam}_color" type="camera"><pose>{P}</pose>
+          <update_rate>{c['rate']}</update_rate><always_on>true</always_on>
+          <topic>/cam_hal/{cam}/color/image</topic>
+          {cam_el(col, 'R8G8B8')}{rec}
+        </sensor>
+        <sensor name="{cam}_depth" type="depth_camera"><pose>{P}</pose>
+          <update_rate>{c['rate']}</update_rate><always_on>true</always_on>
+          <topic>/cam_hal/{cam}/depth/image</topic>
+          {cam_el(dep, 'R_FLOAT32', f'''
+            <depth_camera><clip><near>{dep['near']}</near><far>{dep['far']}</far></clip></depth_camera>''')}
+        </sensor>""")
+        if scene:   # ground-truth labels, co-located with the colour camera; SCORERS only
+            out.append(f"""
+        <sensor name="{cam}_segmentation" type="segmentation"><pose>{P}</pose>
+          <update_rate>{c['rate']}</update_rate><always_on>true</always_on>
+          <topic>/cam_hal/{cam}/segmentation</topic>
+          <camera name="{cam}_seg">
+            <segmentation_type>semantic</segmentation_type>
+            <horizontal_fov>{2 * math.atan(col['width'] / (2 * col['fx'])):.9g}</horizontal_fov>
+            <image><width>{col['width']}</width><height>{col['height']}</height></image>
+            <clip><near>0.01</near><far>20</far></clip>
+            <lens><intrinsics><fx>{col['fx']}</fx><fy>{col['fy']}</fy><cx>{col['cx']}</cx><cy>{col['cy']}</cy><s>0</s></intrinsics></lens>
+          </camera>
+        </sensor>""")
+        return "".join(out)
+
+    def model(self):
+        rig, T0 = self.rig, self.T0
+        skip = [f"{a}_gripper_link" for a in pk.ARMS]          # the mimic joint's dummy link
+        bodies = rig.bodies(skip=skip)
+        parts = []
+        for arm in pk.ARMS:
+            base = f"{arm}_base_link"
+            parts.append(f"""
+    <link name="{base}">
+      <pose>{pose(T0[base])}</pose>
+      {self.inertial(dict(zip(('mass', 'com', 'inertia'), rig.inertial(base))))}
+      {self.geometry(base, np.eye(4), arm)}
+    </link>
+    <joint name="{arm}_base_fixed" type="fixed"><parent>world</parent><child>{base}</child></joint>""")
+            for b in [n for n in rig.order if n in bodies and n.startswith(arm + "_")]:
+                d = bodies[b]
+                j = d["joint"]
+                if j is None or j["type"] == "fixed":
+                    continue
+                parent = rig.body_of(j["parent"])
+                parent = base if parent == rig.root else parent
+                Tj = np.linalg.inv(T0[parent]) @ T0[j["parent"]] @ j["origin"]
+                short = j["name"].split("_", 1)[1]
+                lim = (f"<lower>{j['lower']:.9g}</lower><upper>{j['upper']:.9g}</upper>"
+                       f"<effort>{-1 if j['type'] == 'revolute' else 10}</effort>"
+                       f"<velocity>{5 if j['type'] == 'revolute' else 3}</velocity>")
+                geo = "".join(self.geometry(n, Tb, arm) for n, Tb in d["members"])
+                sensors, frames = "", []
+                for n, Tb in d["members"]:
+                    if n != b:
+                        frames.append(f"""
+    <frame name="{n}" attached_to="{b}"><pose relative_to="{b}">{pose(Tb)}</pose></frame>""")
+                    if n.endswith("_depth") and n[:-6] in self.cams:
+                        sensors += self.camera_sensors(n[:-6], Tb)
+                parts.append(f"""
+    <joint name="{j['name']}" type="{j['type']}">
+      <pose relative_to="{parent}">{pose(Tj)}</pose>
+      <parent>{parent}</parent><child>{b}</child>
+      <axis><xyz>{f(*j['axis'])}</xyz>
+        <limit>{lim}</limit>
+        <dynamics><damping>{DAMPING[short]}</damping></dynamics>
+      </axis>
+    </joint>
+    <link name="{b}">
+      <pose relative_to="{j['name']}">0 0 0 0 0 0</pose>
+      {self.inertial(d)}{geo}{sensors}
+    </link>{''.join(frames)}""")
+        parts.append("""
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher"/>""")
+        sdf = f"""<?xml version="1.0"?>
+<!-- Generated by scripts/gen_piperx_rig.py from rig_description/ (do not edit). -->
+<sdf version="1.11">
+  <model name="{NAME}">
+{''.join(parts)}
+  </model>
+</sdf>
+"""
+        (self.out / "meshes" / "visual").mkdir(parents=True, exist_ok=True)
+        for m in self.visual_meshes:
+            dst = self.out / "meshes" / "visual" / m
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(DESC / "meshes" / m, dst)
+        shutil.copy(DESC / "meshes" / "piper_x" / "LICENSE.agx_arm_urdf", self.out / "LICENSE.agx_arm_urdf")
+        (self.out / "model.sdf").write_text(sdf)
+        (self.out / "model.config").write_text(f"""<?xml version="1.0"?>
+<model><name>{NAME}</name><version>1.0</version><sdf version="1.11">model.sdf</sdf>
+  <description>BiManualRig: two AgileX PiperX followers with wrist cameras, from the rig URDF.</description>
+</model>
+""")
+
+    def static_blocks(self, link, colours, lab, emissive=0.0):
+        el = self.rig.links[link]
+        out = []
+        for k, (v, c) in enumerate(zip(el.findall("visual"), el.findall("collision"))):
+            name, rgb = colours[k] if k < len(colours) else (f"block{k}", colours[-1][1])
+            T, b = origin_of(v), box_size(v)
+            out.append(f"""
+        <visual name="{name}"><pose>{pose(T)}</pose><geometry><box><size>{f(*b)}</size></box></geometry>{mat(rgb, 0.05, emissive)}{label(lab)}</visual>
+        <collision name="{name}"><pose>{pose(origin_of(c))}</pose><geometry><box><size>{f(*box_size(c))}</size></box></geometry></collision>""")
+        return "".join(out)
+
+    def world(self):
+        T0 = self.T0
+        stands = "".join(f"""
+      <link name="{a}_stand"><pose>{pose(T0[f'{a}_stand'])}</pose>{self.static_blocks(f'{a}_stand', [('stand', (0.12, 0.12, 0.13))], LABELS['bench'])}
+      </link>""" for a in pk.ARMS)
+        lb = T0["lightbox"]
+        cam = "cam_335lg"
+        cam_link = self.rig.links[f"{cam}_link"]
+        Tcl = np.linalg.inv(T0[f"{cam}_depth"]) @ T0[f"{cam}_link"]
+        # Directional lights only: point lights render a white screen-space square in
+        # every headless ogre2 camera image (seen with this Kura build).
+        lights = """
+    <light type="directional" name="lightbox_fill">
+      <cast_shadows>false</cast_shadows>
+      <pose>-1 0 1 0 0 0</pose>
+      <diffuse>0.35 0.35 0.34 1</diffuse><specular>0.05 0.05 0.05 1</specular>
+      <direction>1 0 -0.35</direction>
+    </light>"""
+        return f"""<?xml version="1.0"?>
+<!-- Generated by scripts/gen_piperx_rig.py from rig_description/ (do not edit).
+     The BiManualRig: two PiperX arms at the open front of the lightbox, scene camera
+     behind them. World frame = the rig URDF's world: on the lightbox floor, midway
+     between the arm bases, x into the lightbox, y toward the left arm. -->
+<sdf version="1.11">
+  <world name="{WORLD}">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics">
+      <engine><filename>gz-physics-mujoco-plugin</filename></engine>
+    </plugin>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <!-- Joint-position servo + gravity compensation for both arms, gripper force control,
+         command topics /piperx/<arm>/joint_cmd and /piperx/<arm>/gripper_cmd -->
+    <plugin filename="gz-sim-python-system-loader-system" name="gz::sim::systems::PythonSystemLoader">
+      <module_name>piperx_rig_system</module_name>
+    </plugin>
+
+    <gravity>0 0 -9.81</gravity>
+    <scene>
+      <ambient>0.7 0.7 0.7 1</ambient>
+      <background>0.55 0.56 0.58 1</background>
+      <shadows>true</shadows>
+    </scene>
+    <light type="directional" name="room">
+      <cast_shadows>true</cast_shadows>
+      <pose>-1 0 3 0 0 0</pose>
+      <diffuse>0.45 0.45 0.45 1</diffuse><specular>0.1 0.1 0.1 1</specular>
+      <direction>0.25 0.1 -1</direction>
+    </light>{lights}
+
+    <!-- Office floor: the bench height is a guess (not in the URDF) -->
+    <model name="ground_plane">
+      <static>true</static>
+      <pose>0 0 -0.75 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry></collision>
+        <visual name="visual"><geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>{mat((0.45, 0.45, 0.47), 0.05)}</visual>
+      </link>
+    </model>
+
+    <!-- From the URDF: the lightbox (floor, side walls, back, roof; open at the front) and
+         the arm stands. Bench and rail: guessed from the screenshots, not in the URDF. -->
+    <model name="lightbox">
+      <static>true</static>
+      <link name="lightbox"><pose>{pose(lb)}</pose>{self.static_blocks('lightbox', LIGHTBOX, LABELS['lightbox'], 0.2)}
+      </link>{stands}
+      <link name="bench">
+        <visual name="top"><pose>-0.13 0 -0.015 0 0 0</pose><geometry><box><size>0.46 1.50 0.03</size></box></geometry>{mat((0.80, 0.74, 0.62), 0.05)}{label(LABELS['bench'])}</visual>
+        <collision name="top"><pose>-0.13 0 -0.015 0 0 0</pose><geometry><box><size>0.46 1.50 0.03</size></box></geometry></collision>
+        <visual name="rail"><pose>0.08 0 -0.02 0 0 0</pose><geometry><box><size>0.04 1.40 0.04</size></box></geometry>{mat((0.70, 0.71, 0.73), 0.4)}{label(LABELS['bench'])}</visual>
+      </link>
+    </model>
+
+    <!-- Scene camera cam_335lg (Gemini 335Lg) at the URDF pose: colour 1280x720, depth 848x480,
+         plus a co-located segmentation camera for scorers. -->
+    <model name="{cam}">
+      <static>true</static>
+      <pose>{pose(T0[f'{cam}_depth'])}</pose>
+      <link name="link">
+        <visual name="body"><pose>{pose(Tcl)}</pose><geometry><box><size>{f(*box_size(cam_link.find('visual')))}</size></box></geometry>{mat((0.15, 0.15, 0.16))}</visual>
+        {self.camera_sensors(cam, np.eye(4), scene=True)}
+      </link>
+    </model>
+
+    <include>
+      <uri>model://{NAME}</uri>
+      <pose>0 0 0 0 0 0</pose>
+    </include>
+  </world>
+</sdf>
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(ROOT / "models" / NAME))
+    ap.add_argument("--world", default=str(ROOT / "worlds" / f"{WORLD}.sdf"))
+    a = ap.parse_args()
+    out = pathlib.Path(a.out)
+    if (out / "meshes").exists():
+        shutil.rmtree(out / "meshes")
+    g = Gen(out)
+    g.model()
+    pathlib.Path(a.world).write_text(g.world())
+    print(f"Wrote {out / 'model.sdf'} and {a.world}")
+
+
+if __name__ == "__main__":
+    main()
