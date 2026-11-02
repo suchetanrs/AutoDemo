@@ -1,0 +1,80 @@
+{
+ "name": "bowl",
+ "generator": "scripts/gen_table_assets.py",
+ "frame": "origin at the centre of the bottom face, z up, metres",
+ "mass": 0.13,
+ "density_effective": 435.95,
+ "com": [
+  -0.0,
+  -0.0,
+  0.046507
+ ],
+ "inertia": {
+  "ixx": 0.000579891,
+  "iyy": 0.000579891,
+  "izz": 0.00096972,
+  "ixy": 0.0,
+  "ixz": 0.0,
+  "iyz": 0.0
+ },
+ "bbox_min": [
+  -0.109,
+  -0.109,
+  0.0
+ ],
+ "bbox_max": [
+  0.109,
+  0.109,
+  0.085
+ ],
+ "colour_rgb": [
+  0.98,
+  0.16,
+  0.56
+ ],
+ "visual": "bowl.obj",
+ "visual_watertight": true,
+ "collision": [
+  "collision/bowl_c00.obj",
+  "collision/bowl_c01.obj",
+  "collision/bowl_c02.obj",
+  "collision/bowl_c03.obj",
+  "collision/bowl_c04.obj",
+  "collision/bowl_c05.obj",
+  "collision/bowl_c06.obj",
+  "collision/bowl_c07.obj",
+  "collision/bowl_c08.obj",
+  "collision/bowl_c09.obj",
+  "collision/bowl_c10.obj",
+  "collision/bowl_c11.obj",
+  "collision/bowl_c12.obj",
+  "collision/bowl_c13.obj",
+  "collision/bowl_c14.obj",
+  "collision/bowl_c15.obj",
+  "collision/bowl_c16.obj",
+  "collision/bowl_c17.obj",
+  "collision/bowl_c18.obj",
+  "collision/bowl_c19.obj",
+  "collision/bowl_c20.obj",
+  "collision/bowl_c21.obj",
+  "collision/bowl_c22.obj",
+  "collision/bowl_c23.obj",
+  "collision/bowl_c24.obj"
+ ],
+ "size": [
+  0.218,
+  0.218,
+  0.085
+ ],
+ "rim_outer_radius": 0.105,
+ "foot_radius": 0.065,
+ "depth": 0.085,
+ "wall": 0.0025,
+ "floor": 0.003,
+ "lip": [
+  0.004,
+  0.004
+ ],
+ "wall_angle_from_vertical_deg": 25.2,
+ "material": "polypropylene"
+}

@@ -1,0 +1,90 @@
+{
+ "name": "plate",
+ "generator": "scripts/gen_table_assets.py",
+ "frame": "origin at the centre of the bottom face, z up, metres",
+ "mass": 0.07,
+ "density_effective": 269.66,
+ "com": [
+  0.0,
+  0.001587,
+  0.00621
+ ],
+ "inertia": {
+  "ixx": 0.000292157,
+  "iyy": 0.000440753,
+  "izz": 0.000727158,
+  "ixy": 0.0,
+  "ixz": 0.0,
+  "iyz": -3.09924e-07
+ },
+ "bbox_min": [
+  -0.125,
+  -0.1,
+  0.0
+ ],
+ "bbox_max": [
+  0.125,
+  0.1,
+  0.022
+ ],
+ "colour_rgb": [
+  0.8,
+  0.77,
+  0.66
+ ],
+ "visual": "plate.obj",
+ "visual_watertight": true,
+ "collision": [
+  "collision/plate_c00.obj",
+  "collision/plate_c01.obj",
+  "collision/plate_c02.obj",
+  "collision/plate_c03.obj",
+  "collision/plate_c04.obj",
+  "collision/plate_c05.obj",
+  "collision/plate_c06.obj",
+  "collision/plate_c07.obj",
+  "collision/plate_c08.obj",
+  "collision/plate_c09.obj",
+  "collision/plate_c10.obj",
+  "collision/plate_c11.obj",
+  "collision/plate_c12.obj",
+  "collision/plate_c13.obj",
+  "collision/plate_c14.obj",
+  "collision/plate_c15.obj",
+  "collision/plate_c16.obj",
+  "collision/plate_c17.obj",
+  "collision/plate_c18.obj",
+  "collision/plate_c19.obj",
+  "collision/plate_c20.obj",
+  "collision/plate_c21.obj",
+  "collision/plate_c22.obj"
+ ],
+ "size": [
+  0.25,
+  0.2,
+  0.022
+ ],
+ "wall": 0.003,
+ "floor": 0.003,
+ "rim_height": 0.022,
+ "corner_radius": 0.03,
+ "foot_inset": 0.005,
+ "dividers": {
+  "long": {
+   "y": 0.015,
+   "height": 0.018,
+   "thickness": 0.003
+  },
+  "short": {
+   "x": 0.0,
+   "y": [
+    0.015,
+    0.092
+   ],
+   "height": 0.018,
+   "thickness": 0.003
+  }
+ },
+ "compartments": "big one at local y < 0.015 (front when yaw = -90 deg in the world), two small ones at y > 0.015 split at x = 0",
+ "material": "moulded fibre (bagasse) look"
+}
