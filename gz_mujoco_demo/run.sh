@@ -8,6 +8,13 @@
 #                       output/piperx_rig/frames/; SIM_FRAMES_DIR=/abs/path copies them
 #   ./run.sh rig-gui    the rig with the Gazebo GUI, idle (drive it over
 #                       /piperx/<arm>/joint_cmd, /piperx/<arm>/gripper_cmd)
+#   ./run.sh moveit-build  build the MoveIt 2 Jazzy image (moveit/docker/Dockerfile)
+#   ./run.sh moveit-test   rig sim + UDP bridge (headless) + MoveIt test
+#                          (moveit/piperx_moveit/moveit_test.py): PASS/FAIL in
+#                          output/moveit_test/summary.txt; SIM_METRICS_DIR copies it;
+#                          MOVEIT_VIDEO=1 records output/moveit_test.mp4 (scene camera)
+#   ./run.sh moveit-sim [gui]  rig sim + bridge only (headless, or with the GUI); then use
+#   ./run.sh moveit-shell      a shell in the MoveIt container (python3 -m piperx_moveit...)
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
 # output/can_on_plate/summary.{json,txt}; exit code 0 = PASS.
 # SIM_METRICS_DIR=/abs/path also copies the summary there.
@@ -18,11 +25,11 @@ cd "$(dirname "$0")"
 [[ -f gz_ws/install/setup.bash ]] || { echo "Build Gazebo first: ./build_gz.sh"; exit 1; }
 MODE="${1:-gui}"
 SCENE=can_on_plate
-[[ "$MODE" == rig* ]] && SCENE=piperx_rig
+[[ "$MODE" == rig* || "$MODE" == moveit* ]] && SCENE=piperx_rig
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
-if [[ "$MODE" != headless && "$MODE" != rig ]]; then
+if [[ "$MODE" == gui || "$MODE" == rig-gui || ( "$MODE" == moveit-sim && "${2:-}" == gui ) ]]; then
   xhost +SI:localuser:"$(id -un)" >/dev/null
 fi
 
@@ -49,6 +56,52 @@ DOCKER_ARGS=(
 
 if [[ "$MODE" == shell ]]; then
   exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash
+fi
+
+# ---- Task 3: MoveIt 2 (ROS 2 Jazzy container) + UDP bridge to the ROS-free sim ----
+MOVEIT_IMAGE=piperx-moveit-jazzy:latest
+MOVEIT_ARGS=(
+  --rm --net host -u "$(id -u):$(id -g)" -e HOME=/tmp
+  -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-73}" -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+  -v "$PWD":/demo -w /demo/moveit
+)
+if [[ "$MODE" == moveit-build ]]; then
+  exec docker build -t $MOVEIT_IMAGE moveit/docker
+fi
+if [[ "$MODE" == moveit-shell ]]; then
+  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c "source /opt/ros/jazzy/setup.bash; exec bash"
+fi
+# sim + bridge in the gz image; gz starts paused, the MoveIt side unpauses via the bridge
+SIM_CMD="set +u; source /opt/gz_ws/install/setup.bash; set -u
+  python3 scripts/gen_piperx_rig.py
+  mkdir -p output/$SCENE-moveit && cd output/$SCENE-moveit && rm -f MUJOCO_LOG.TXT
+  python3 /demo/scripts/piperx_bridge.py > bridge.log 2>&1 &"
+if [[ "$MODE" == moveit-sim ]]; then
+  GZ="gz sim -s --headless-rendering -v 3"; [[ "${2:-}" == gui ]] && GZ="gz sim -v 3"
+  exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "$SIM_CMD
+    exec $GZ /demo/worlds/$SCENE.sdf"
+fi
+if [[ "$MODE" == moveit-test ]]; then
+  OUT=output/moveit_test
+  mkdir -p $OUT output/$SCENE-moveit
+  SIM_NAME=piperx_sim_$$
+  DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
+  docker run -d --name $SIM_NAME "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "$SIM_CMD
+    exec gz sim -s --headless-rendering -v 3 /demo/worlds/$SCENE.sdf > gz_sim.log 2>&1" >/dev/null
+  trap 'docker logs $SIM_NAME > output/$SCENE-moveit/container.log 2>&1; docker rm -f $SIM_NAME >/dev/null 2>&1' EXIT
+  RC=0
+  timeout "${MOVEIT_TEST_TIMEOUT:-1500}" docker run "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c \
+    "source /opt/ros/jazzy/setup.bash; python3 -m piperx_moveit.moveit_test --out /demo/$OUT \
+     ${MOVEIT_VIDEO:+--video /demo/output/moveit_test.mp4}" || RC=$?
+  # the gz log must be clean too (same allow-list as ./run.sh rig)
+  if grep -E '\[Err\]|Nan, Inf or huge' output/$SCENE-moveit/gz_sim.log \
+      | grep -vE 'huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'; then
+    echo "FAIL  gz log has errors (output/$SCENE-moveit/gz_sim.log)"; RC=1
+  fi
+  if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
+    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.json $OUT/summary.txt output/$SCENE-moveit/{gz_sim,bridge}.log "$SIM_METRICS_DIR"/
+  fi
+  exit $RC
 fi
 
 if [[ "$MODE" == rig || "$MODE" == rig-gui ]]; then

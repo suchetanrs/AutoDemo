@@ -66,6 +66,8 @@ wrist cameras, the lightbox, the arm stands and the scene camera. No objects yet
 | `scripts/piperx_rig_system.py` | In-sim controller (1 kHz): joint-position servo, gripper, command topics, `/piperx/state` |
 | `scripts/rig_test.py` | PASS/FAIL test + frame dump (used by `./run.sh rig`) |
 | `scripts/rig_compare.py` | Host-side (PIL) sheet: real screenshots vs sim frames |
+| `scripts/piperx_bridge.py` | UDP JSON <-> gz-transport bridge for the MoveIt container (task 3, see `moveit/README.md`) |
+| `moveit/` | MoveIt 2 Jazzy image, config (SRDF, limits, planners) and the `piperx_moveit` Python API + test |
 
 ```bash
 ./run.sh rig        # headless: generate, test, frames -> output/piperx_rig/{summary.txt,frames/}
@@ -83,7 +85,8 @@ arm bases, x into the lightbox, y toward the left arm. Joint names are the URDF'
 |---|---|---|
 | `/piperx/<arm>/joint_cmd` | `gz.msgs.Double_V` | 6 joint targets [rad], clipped to the URDF limits; setpoint slews at <= `PIPERX_MAX_JOINT_VEL` (1.5 rad/s) |
 | `/piperx/<arm>/gripper_cmd` | `gz.msgs.Double` | jaw opening [m], 0 .. 0.1 (the rig's `<arm>_gripper`; each finger moves half) |
-| `/piperx/state` | `gz.msgs.StringMsg` (JSON, 50 Hz sim) | per arm `q`, `qd`, `sp`, `target`, `grip`, `tcp`, `link6`, `base`; world pose of every camera sensor (`[x y z qw qx qy qz]`) |
+| `/piperx/joint_traj` | `gz.msgs.StringMsg` (JSON) | `{"id", "arms": {<arm>: {"t": [..], "q": [[6], ..]}}}`: trajectory for one or both arms, interpolated in-loop at 1 kHz against sim time (task 3; a `joint_cmd` cancels it). Use this instead of streaming `joint_cmd` (streamed commands arrive late) |
+| `/piperx/state` | `gz.msgs.StringMsg` (JSON, 50 Hz sim) | per arm `q`, `qd`, `sp`, `target`, `grip`, `tcp`, `link6`, `base`; world pose of every camera sensor (`[x y z qw qx qy qz]`); `traj` `{id, done}` |
 | `/world/piperx_rig/model/piperx_rig/joint_state` | `gz.msgs.Model` | JointStatePublisher |
 
 `<arm>` = `left` | `right`. Start: both arms at the rig's home
@@ -113,6 +116,18 @@ arm; arm links do not collide with each other or with the other arm (only with
 the world). Not in the URDF, guessed from the screenshots: the bench under the
 stands (top at z = 0), the front rail (visual), colours, lights, the office floor
 0.75 m below.
+
+## Motion planning: MoveIt 2 (`./run.sh moveit-test`)
+
+MoveIt 2 (ROS 2 Jazzy) in its own image plans for both arms (collision-aware, arm-arm
+included) and executes in this sim through `scripts/piperx_bridge.py` (UDP JSON <->
+gz transport). Python API, config, reachability and the test: [`moveit/README.md`](moveit/README.md).
+
+```bash
+./run.sh moveit-build   # once
+./run.sh moveit-test    # PASS/FAIL, output/moveit_test/summary.txt
+./run.sh moveit-sim     # sim + bridge; then ./run.sh moveit-shell for the API
+```
 
 ## Asset pipeline (articulated URDF -> SDF)
 
