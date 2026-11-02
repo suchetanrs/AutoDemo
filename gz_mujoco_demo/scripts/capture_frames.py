@@ -83,12 +83,18 @@ class Capture:
                 del d[min(d)]
 
     def subscribe_images(self, gt_topics):
+        topics = []
         for cam, kind in self.streams:
-            self.node.subscribe(Image, f"/cam_hal/{cam}/{kind}/image",
-                                lambda m, k=(cam, kind): self.on_image(k, m))
+            topics.append((f"/cam_hal/{cam}/{kind}/image", (cam, kind)))
         for cam, kind in gt_topics:
-            self.node.subscribe(Image, f"/cam_hal/{cam}/segmentation/labels_map",
-                                lambda m, k=(cam, kind): self.on_image(k, m))
+            topics.append((f"/cam_hal/{cam}/segmentation/labels_map", (cam, kind)))
+        for topic, k in topics:
+            self.node.subscribe(Image, topic, lambda m, k=k: self.on_image(k, m))
+        return [t for t, _ in topics]
+
+    def unsubscribe(self, topics):
+        for t in topics:
+            self.node.unsubscribe(t)
 
     def t(self):
         with self.lock:
@@ -104,6 +110,78 @@ class Capture:
 
 def K_of(m):
     return [list(m.intrinsics.k[0:3]), list(m.intrinsics.k[3:6]), list(m.intrinsics.k[6:9])]
+
+
+def grab(cap, out, cams, gt_topics, world, timeout=180.0):
+    """Subscribe to the image streams, keep the first stamp common to all of them, unsubscribe and
+    write the capture dir. -> (rc, message). Also used by scripts/piperx_bridge.py (task 7)."""
+    end = time.time() + timeout
+    with cap.lock:
+        cap.buf.clear()
+    topics = cap.subscribe_images(gt_topics)
+    keys = cap.streams + gt_topics
+    t0 = time.time()
+    ts = None
+    while ts is None:
+        if time.time() > end:
+            with cap.lock:
+                have = {f"{k[0]}/{k[1]}": len(cap.buf.get(k, {})) for k in keys}
+            cap.unsubscribe(topics)
+            return 2, f"no common stamp across streams: {have}"
+        time.sleep(0.05)
+        ts = cap.common_stamp(keys)
+    t_wait = time.time() - t0
+    cap.unsubscribe(topics)         # gz renders a camera only while someone listens
+    with cap.lock:
+        msgs = {k: cap.buf[k][ts] for k in keys}
+        info = dict(cap.info)
+        st = cap.state
+    os.makedirs(out, exist_ok=True)
+    for cam in cams:
+        d_out = os.path.join(out, cam)
+        os.makedirs(d_out, exist_ok=True)
+        m = msgs[(cam, "color")]
+        rgb = np.frombuffer(m.data, np.uint8).reshape(m.height, m.step // 3 if m.step else m.width, 3)[:, :m.width]
+        write_png(os.path.join(d_out, "color.png"), rgb)
+        m = msgs[(cam, "depth")]
+        d = np.frombuffer(m.data, np.float32).reshape(m.height, m.width).copy()
+        ref = CAMS[cam]["depth"]
+        d[~np.isfinite(d) | (d < ref["near"]) | (d > ref["far"])] = 0.0
+        np.save(os.path.join(d_out, "depth.npy"), d)
+        write_png(os.path.join(d_out, "depth_mm.png"), np.round(d * 1000).astype(np.uint16))
+        write_png(os.path.join(d_out, "depth_vis.png"), false_colour(d, ref["near"], ref["far"]))
+        ci = {"stamp": ts}
+        for kind in ("color", "depth"):
+            im = info.get((cam, kind))
+            ci[kind] = {"width": im.width, "height": im.height, "K": K_of(im),
+                        "frame_id": f"{cam}_depth (optical: z forward, x right, y down)"} if im else None
+        ci["depth"]["near"], ci["depth"]["far"] = ref["near"], ref["far"]
+        pose = (st or {}).get("cameras", {}).get(f"{cam}_color")
+        ci["T_world_optical"] = {"pose7_xyz_wxyz": pose,
+                                 "note": "gz sensor frame (x forward, y left, z up); optical = R_OPT_GZ"} if pose else None
+        with open(os.path.join(d_out, "camera_info.json"), "w") as fh:
+            json.dump(ci, fh, indent=1)
+    if cap.gt:
+        with cap.lock:
+            poses = dict(cap.poses)
+        if poses:
+            k = min(poses, key=lambda s: abs(s - ts))       # objects are at rest: nearest stamp
+            os.makedirs(os.path.join(out, "gt"), exist_ok=True)
+            with open(os.path.join(out, "gt", "object_poses.json"), "w") as fh:
+                json.dump({"stamp": k, "capture_stamp": ts, "format": "x y z qw qx qy qz (world)",
+                           "poses": poses[k]}, fh, indent=1)
+    for cam, _ in gt_topics:
+        os.makedirs(os.path.join(out, "gt"), exist_ok=True)
+        m = msgs[(cam, "segmentation")]
+        lab = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, -1)[..., 0]
+        write_png(os.path.join(out, "gt", f"{cam}_labels.png"), np.ascontiguousarray(lab))
+    meta = {"world": world, "sim_time": ts, "cams": cams, "gt_cams": [c for c, _ in gt_topics],
+            "arms": {n: {"q": v["q"], "grip": v["grip"]} for n, v in (st or {}).get("arms", {}).items()},
+            "wall_wait_s": round(t_wait, 2)}
+    with open(os.path.join(out, "meta.json"), "w") as fh:
+        json.dump(meta, fh, indent=1)
+    return 0, (f"captured {len(cams)} cameras at sim t={ts:.3f} s (gt: {meta['gt_cams']}) -> {out} "
+               f"({t_wait:.1f} s wall)")
 
 
 def main():
@@ -140,70 +218,9 @@ def main():
                 break
             time.sleep(0.1)
         gt_topics = [(c, k) for c, k in cap.gt if f"/cam_hal/{c}/segmentation/labels_map" in topics]
-    cap.subscribe_images(gt_topics)
-    keys = cap.streams + gt_topics
-    t0 = time.time()
-    ts = None
-    while ts is None:
-        if time.time() > end:
-            with cap.lock:
-                have = {f"{k[0]}/{k[1]}": len(cap.buf.get(k, {})) for k in keys}
-            print(f"no common stamp across streams: {have}", flush=True)
-            return 2
-        time.sleep(0.05)
-        ts = cap.common_stamp(keys)
-    t_wait = time.time() - t0
-    with cap.lock:
-        msgs = {k: cap.buf[k][ts] for k in keys}
-        info = dict(cap.info)
-        st = cap.state
-    os.makedirs(a.out, exist_ok=True)
-    for cam in cams:
-        d_out = os.path.join(a.out, cam)
-        os.makedirs(d_out, exist_ok=True)
-        m = msgs[(cam, "color")]
-        rgb = np.frombuffer(m.data, np.uint8).reshape(m.height, m.step // 3 if m.step else m.width, 3)[:, :m.width]
-        write_png(os.path.join(d_out, "color.png"), rgb)
-        m = msgs[(cam, "depth")]
-        d = np.frombuffer(m.data, np.float32).reshape(m.height, m.width).copy()
-        ref = CAMS[cam]["depth"]
-        d[~np.isfinite(d) | (d < ref["near"]) | (d > ref["far"])] = 0.0
-        np.save(os.path.join(d_out, "depth.npy"), d)
-        write_png(os.path.join(d_out, "depth_mm.png"), np.round(d * 1000).astype(np.uint16))
-        write_png(os.path.join(d_out, "depth_vis.png"), false_colour(d, ref["near"], ref["far"]))
-        ci = {"stamp": ts}
-        for kind in ("color", "depth"):
-            im = info.get((cam, kind))
-            ci[kind] = {"width": im.width, "height": im.height, "K": K_of(im),
-                        "frame_id": f"{cam}_depth (optical: z forward, x right, y down)"} if im else None
-        ci["depth"]["near"], ci["depth"]["far"] = ref["near"], ref["far"]
-        pose = (st or {}).get("cameras", {}).get(f"{cam}_color")
-        ci["T_world_optical"] = {"pose7_xyz_wxyz": pose,
-                                 "note": "gz sensor frame (x forward, y left, z up); optical = R_OPT_GZ"} if pose else None
-        with open(os.path.join(d_out, "camera_info.json"), "w") as fh:
-            json.dump(ci, fh, indent=1)
-    if a.gt:
-        with cap.lock:
-            poses = dict(cap.poses)
-        if poses:
-            k = min(poses, key=lambda s: abs(s - ts))       # objects are at rest: nearest stamp
-            os.makedirs(os.path.join(a.out, "gt"), exist_ok=True)
-            with open(os.path.join(a.out, "gt", "object_poses.json"), "w") as fh:
-                json.dump({"stamp": k, "capture_stamp": ts, "format": "x y z qw qx qy qz (world)",
-                           "poses": poses[k]}, fh, indent=1)
-    for cam, _ in gt_topics:
-        os.makedirs(os.path.join(a.out, "gt"), exist_ok=True)
-        m = msgs[(cam, "segmentation")]
-        lab = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, -1)[..., 0]
-        write_png(os.path.join(a.out, "gt", f"{cam}_labels.png"), np.ascontiguousarray(lab))
-    meta = {"world": a.world, "sim_time": ts, "cams": cams, "gt_cams": [c for c, _ in gt_topics],
-            "arms": {n: {"q": v["q"], "grip": v["grip"]} for n, v in (st or {}).get("arms", {}).items()},
-            "wall_wait_s": round(t_wait, 2)}
-    with open(os.path.join(a.out, "meta.json"), "w") as fh:
-        json.dump(meta, fh, indent=1)
-    print(f"captured {len(cams)} cameras at sim t={ts:.3f} s (gt: {meta['gt_cams']}) -> {a.out} "
-          f"({t_wait:.1f} s wall)", flush=True)
-    return 0
+    rc, text = grab(cap, a.out, cams, gt_topics, a.world, end - time.time())
+    print(text, flush=True)
+    return rc
 
 
 if __name__ == "__main__":

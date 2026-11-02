@@ -16,12 +16,20 @@ networking). This process is the only gz-side piece of task 3.
     {"cmd": "unpause"}                                 -> /world/<world>/control
     {"cmd": "record", "start": true, "path": "/demo/output/x.mp4"}
                                          -> /cam_335lg/record_video (scene camera MP4)
+    {"cmd": "capture", "out": "/demo/output/..../cap1"}   (task 7)
+        one synchronized RGB / depth / camera_info set of every rig camera written to "out"
+        (scripts/capture_frames.py layout, never gt/), then "out"/capture_done.json
+        {"ok", "message"} as the completion signal (the client waits for that file)
+    {"cmd": "status", "text": "..."}                  -> --status topic (task 7 progress lines)
 
   piperx_bridge.py [--world piperx_rig] [--state-port 47101] [--cmd-port 47100]
+                   [--status /table_clean/status]
 """
 import argparse
 import json
+import os
 import socket
+import sys
 import threading
 
 from gz.msgs.boolean_pb2 import Boolean
@@ -34,8 +42,10 @@ from gz.transport import Node
 
 
 class Bridge:
-    def __init__(self, world, state_port, cmd_port):
+    def __init__(self, world, state_port, cmd_port, status_topic):
         self.world = world
+        self.cap = None
+        self.cap_lock = threading.Lock()
         self.node = Node()
         self.pub_q = {a: self.node.advertise(f"/piperx/{a}/joint_cmd", Double_V) for a in ("left", "right")}
         self.pub_g = {a: self.node.advertise(f"/piperx/{a}/gripper_cmd", Double) for a in ("left", "right")}
@@ -45,6 +55,7 @@ class Bridge:
         self.inp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.inp.bind(("127.0.0.1", cmd_port))
         self.pub_traj = self.node.advertise("/piperx/joint_traj", StringMsg)
+        self.pub_status = self.node.advertise(status_topic, StringMsg)
         self.node.subscribe(StringMsg, "/piperx/state", self.on_state)
         threading.Thread(target=self.cmd_loop, daemon=True).start()
         print(f"[piperx_bridge] state -> udp:{state_port}, cmds <- udp:{cmd_port}", flush=True)
@@ -87,10 +98,33 @@ class Bridge:
                     req.format, req.save_filename = "mp4", c.get("path", "")
                     ok, _ = self.node.request("/cam_335lg/record_video", req, VideoRecord, Boolean, 5000)
                     print(f"[piperx_bridge] record start={req.start}: {ok}", flush=True)
+                elif kind == "capture":
+                    threading.Thread(target=self.capture, args=(c["out"],), daemon=True).start()
+                elif kind == "status":
+                    m = StringMsg()
+                    m.data = str(c["text"])
+                    self.pub_status.publish(m)
                 else:
                     print(f"[piperx_bridge] unknown command {kind!r}", flush=True)
             except Exception as e:  # keep the bridge alive on a bad datagram
                 print(f"[piperx_bridge] bad command: {e}", flush=True)
+
+
+    def capture(self, out):
+        with self.cap_lock:
+            try:
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                import capture_frames as cf
+                from rig_test import CAMS
+                if self.cap is None:
+                    self.cap = cf.Capture(list(CAMS), gt=False)
+                rc, text = cf.grab(self.cap, out, list(CAMS), [], self.world, timeout=120)
+            except Exception as e:  # report to the client instead of dying
+                rc, text = 2, f"{type(e).__name__}: {e}"
+            print(f"[piperx_bridge] capture: {text}", flush=True)
+            os.makedirs(out, exist_ok=True)
+            with open(os.path.join(out, "capture_done.json"), "w") as f:
+                json.dump({"ok": rc == 0, "message": text}, f)
 
 
 def main():
@@ -98,8 +132,9 @@ def main():
     ap.add_argument("--world", default="piperx_rig")
     ap.add_argument("--state-port", type=int, default=47101)
     ap.add_argument("--cmd-port", type=int, default=47100)
+    ap.add_argument("--status", default="/table_clean/status")
     a = ap.parse_args()
-    Bridge(a.world, a.state_port, a.cmd_port)
+    Bridge(a.world, a.state_port, a.cmd_port, a.status)
     threading.Event().wait()
 
 
