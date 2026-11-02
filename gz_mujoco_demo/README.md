@@ -129,6 +129,45 @@ gz transport). Python API, config, reachability and the test: [`moveit/README.md
 ./run.sh moveit-sim     # sim + bridge; then ./run.sh moveit-shell for the API
 ```
 
+## Table cleaning with ground truth (`./run.sh table-clean-gt`, task 4)
+
+The rig plus the three real objects, and a scripted pick of the plate and the bowl into
+the bin that reads object poses from the simulator (the only pipeline allowed to).
+
+```bash
+./run.sh table-clean-gt    # PASS/FAIL, output/table_clean_gt/summary.txt, MP4 output/table_clean_gt.mp4
+./run.sh table-clean-gui   # the same world in the Gazebo GUI, idle
+```
+
+| Path | What |
+|---|---|
+| `scripts/gen_table_assets.py` -> `object_models/{plate,bowl,bin}/` | Procedural meshes (tracked: the "known object models"): visual OBJ, one OBJ per convex collision piece, `model.json` (size, mass, COM, inertia, colour) |
+| `scripts/gen_piperx_rig.py --scene table_clean` | `worlds/piperx_table_clean.sdf` + `models/table_*` (generated, git-ignored); poses in `TABLE_CLEAN` |
+| `scripts/table_clean_gt.py` | Driver (gz image, next to `gz sim`): poses from `/world/<w>/dynamic_pose/info`, rim/divider grasps from the model, drop-pose search, IK waypoints, one `/piperx/joint_traj` per move, checks |
+| `scripts/piperx_ik.py` | Numeric IK (damped least squares) + straight TCP lines + trapezoid joint moves for one arm (numpy) |
+
+- Objects: plate 25 x 20 x 2.2 cm, 70 g; bowl 21.8 cm across the lip, 8.5 cm deep, 130 g;
+  bin 46.6 x 36.6 x 27 cm, 1.4 kg (all dynamic). Collisions are exact convex pieces: thin
+  walls cut into ~2 cm segments x height bands, because MuJoCo makes ONE contact per
+  convex pair: a finger on a single-piece wall is a hinge and the object rolls out.
+- Right arm for both objects (the left arm cannot reach the bin). Plate: vertical pinch
+  on the long divider next to the T-junction (rims are 2.2 cm high and drafted 13 deg; a
+  vertical pinch on the rim lets the plate roll out, a wall-parallel one lost it at lift).
+  Bowl: pinch of the front wall 4 cm below the lip, hand parallel to the 25-deg wall.
+- Drop: the carried object is predicted rigidly from the grasp; TCP poses (x, y, z,
+  pitch, heading) with the whole object over the bin opening and 3 cm above the rim are
+  tried with IK and a lift + transit (joint move or straight lines) that keeps the arm and
+  the object clear of the bin, the floor and the other object (point vs box tests; no
+  planner). Then open, retreat, next object, home.
+- Gripper: the rig controller as is (finger PD, 10 N cap). Closing to 0 on a thin wall
+  squeezes only ~1.5 N (PD on a few mm), which holds both objects; a harder squeeze made
+  the fingers sink through the light plate's walls (soft, mass-scaled MuJoCo contacts) and
+  jam. Friction: MuJoCo default 1.0 (SDF `<friction>` is not mapped by the plugin).
+- Checks: each object's hull inside the bin footprint, its COM below the rim, settled
+  (< 3 mm in 1.5 s); objects on the lightbox floor; bin not pushed; arm home; clean log
+  (`[Err]`, NaN and MuJoCo `ERROR:` lines). `SIM_METRICS_DIR` / `SIM_DATA_DIR` copy the
+  summary + logs / the MP4 + `initial_scene.png`.
+
 ## Asset pipeline (articulated URDF -> SDF)
 
 `asset_pipeline/urdf_to_gz.py INPUT OUT_DIR [--config cfg.yaml] [--name NAME]`

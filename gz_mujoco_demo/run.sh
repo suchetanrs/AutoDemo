@@ -15,6 +15,13 @@
 #                          MOVEIT_VIDEO=1 records output/moveit_test.mp4 (scene camera)
 #   ./run.sh moveit-sim [gui]  rig sim + bridge only (headless, or with the GUI); then use
 #   ./run.sh moveit-shell      a shell in the MoveIt container (python3 -m piperx_moveit...)
+#   ./run.sh table-clean-gt    task 4: rig + plate/bowl/bin (worlds/piperx_table_clean.sdf,
+#                       generated), scripted ground-truth pick of plate and bowl into the bin
+#                       (scripts/table_clean_gt.py) driven by sim_test.py: PASS/FAIL in
+#                       output/table_clean_gt/summary.{txt,json}, MP4 output/table_clean_gt.mp4,
+#                       initial scene frame output/table_clean_gt/initial_scene.png.
+#                       SIM_METRICS_DIR copies summary + logs, SIM_DATA_DIR the MP4 + frame
+#   ./run.sh table-clean-gui   the same world with the Gazebo GUI, idle
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
 # output/can_on_plate/summary.{json,txt}; exit code 0 = PASS.
 # SIM_METRICS_DIR=/abs/path also copies the summary there.
@@ -26,10 +33,11 @@ cd "$(dirname "$0")"
 MODE="${1:-gui}"
 SCENE=can_on_plate
 [[ "$MODE" == rig* || "$MODE" == moveit* ]] && SCENE=piperx_rig
+[[ "$MODE" == table-clean* ]] && SCENE=piperx_table_clean
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
-if [[ "$MODE" == gui || "$MODE" == rig-gui || ( "$MODE" == moveit-sim && "${2:-}" == gui ) ]]; then
+if [[ "$MODE" == gui || "$MODE" == rig-gui || "$MODE" == table-clean-gui || ( "$MODE" == moveit-sim && "${2:-}" == gui ) ]]; then
   xhost +SI:localuser:"$(id -un)" >/dev/null
 fi
 
@@ -127,6 +135,41 @@ if [[ "$MODE" == rig || "$MODE" == rig-gui ]]; then
   fi
   if [[ "$MODE" == rig && -n "${SIM_FRAMES_DIR:-}" ]]; then
     mkdir -p "$SIM_FRAMES_DIR" && cp $OUT/frames/*.png "$SIM_FRAMES_DIR"/
+  fi
+  exit $RC
+fi
+
+# ---- Task 4: table cleaning with sim ground truth (the only task allowed to use it) ----
+if [[ "$MODE" == table-clean-gt || "$MODE" == table-clean-gui ]]; then
+  OUT=output/table_clean_gt
+  VIDEO=output/table_clean_gt.mp4
+  mkdir -p $OUT
+  RC=0
+  # world starts paused; sim_test.py starts the MP4 and unpauses; the driver waits for state
+  docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+    set +u; source /opt/gz_ws/install/setup.bash; set -u
+    python3 scripts/gen_piperx_rig.py --scene table_clean
+    cd $OUT && rm -f MUJOCO_LOG.TXT result.json initial_scene.png
+    if [[ '$MODE' == table-clean-gui ]]; then exec gz sim -r -v 3 /demo/worlds/$SCENE.sdf; fi
+    gz sim -s --headless-rendering -v 3 /demo/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
+    GZ_PID=\$!
+    python3 /demo/scripts/table_clean_gt.py --out /demo/$OUT --world $SCENE \
+      --frame /demo/$OUT/initial_scene.png > driver.log 2>&1 &
+    DRV_PID=\$!
+    RC=0
+    python3 /demo/scripts/sim_test.py --out /demo/$OUT --log gz_sim.log \
+      --world $SCENE --camera cam_335lg --status /table_clean/status --label TABLE_CLEAN_GT \
+      --video /demo/$VIDEO --timeout ${T4_TIMEOUT:-1200} \
+      --allow 'huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000' || RC=\$?
+    kill \$DRV_PID 2>/dev/null; wait \$DRV_PID 2>/dev/null
+    kill \$GZ_PID; wait \$GZ_PID 2>/dev/null
+    exit \$RC
+  " || RC=$?
+  if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
+    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.json $OUT/summary.txt $OUT/gz_sim.log $OUT/driver.log "$SIM_METRICS_DIR"/
+  fi
+  if [[ -n "${SIM_DATA_DIR:-}" ]]; then
+    mkdir -p "$SIM_DATA_DIR" && cp $VIDEO $OUT/initial_scene.png "$SIM_DATA_DIR"/ 2>/dev/null || true
   fi
   exit $RC
 fi
