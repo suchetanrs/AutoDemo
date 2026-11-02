@@ -1,6 +1,6 @@
 """HTTP perception service (stdlib only on top of the segmenter). One model, one request at a time.
 
-  python -m autodemo_perception.server [--model gdino-base+sam2.1-large+clip-l] [--port 47200]
+  python -m autodemo_perception.server [--model gdino-base+sam2.1-large+siglip] [--port 47200]
 
 GET  /health                -> {"model", "device", "ok"}
 POST /segment               {"rgb_npy_b64" | "rgb_png_b64", "prompts"?: {obj: [phrases]}}
@@ -71,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     global SEG
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="gdino-base+sam2.1-large+clip-l")
+    ap.add_argument("--model", default="gdino-base+sam2.1-large+siglip")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=47200)
     a = ap.parse_args()

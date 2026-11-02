@@ -1,15 +1,15 @@
 """Text-prompted instance segmentation behind one small interface.
 
-    seg = make_segmenter("gdino-base+sam2.1-large")      # or any name in SEGMENTERS
-    dets = seg.segment(rgb, {"plate": ["beige plate", "plate"], "bowl": ["pink bowl"]})
-    dets["plate"].mask  # HxW bool,  .score (detector), .mask_score (SAM), .box (x1,y1,x2,y2 px), .phrase
+    seg = make_segmenter("gdino-base+sam2.1-large+siglip")   # '<DETECTORS>+<SAMS>[+<VERIFIERS>]'
+    dets = seg.segment(rgb, {"plate": ["beige plate"], "bowl": ["pink bowl"]})
+    dets["plate"].mask  # HxW bool, .score, .det_score, .verify_p, .mask_score (SAM), .box (x1,y1,x2,y2 px), .phrase
 
 segment(rgb, prompts) takes an HxWx3 uint8 RGB image and {object: [phrases]} and returns
 {object: Detection} for the objects it found (missing key = not found). One detection per
 object. GroundedSam2: Grounding DINO proposes boxes for all phrases in one pass, SAM 2.1 turns
-every candidate box into a mask, and (optionally) CLIP re-labels each masked crop over the
+every candidate box into a mask, and (optionally) SigLIP/CLIP re-labels each masked crop over the
 object descriptions plus a few scene negatives (floor, wall, robot gripper): a candidate keeps
-the object CLIP prefers (or is dropped if a negative wins), score = det_score x p_clip. This
+the object the verifier prefers (or is dropped if a negative wins), score = det_score x p. This
 removes GDINO's label mix-ups (a close-up bin read as "pink bowl") and false positives on the
 floor in the wrist views. A SAM 3.x segmenter (native text prompts) only has to implement
 Segmenter.segment with the same signature.
@@ -137,16 +137,17 @@ SAMS = {"sam2.1-tiny": "facebook/sam2.1-hiera-tiny", "sam2.1-small": "facebook/s
         "sam2.1-base": "facebook/sam2.1-hiera-base-plus", "sam2.1-large": "facebook/sam2.1-hiera-large"}
 
 
-class ClipVerifier:
-    """Zero-shot classification of masked crops (crop to the box + 10 %, outside the mask white:
+class Verifier:
+    """Zero-shot (CLIP / SigLIP) classification of masked crops (crop to the box + 10 %, outside the mask white:
     a grey/black fill made CLIP pick "grey robot arm"/"black robot gripper" for the bin)."""
 
     def __init__(self, model_id, device):
-        from transformers import CLIPModel, CLIPProcessor
-        self.proc = CLIPProcessor.from_pretrained(model_id)
-        self.model = CLIPModel.from_pretrained(model_id, torch_dtype=torch.float16 if device == "cuda" else None)
+        from transformers import AutoModel, AutoProcessor
+        self.proc = AutoProcessor.from_pretrained(model_id)
+        self.model = AutoModel.from_pretrained(model_id, dtype=torch.float16 if device == "cuda" else None)
         self.model = self.model.to(device).eval()
         self.device = device
+        self.padding = "max_length" if "siglip" in model_id else True    # SigLIP was trained with max_length
 
     @staticmethod
     def crop(rgb, mask, box):
@@ -161,20 +162,22 @@ class ClipVerifier:
 
     @torch.inference_mode()
     def probs(self, crops, texts):
-        inputs = self.proc(text=texts, images=crops, return_tensors="pt", padding=True).to(self.device)
+        inputs = self.proc(text=texts, images=crops, return_tensors="pt", padding=self.padding).to(self.device)
         if self.device == "cuda":
             inputs["pixel_values"] = inputs["pixel_values"].half()
         return self.model(**inputs).logits_per_image.float().softmax(-1).cpu().numpy()
 
 
-VERIFIERS = {"clip-l": "openai/clip-vit-large-patch14"}
+# SigLIP so400m: 1/45 errors on the dev candidates (a 1160 px plate sliver) vs 3-5 for CLIP ViT-L/14,
+# which called the close-up bin in the right wrist view "a grey robot arm" (logs/t5_dev_probe4.log)
+VERIFIERS = {"clip-l": "openai/clip-vit-large-patch14", "siglip": "google/siglip-so400m-patch14-384"}
 
 
 class GroundedSam2(Segmenter):
     """Grounded-SAM-2: open-vocabulary boxes (Grounding DINO / OWLv2) -> SAM 2.1 box prompts
     (-> optional CLIP re-labelling of the masked candidates)."""
 
-    def __init__(self, detector="gdino-base", sam="sam2.1-large", verifier="clip-l", device=None,
+    def __init__(self, detector="gdino-base", sam="sam2.1-large", verifier="siglip", device=None,
                  detector_kwargs=None, min_score=0.1, max_candidates=10):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         cls, mid = DETECTORS[detector]
@@ -182,7 +185,7 @@ class GroundedSam2(Segmenter):
         from transformers import Sam2Model, Sam2Processor
         self.sam_proc = Sam2Processor.from_pretrained(SAMS[sam])
         self.sam = Sam2Model.from_pretrained(SAMS[sam]).to(self.device).eval()
-        self.verifier = ClipVerifier(VERIFIERS[verifier], self.device) if verifier else None
+        self.verifier = Verifier(VERIFIERS[verifier], self.device) if verifier else None
         self.name = f"{detector}+{sam}" + (f"+{verifier}" if verifier else "")
         self.min_score, self.max_candidates = min_score, max_candidates
         self.descriptions, self.negatives = DEFAULT_DESCRIPTIONS, NEGATIVES
@@ -255,7 +258,7 @@ class GroundedSam2(Segmenter):
         return out
 
 
-def make_segmenter(name="gdino-base+sam2.1-large+clip-l", device=None) -> Segmenter:
+def make_segmenter(name="gdino-base+sam2.1-large+siglip", device=None) -> Segmenter:
     """'<detector>+<sam>[+<verifier>]' -> GroundedSam2. Add other back-ends (e.g. 'sam3.1') here."""
     det, sam, *ver = name.split("+")
     return GroundedSam2(det, sam, ver[0] if ver else None, device)

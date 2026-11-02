@@ -2,7 +2,23 @@
 
 Own image `autodemo-perception:latest` (`./run.sh seg-build`, PyTorch 2.7.1 + CUDA 12.8 for the RTX 5060 /
 sm_120; HF transformers). Weights download on first use into `perception/.cache/` (git-ignored, mounted as
-HF_HOME). Default segmenter: **Grounding DINO base + SAM 2.1 large** (`gdino-base+sam2.1-large+clip-l`).
+HF_HOME). Default segmenter: **Grounding DINO base + SAM 2.1 large + SigLIP check** (`gdino-base+sam2.1-large+siglip`).
+
+How it works (`autodemo_perception/segmenter.py`): Grounding DINO base gets all phrases in one text prompt
+(fp16, box/text threshold 0.25) -> up to 10 candidate boxes -> SAM 2.1 large masks every box (bf16) ->
+SigLIP so400m/14-384 classifies each masked crop (outside the mask white) over one description per object plus
+scene negatives ("a beige floor", "a grey wall", "a black robot gripper", "a grey robot arm"). A candidate
+takes the object SigLIP prefers (dropped if a negative wins); score = det x p_verifier; best candidate per object.
+
+Why this combination (dev frames, logs/t5_dev_*.log in the session folder; benchmark in metrics/t5/run1):
+- Grounding DINO base/tiny + SAM 2.1 already give IoU 0.98-0.99 on the scene camera. In the wrist views
+  (close-ups at home pose) GDINO alone hallucinates: the floor as "beige plate", the gripper fingers as
+  "tub", the close-up bin as "pink bowl". The zero-shot check removes these. CLIP ViT-L/14 as the checker
+  made 3-5/45 mistakes on the dev candidates (the close-up bin in the right wrist view became "a grey robot
+  arm": one official FAIL, logs/t5_run2_clip_fail.log); SigLIP so400m made 1/45 (a 1160 px plate sliver).
+- OWLv2 (base/large) missed the plate and swapped labels on these renders; MM-Grounding-DINO large ran out
+  of memory on the 8 GB GPU at its default 800x1333 input.
+- The bin phrase "dark blue plastic tub" scored highest of navy bin / blue tub / storage bin / black tub.
 
 ## Pipeline input: captures
 `./run.sh seg-capture [DIR]` (scripts/capture_frames.py, gz image) writes one synchronized set (same sim stamp)
@@ -16,8 +32,8 @@ object poses. The capture world adds scorer-only segmentation cameras to the wri
 Python (inside this image):
 ```python
 from autodemo_perception.segmenter import make_segmenter, DEFAULT_PROMPTS
-seg = make_segmenter("gdino-base+sam2.1-large+clip-l")
-dets = seg.segment(rgb, {"plate": ["beige plate", "plate"], "bowl": ["pink bowl"], "bin": ["navy bin", "blue tub"]})
+seg = make_segmenter("gdino-base+sam2.1-large+siglip")
+dets = seg.segment(rgb)   # DEFAULT_PROMPTS = {"plate": ["beige plate"], "bowl": ["pink bowl"], "bin": ["dark blue plastic tub"]}
 dets["plate"].mask, .box, .score, .mask_score, .phrase   # mask HxW bool in the colour image
 ```
 `Segmenter.segment(rgb, prompts) -> {object: Detection}` is the swap point: a SAM 3.x back-end only implements
