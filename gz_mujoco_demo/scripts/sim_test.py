@@ -51,7 +51,8 @@ def log_problems(log_path, mj_log, allow=""):
     if os.path.exists(log_path):
         with open(log_path, errors="replace") as f:
             for line in f:
-                if ("[Err]" in line or "Nan, Inf or huge" in line) and not ok(line):
+                # MuJoCo's own errors (e.g. "ERROR: mj_stackAlloc: out of memory") freeze the sim
+                if ("[Err]" in line or "Nan, Inf or huge" in line or "ERROR:" in line) and not ok(line):
                     problems.append(line.strip()[:200])
     else:
         problems.append(f"no log {log_path}")
@@ -120,7 +121,7 @@ def main():
 
     checks = []
     probs = log_problems(args.log, mj_log, args.allow)
-    checks.append({"name": "load: no [Err] / NaN lines in the gz log, no MUJOCO_LOG",
+    checks.append({"name": "load: no [Err] / NaN / ERROR lines in the gz log, no MUJOCO_LOG",
                    "pass": not probs, "value": probs[:5], "limit": []})
     data = {}
     if done and os.path.exists(result_json):
