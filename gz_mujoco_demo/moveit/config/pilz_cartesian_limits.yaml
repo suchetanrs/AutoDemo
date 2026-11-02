@@ -1,0 +1,6 @@
+# Pilz LIN/CIRC Cartesian limits (TCP). Real rig: tool_speed_limit 1.0 m/s.
+cartesian_limits:
+  max_trans_vel: 0.25
+  max_trans_acc: 0.5
+  max_trans_dec: -0.5
+  max_rot_vel: 1.0

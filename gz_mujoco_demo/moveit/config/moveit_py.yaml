@@ -1,0 +1,42 @@
+# MoveItPy (moveit_cpp) node parameters. Execution is NOT done by MoveIt's controller
+# manager: piperx_moveit.api streams trajectories to the sim through the UDP bridge.
+planning_scene_monitor_options:
+  name: planning_scene_monitor
+  robot_description: robot_description
+  joint_state_topic: /joint_states
+  attached_collision_object_topic: /moveit_cpp/planning_scene_monitor
+  publish_planning_scene_topic: /moveit_cpp/publish_planning_scene
+  monitored_planning_scene_topic: /moveit_cpp/monitored_planning_scene
+  wait_for_initial_state_timeout: 0.0
+plan_request_params:
+  planning_attempts: 1
+  planning_pipeline: ompl
+  planner_id: RRTConnectkConfigDefault
+  planning_time: 5.0
+  max_velocity_scaling_factor: 1.0
+  max_acceleration_scaling_factor: 1.0
+ompl_rrtc:
+  plan_request_params:
+    planning_attempts: 1
+    planning_pipeline: ompl
+    planner_id: RRTConnectkConfigDefault
+    planning_time: 5.0
+    max_velocity_scaling_factor: 1.0
+    max_acceleration_scaling_factor: 1.0
+pilz_lin:
+  plan_request_params:
+    planning_attempts: 1
+    planning_pipeline: pilz_industrial_motion_planner
+    planner_id: LIN
+    planning_time: 5.0
+    max_velocity_scaling_factor: 0.5
+    max_acceleration_scaling_factor: 0.5
+pilz_ptp:
+  plan_request_params:
+    planning_attempts: 1
+    planning_pipeline: pilz_industrial_motion_planner
+    planner_id: PTP
+    planning_time: 5.0
+    max_velocity_scaling_factor: 1.0
+    max_acceleration_scaling_factor: 1.0
+moveit_manage_controllers: false
