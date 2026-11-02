@@ -40,7 +40,8 @@
 #   ./run.sh grasp-test   task 6 test: GRASP_RUNS (3) fresh captures (cap1 nominal, cap2 jittered,
 #                       cap3 jittered + plate yaw + GRASP_YAW deg, default 180), segmentation,
 #                       estimation, scoring vs sim GT poses (scorer only): output/grasp_test/
-#                       summary.txt; SIM_METRICS_DIR / SIM_DATA_DIR copy metrics / renders
+#                       summary.txt; SIM_METRICS_DIR / SIM_DATA_DIR copy metrics / renders;
+#                       GRASP_DEPTH_NOISE=0.002 adds depth noise (m at 0.8 m, ~z^2) as a probe
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
 # output/can_on_plate/summary.{json,txt}; exit code 0 = PASS.
 # SIM_METRICS_DIR=/abs/path also copies the summary there.
@@ -282,7 +283,8 @@ if [[ "$MODE" == grasp-test ]]; then
   done
   RC=0
   timeout "${GRASP_TEST_TIMEOUT:-1800}" docker run "${SEG_ARGS[@]}" $GRASP_IMAGE \
-    python -m autodemo_perception.grasp_test --captures "${CAPS[@]}" --out /demo/$OUT/eval || RC=$?
+    python -m autodemo_perception.grasp_test --captures "${CAPS[@]}" --out /demo/$OUT/eval \
+    --depth-noise "${GRASP_DEPTH_NOISE:-0}" || RC=$?
   cp $OUT/eval/summary.txt $OUT/eval/results.json $OUT/ 2>/dev/null || true
   if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
     mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/results.json $OUT/capture_cap*.log "$SIM_METRICS_DIR"/

@@ -52,7 +52,7 @@ R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], 
 LIGHTBOX = dict(x=(0.10, 1.00), y=(-0.69, 0.69))   # floor area used for the table plane
 MIN_MASK_PX = 1500          # views with fewer mask pixels are ignored (image-edge slivers)
 ERODE_PX = 3                # mask erosion in the colour image (mixed / flying pixels at edges)
-EDGE_M = 0.01               # depth pixels with a 3x3 depth range above this are edges
+EDGE_M, EDGE_REL = 0.005, 0.015   # depth edge: 3x3 depth range > EDGE_M + EDGE_REL * z (noise grows with z)
 VOXEL = 0.003
 TIP = 0.018                 # fingertips beyond the TCP (URDF: tcp 0.12, tips 0.138), as task 4
 PLATE_TIP_CLEAR = 0.002     # task 4: fingertips 2 mm above the plate floor
@@ -238,7 +238,7 @@ def depth_points(cam, stride=1):
     valid = d > 0
     dmax = ndimage.maximum_filter(np.where(valid, d, 0), 3)
     dmin = ndimage.minimum_filter(np.where(valid, d, 1e9), 3)
-    valid &= (dmax - dmin) < EDGE_M
+    valid &= (dmax - dmin) < EDGE_M + EDGE_REL * d
     v, u = np.nonzero(valid[::stride, ::stride])
     v, u = v * stride, u * stride
     z = d[v, u]
@@ -470,7 +470,7 @@ def confidence(obj, best, second, n_pts):
         dyaw = abs(wrap(math.radians(best["yaw_deg"] - second["yaw_deg"])))
         if dyaw > math.radians(20):            # a different flip, not the same optimum
             margin = second["stats"]["trunc_mean_mm"] - st["trunc_mean_mm"]
-            c *= min(1.0, max(0.0, margin / 0.5))
+            c *= min(1.0, max(0.0, margin / 0.3))   # ~0.5 mm on clean sim depth, ~0.3 mm at 2-4 mm noise
     return round(float(c), 3)
 
 

@@ -68,7 +68,20 @@ def main():
     ap.add_argument("--pos-tol", type=float, default=2.5)
     ap.add_argument("--ang-tol", type=float, default=15.0)
     ap.add_argument("--drop-tol", type=float, default=3.0)
+    ap.add_argument("--depth-noise", type=float, default=0.0,
+                    help="robustness probe: Gaussian depth noise [m] at 0.8 m, growing with z^2 (Orbbec-like)")
     a = ap.parse_args()
+    if a.depth_noise > 0:
+        from . import grasp_pose
+        load, rng = grasp_pose.load_cam, np.random.default_rng(0)
+
+        def noisy(capture, cam):
+            c = load(capture, cam)
+            d = c["depth"]
+            m = d > 0
+            d[m] += rng.normal(0, a.depth_noise, m.sum()) * (d[m] / 0.8) ** 2
+            return c
+        grasp_pose.load_cam = noisy
     os.makedirs(a.out, exist_ok=True)
     seg = None
     if not a.masks_from:
