@@ -22,6 +22,17 @@
 #                       initial scene frame output/table_clean_gt/initial_scene.png.
 #                       SIM_METRICS_DIR copies summary + logs, SIM_DATA_DIR the MP4 + frame
 #   ./run.sh table-clean-gui   the same world with the Gazebo GUI, idle
+#   ./run.sh seg-build  build the task 5 perception image (perception/Dockerfile)
+#   ./run.sh seg-capture [DIR]  table_clean sim (headless) -> one synchronized RGB/depth/
+#                       camera_info set per camera in DIR (default output/seg_capture),
+#                       scorer-only label maps in DIR/gt/ (scripts/capture_frames.py).
+#                       SEG_JITTER=<seed> perturbs object poses (+-2 cm, +-10 deg) and lights
+#   ./run.sh seg-serve  perception HTTP service on 127.0.0.1:47200 (perception/README.md)
+#   ./run.sh seg-test   task 5 test: SEG_RUNS (3) fresh sim captures (run 1 nominal, the others
+#                       jittered) -> Grounded-SAM2 masks scored against the segmentation
+#                       cameras: PASS/FAIL in output/seg_test/summary.txt; SEG_MODELS=a,b,..
+#                       benchmarks more models (first = under test); SIM_METRICS_DIR /
+#                       SIM_DATA_DIR copy metrics / overlays
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
 # output/can_on_plate/summary.{json,txt}; exit code 0 = PASS.
 # SIM_METRICS_DIR=/abs/path also copies the summary there.
@@ -33,7 +44,7 @@ cd "$(dirname "$0")"
 MODE="${1:-gui}"
 SCENE=can_on_plate
 [[ "$MODE" == rig* || "$MODE" == moveit* ]] && SCENE=piperx_rig
-[[ "$MODE" == table-clean* ]] && SCENE=piperx_table_clean
+[[ "$MODE" == table-clean* || "$MODE" == seg-* ]] && SCENE=piperx_table_clean
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
@@ -170,6 +181,68 @@ if [[ "$MODE" == table-clean-gt || "$MODE" == table-clean-gui ]]; then
   fi
   if [[ -n "${SIM_DATA_DIR:-}" ]]; then
     mkdir -p "$SIM_DATA_DIR" && cp $VIDEO $OUT/initial_scene.png "$SIM_DATA_DIR"/ 2>/dev/null || true
+  fi
+  exit $RC
+fi
+
+# ---- Task 5: text-prompted segmentation (perception image, own container) ----
+SEG_IMAGE=autodemo-perception:latest
+SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+clip-l
+[[ "$MODE" == seg-* ]] && mkdir -p perception/.cache
+SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
+  -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+  -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo/perception)
+seg_capture() {   # seg_capture <out dir under gz_mujoco_demo> [jitter seed]
+  local out=$1 jit=${2:-}
+  docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+    set +u; source /opt/gz_ws/install/setup.bash; set -u
+    python3 scripts/gen_piperx_rig.py --scene table_clean --wrist-seg ${jit:+--jitter $jit}
+    rm -rf $out && mkdir -p $out && cd $out
+    gz sim -s --headless-rendering -v 3 /demo/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
+    GZ_PID=\$!
+    RC=0
+    timeout 300 python3 /demo/scripts/capture_frames.py --out /demo/$out --world $SCENE --gt || RC=\$?
+    kill \$GZ_PID; wait \$GZ_PID 2>/dev/null
+    exit \$RC"
+}
+if [[ "$MODE" == seg-build ]]; then
+  exec docker build -t $SEG_IMAGE perception
+fi
+if [[ "$MODE" == seg-capture ]]; then
+  SCENE=piperx_table_clean
+  seg_capture "${2:-output/seg_capture}" "${SEG_JITTER:-}"
+  exit $?
+fi
+if [[ "$MODE" == seg-serve ]]; then
+  exec docker run "${TTY[@]}" "${SEG_ARGS[@]}" $SEG_IMAGE \
+    python -m autodemo_perception.server --model "${SEG_MODEL:-$SEG_MODEL_DEFAULT}" --port "${SEG_PORT:-47200}"
+fi
+if [[ "$MODE" == seg-test ]]; then
+  SCENE=piperx_table_clean
+  OUT=output/seg_test
+  rm -rf $OUT && mkdir -p $OUT
+  CAPS=()
+  for i in $(seq 1 "${SEG_RUNS:-3}"); do
+    J=""; [[ $i -gt 1 ]] && J=$((i + ${SEG_SEED:-0}))
+    echo "== capture run$i (jitter seed: ${J:-none})"
+    seg_capture $OUT/captures/run$i "$J" > $OUT/capture_run$i.log 2>&1 || { cat $OUT/capture_run$i.log; echo "FAIL capture run$i"; exit 1; }
+    tail -n 5 $OUT/capture_run$i.log
+    CAPS+=(/demo/$OUT/captures/run$i)
+  done
+  RC=0
+  timeout "${SEG_TEST_TIMEOUT:-3600}" docker run "${SEG_ARGS[@]}" $SEG_IMAGE \
+    python -m autodemo_perception.seg_test --captures "${CAPS[@]}" --out /demo/$OUT/eval \
+    --models "${SEG_MODELS:-$SEG_MODEL_DEFAULT}" || RC=$?
+  cp $OUT/eval/summary.txt $OUT/eval/results.json $OUT/ 2>/dev/null || true
+  if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
+    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/results.json $OUT/capture_run*.log "$SIM_METRICS_DIR"/
+  fi
+  if [[ -n "${SIM_DATA_DIR:-}" ]]; then
+    M="${SEG_MODELS:-$SEG_MODEL_DEFAULT}"; M=${M%%,*}
+    for d in $OUT/eval/$M/run*/*/; do
+      r=$(basename "$(dirname "$d")"); c=$(basename "$d"); mkdir -p "$SIM_DATA_DIR/$r"
+      cp "$d/scored.png" "$SIM_DATA_DIR/$r/${c}_scored.png" 2>/dev/null || cp "$d/overlay.png" "$SIM_DATA_DIR/$r/${c}_overlay.png"
+    done
   fi
   exit $RC
 fi

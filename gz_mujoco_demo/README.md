@@ -168,6 +168,21 @@ the bin that reads object poses from the simulator (the only pipeline allowed to
   (`[Err]`, NaN and MuJoCo `ERROR:` lines). `SIM_METRICS_DIR` / `SIM_DATA_DIR` copy the
   summary + logs / the MP4 + `initial_scene.png`.
 
+## Segmentation: Grounded-SAM2 masks (`./run.sh seg-test`, task 5)
+
+Text-prompted masks of the plate, bowl and bin from the sim cameras, in their own GPU image
+(`perception/`, PyTorch cu128). No object poses are read; the segmentation cameras are for the scorer.
+
+```bash
+./run.sh seg-build             # autodemo-perception:latest (weights download to perception/.cache on first use)
+./run.sh seg-capture [DIR]     # one synchronized RGB/depth/camera_info set per camera (scripts/capture_frames.py)
+./run.sh seg-serve             # HTTP service 127.0.0.1:47200 for tasks 6/7
+./run.sh seg-test              # 3 fresh captures (1 nominal + 2 jittered) -> IoU vs segmentation cameras
+```
+Interface, capture layout and model choice: `perception/README.md`. `gen_piperx_rig.py --wrist-seg` adds
+scorer-only segmentation cameras to the wrist cams; `--jitter SEED` moves the objects (+-2 cm, +-10 deg)
+and scales the lights (x0.85-1.15).
+
 ## Asset pipeline (articulated URDF -> SDF)
 
 `asset_pipeline/urdf_to_gz.py INPUT OUT_DIR [--config cfg.yaml] [--name NAME]`
