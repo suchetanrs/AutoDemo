@@ -24,23 +24,10 @@ with MuJoCo into `gz_ws/`.
 ./run.sh shell      # bash inside the container
 ```
 
-Video: `output/can_on_plate.mp4`. Gazebo log: `output/gz_sim.log`.
+Video: `output/can_on_plate.mp4`. Gazebo log and PASS/FAIL summary:
+`output/can_on_plate/gz_sim.log`, `output/can_on_plate/summary.txt` (exit code 0 = PASS).
 
-## Kitchen scenes
-
-ReplicaCAD download, asset build and every kitchen mode (`kitchen`,
-`kitchen_test`, `kitchen_robot[_test]`, `skill <name>`, `episode <fridge|drawer>`),
-with outputs, wall times and exit codes: root `README.md`, "Running the kitchen
-scenes". In short, once `assets/replicacad/` is downloaded:
-
-```bash
-./run.sh kitchen_test               # scene check, headless (./run.sh kitchen: with GUI)
-./run.sh episode fridge headless    # fridge episode, video output/episode_fridge.mp4
-```
-
-Each kitchen run writes `summary.txt` (PASS/FAIL per check) and `gz_sim.log` to
-its own folder (`output/kitchen/`, `output/kitchen_robot/`, `output/skill_<name>/`,
-`output/episode_<name>/`); exit code 0 = all checks pass.
+Kitchen and mobile Panda modes are archived (`../archive/gz_mujoco_demo/README.md`).
 
 ## 3. After changing things
 

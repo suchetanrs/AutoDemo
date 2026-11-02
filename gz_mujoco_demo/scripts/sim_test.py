@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Drive the kitchen scene test: wait for the (paused) world, start the MP4
-recording, unpause, relay /kitchen_test/status, stop the recording, then add
-the load checks (gz log, MuJoCo log) and print PASS/FAIL per check.
+"""Generic PASS/FAIL driver for a scripted sim test: wait for the (paused)
+world, start the MP4 recording, unpause, relay the status topic until a
+"DONE ..." line, stop the recording, then add the load checks (gz log, MuJoCo
+log) and print PASS/FAIL per check.
 
-The scripted test itself runs inside gz-sim (scripts/kitchen_test_system.py),
-which writes its numbers to $KITCHEN_TEST_OUT (default <out>/kitchen_test.json).
+The scripted test itself runs inside gz-sim as a Python system. If it writes
+{"checks": [...]} to --result (default $SIM_TEST_OUT, else <out>/result.json),
+those checks are used; otherwise the check is that the status says DONE SUCCESS
+(e.g. scripts/pick_place_system.py).
 
-  kitchen_test.py --out DIR [--video out.mp4] [--log gz_sim.log] [--timeout 300]
-                  [--status /kitchen_test/status] [--label KITCHEN_TEST]
-Also drives the mobile Panda smoke test (worlds/kitchen_robot.sdf) with
---status /mobile_panda/status --label MOBILE_PANDA_SMOKE.
+  sim_test.py --out DIR [--world can_on_plate] [--camera scene_cam]
+              [--video out.mp4] [--log gz_sim.log] [--timeout 300]
+              [--status /pick_place/status] [--label CAN_ON_PLATE] [--result R]
 Writes DIR/summary.json and DIR/summary.txt. Exit code 0 when every check passes.
 """
 import argparse
@@ -26,9 +28,6 @@ from gz.msgs.video_record_pb2 import VideoRecord
 from gz.msgs.world_control_pb2 import WorldControl
 from gz.transport import Node
 
-WORLD = "kitchen"
-
-
 def call(node, service, req, req_type, rep_type, tries=40):
     for _ in range(tries):
         ok, rep = node.request(service, req, req_type, rep_type, 2000)
@@ -38,11 +37,11 @@ def call(node, service, req, req_type, rep_type, tries=40):
     return False
 
 
-def record(node, start, path):
+def record(node, camera, start, path):
     req = VideoRecord()
     req.start, req.stop = start, not start
     req.format, req.save_filename = "mp4", path
-    return call(node, "/kitchen_cam/record_video", req, VideoRecord, Boolean)
+    return call(node, f"/{camera}/record_video", req, VideoRecord, Boolean)
 
 
 def log_problems(log_path, mj_log, allow=""):
@@ -70,11 +69,14 @@ def main():
     ap.add_argument("--video", default="")
     ap.add_argument("--log", default="gz_sim.log")
     ap.add_argument("--timeout", type=float, default=300.0)
-    ap.add_argument("--status", default="/kitchen_test/status")
-    ap.add_argument("--label", default="KITCHEN_TEST")
+    ap.add_argument("--world", default="can_on_plate")
+    ap.add_argument("--camera", default="scene_cam", help="camera with a video recorder")
+    ap.add_argument("--status", default="/pick_place/status")
+    ap.add_argument("--label", default="CAN_ON_PLATE")
+    ap.add_argument("--result", default="", help="JSON with checks written by the in-sim test")
     ap.add_argument("--allow", default="", help="regex of known-harmless log lines")
     args = ap.parse_args()
-    result_json = os.environ.get("KITCHEN_TEST_OUT", os.path.join(args.out, "kitchen_test.json"))
+    result_json = args.result or os.environ.get("SIM_TEST_OUT", os.path.join(args.out, "result.json"))
     mj_log = os.path.join(os.path.dirname(os.path.abspath(args.log)), "MUJOCO_LOG.TXT")
     t_wall = time.time()
 
@@ -85,11 +87,11 @@ def main():
     if args.video:
         if os.path.exists(args.video):
             os.remove(args.video)
-        print("Recording:", "started" if record(node, True, args.video) else "FAILED", flush=True)
+        print("Recording:", "started" if record(node, args.camera, True, args.video) else "FAILED", flush=True)
 
     play = WorldControl()
     play.pause = False
-    if not call(node, f"/world/{WORLD}/control", play, WorldControl, Boolean):
+    if not call(node, f"/world/{args.world}/control", play, WorldControl, Boolean):
         print("Could not unpause the world")
         return 2
 
@@ -103,12 +105,12 @@ def main():
         if line.startswith("DONE"):
             done = line
     if done is None:
-        print("Timed out waiting for the scene test", flush=True)
+        print("Timed out waiting for the sim test", flush=True)
 
     video_ok = None
     if args.video:
         time.sleep(1.0)
-        stopped = record(node, False, args.video)
+        stopped = record(node, args.camera, False, args.video)
         for _ in range(300):         # encoder finalises asynchronously
             if os.path.exists(args.video):
                 break
@@ -126,7 +128,8 @@ def main():
             data = json.load(f)
         checks += data["checks"]
     else:
-        checks.append({"name": "scene test finished", "pass": False, "value": done, "limit": "DONE"})
+        checks.append({"name": "status DONE SUCCESS", "pass": bool(done and "SUCCESS" in done),
+                       "value": done, "limit": "DONE SUCCESS"})
     if video_ok is not None:
         checks.append({"name": "video recorded", "pass": video_ok, "value": args.video, "limit": ""})
     ok = all(c["pass"] for c in checks)

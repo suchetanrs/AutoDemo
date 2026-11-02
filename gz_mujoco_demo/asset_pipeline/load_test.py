@@ -5,11 +5,12 @@
     python3 asset_pipeline/load_test.py [--models-dir assets/generated] [--seconds 5] \
         [--snapshot] NAME [NAME ...]
 
-Run inside the container with the Gazebo workspace sourced (make_replicacad.sh
-does this). Pass: gz exits 0, no [Err] lines or MuJoCo warnings, no NaN, every
-link found, peak link speed < 5 m/s, every link within 5 cm of its start, live
-joints within their limits (+-0.05). --snapshot adds a camera (needs a GPU for
-EGL rendering) and keeps one PNG per model for a visual check.
+Run inside the container with the Gazebo workspace sourced (`./run.sh shell`,
+then `source /opt/gz_ws/install/setup.bash`). Pass: gz exits 0, no [Err] lines
+or MuJoCo warnings, no NaN, every link found, peak link speed < 5 m/s, every
+link within 5 cm of its start, live joints within their limits (+-0.05).
+--snapshot adds a camera (needs a GPU for EGL rendering) and keeps one PNG per
+model for a visual check.
 """
 import argparse
 import json

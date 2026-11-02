@@ -6,7 +6,6 @@ gz_ws/
 
 # Generated on every run by scripts/gen_panda_sdf.py (from franka_description)
 models/panda/
-models/mobile_panda/
 
 # Run outputs: videos, logs, frames, experiment results
 output/
