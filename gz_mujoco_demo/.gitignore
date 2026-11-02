@@ -1,0 +1,24 @@
+# Everything here can be regenerated; see RUN.md.
+
+# Gazebo workspace: sources come from docker/kura.repos (+ docker/patches/),
+# build/, install/, log/ and .ccache/ are produced by ./build_gz.sh
+gz_ws/
+
+# Generated on every run by scripts/gen_panda_sdf.py (from franka_description)
+models/panda/
+models/mobile_panda/
+
+# Run outputs: videos, logs, frames, experiment results
+output/
+*.mp4
+
+# MuJoCo writes this to the working directory when it warns
+MUJOCO_LOG.TXT
+
+# Python
+__pycache__/
+*.pyc
+
+# Downloaded third-party assets (e.g. ReplicaCAD) and models generated from them
+# by asset_pipeline/. Never commit these (licences, size).
+assets/

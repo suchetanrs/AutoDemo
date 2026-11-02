@@ -1,0 +1,18 @@
+# ReplicaCAD kitchen_counter (urdf/kitchen_counter/kitchen_counter.urdf). Y-up source;
+# drawers slide towards +x. One live drawer, the other six locked closed.
+name: kitchen_counter
+description: ReplicaCAD kitchen counter, one live drawer. ReplicaCAD licence, local use only.
+up_axis: y
+fix_to_world: true
+default_joint_mode: fixed
+joints:
+  # Highest drawer (top of the middle column, ~0.54-0.78 m above the floor), centre of the unit.
+  middle_slide_top: {mode: live, lower: 0.0, upper: 0.45, damping: 10.0, friction: 2.0}
+links:
+  # The drawer fronts have no handle; add a bar handle (on 2 standoffs) with a visual.
+  # Drawer link frame: x out of the front (front face at x = 0.31), y up, z along the front.
+  drawer2_top:
+    handles:
+      - {name: handle_bar, xyz: [0.355, 0.04, 0.0], size: [0.02, 0.025, 0.22], visual: true}
+      - {name: handle_post_l, xyz: [0.3275, 0.04, 0.09], size: [0.035, 0.02, 0.02], visual: true}
+      - {name: handle_post_r, xyz: [0.3275, 0.04, -0.09], size: [0.035, 0.02, 0.02], visual: true}

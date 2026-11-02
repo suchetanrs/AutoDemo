@@ -1,0 +1,19 @@
+# ReplicaCAD fridge (urdf/fridge/fridge.urdf). Y-up source; doors open towards +x.
+name: fridge
+description: ReplicaCAD fridge, two hinged doors. ReplicaCAD licence, local use only.
+up_axis: y
+fix_to_world: true
+joint_origin_overrides:
+  root_rotation: {xyz: [0, 0, 0], rpy: [1.5707963267948966, 0, 0]}   # URDF has 1.565 (0.33 deg off)
+joints:
+  top_door_hinge: {damping: 1.0, friction: 0.5}        # URDF: 0.01 / 0.01, limits 0..2.3 kept
+  bottom_door_hinge: {damping: 1.0, friction: 0.5}     # URDF limits 0..2.5 kept
+links:
+  # The handles exist only in the visual mesh; boxes measured from the glb vertices
+  # (door link frame: x out of the door front, y towards the free edge is negative).
+  top_door:
+    handles:
+      - {name: handle, xyz: [0.0855, -0.664, 0.225], size: [0.045, 0.05, 0.55]}
+  bottom_door:
+    handles:
+      - {name: handle, xyz: [0.084, -0.665, -0.165], size: [0.046, 0.05, 0.33]}
