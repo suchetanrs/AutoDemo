@@ -183,6 +183,20 @@ Interface, capture layout and model choice: `perception/README.md`. `gen_piperx_
 scorer-only segmentation cameras to the wrist cams; `--jitter SEED` moves the objects (+-2 cm, +-10 deg)
 and scales the lights (x0.85-1.15).
 
+## Grasp poses from perception (`./run.sh grasp-test`, task 6)
+
+Plate/bowl grasp poses and the bin drop point from masks + depth + camera intrinsics/poses + the known meshes
+(`object_models/`): fused masked point cloud -> PCA box / rim circle -> planar mesh ICP (x, y, yaw, base on the
+RANSAC table plane; plate flip resolved by the best fit over yaw0 + k*90) -> task 4's grasps in the object frame.
+No sim object poses in the pipeline (the test scores against `<capture>/gt/object_poses.json`).
+
+```bash
+./run.sh grasp-build                     # autodemo-perception-grasp:latest (perception image + Open3D)
+./run.sh grasp-estimate CAPTURE [OUT]    # segment + estimate -> OUT/grasps.json + renders
+./run.sh grasp-test                      # 3 fresh captures (nominal, jittered, jittered + plate yaw +GRASP_YAW)
+```
+Interface: `perception/README.md` ("Grasp poses"). `gen_piperx_rig.py --yaw-offset plate=DEG` adds a yaw change.
+
 ## Asset pipeline (articulated URDF -> SDF)
 
 `asset_pipeline/urdf_to_gz.py INPUT OUT_DIR [--config cfg.yaml] [--name NAME]`

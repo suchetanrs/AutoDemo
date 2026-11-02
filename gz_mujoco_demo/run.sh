@@ -33,6 +33,14 @@
 #                       cameras: PASS/FAIL in output/seg_test/summary.txt; SEG_MODELS=a,b,..
 #                       benchmarks more models (first = under test); SIM_METRICS_DIR /
 #                       SIM_DATA_DIR copy metrics / overlays
+#   ./run.sh grasp-build  build the task 6 image (perception/Dockerfile.grasp: + Open3D)
+#   ./run.sh grasp-estimate CAPTURE [OUT]  task 6 CLI on a capture dir (seg-capture output):
+#                       segment + grasp poses (plate, bowl) + bin drop point -> OUT/grasps.json
+#                       and renders (default CAPTURE/t6); GRASP_MASKS=dir reuses masks
+#   ./run.sh grasp-test   task 6 test: GRASP_RUNS (3) fresh captures (cap1 nominal, cap2 jittered,
+#                       cap3 jittered + plate yaw + GRASP_YAW deg, default 180), segmentation,
+#                       estimation, scoring vs sim GT poses (scorer only): output/grasp_test/
+#                       summary.txt; SIM_METRICS_DIR / SIM_DATA_DIR copy metrics / renders
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
 # output/can_on_plate/summary.{json,txt}; exit code 0 = PASS.
 # SIM_METRICS_DIR=/abs/path also copies the summary there.
@@ -188,15 +196,15 @@ fi
 # ---- Task 5: text-prompted segmentation (perception image, own container) ----
 SEG_IMAGE=autodemo-perception:latest
 SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+siglip
-[[ "$MODE" == seg-* ]] && mkdir -p perception/.cache
+[[ "$MODE" == seg-* || "$MODE" == grasp-* ]] && mkdir -p perception/.cache
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
   -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo/perception)
-seg_capture() {   # seg_capture <out dir under gz_mujoco_demo> [jitter seed]
-  local out=$1 jit=${2:-}
+seg_capture() {   # seg_capture <out dir under gz_mujoco_demo> [jitter seed] [extra gen_piperx_rig args]
+  local out=$1 jit=${2:-} gen=${3:-}
   docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
     set +u; source /opt/gz_ws/install/setup.bash; set -u
-    python3 scripts/gen_piperx_rig.py --scene table_clean --wrist-seg ${jit:+--jitter $jit}
+    python3 scripts/gen_piperx_rig.py --scene table_clean --wrist-seg ${jit:+--jitter $jit} $gen
     rm -rf $out && mkdir -p $out && cd $out
     gz sim -s --headless-rendering -v 3 /demo/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
     GZ_PID=\$!
@@ -242,6 +250,47 @@ if [[ "$MODE" == seg-test ]]; then
     for d in $OUT/eval/$M/cap*/*/; do
       r=$(basename "$(dirname "$d")"); c=$(basename "$d"); mkdir -p "$SIM_DATA_DIR/$r"
       cp "$d/scored.png" "$SIM_DATA_DIR/$r/${c}_scored.png" 2>/dev/null || cp "$d/overlay.png" "$SIM_DATA_DIR/$r/${c}_overlay.png"
+    done
+  fi
+  exit $RC
+fi
+
+# ---- Task 6: grasp poses from perception (perception image + Open3D layer) ----
+GRASP_IMAGE=autodemo-perception-grasp:latest
+if [[ "$MODE" == grasp-build ]]; then
+  exec docker build -t $GRASP_IMAGE -f perception/Dockerfile.grasp perception
+fi
+if [[ "$MODE" == grasp-estimate ]]; then
+  CAP=${2:?usage: ./run.sh grasp-estimate CAPTURE_DIR [OUT_DIR] (paths under gz_mujoco_demo)}
+  GOUT=${3:-$CAP/t6}
+  exec docker run "${SEG_ARGS[@]}" $GRASP_IMAGE python -m autodemo_perception.grasp_pose \
+    --capture /demo/$CAP --out /demo/$GOUT ${GRASP_MASKS:+--masks /demo/$GRASP_MASKS}
+fi
+if [[ "$MODE" == grasp-test ]]; then
+  SCENE=piperx_table_clean
+  OUT=output/grasp_test
+  rm -rf $OUT && mkdir -p $OUT
+  CAPS=()
+  for i in $(seq 1 "${GRASP_RUNS:-3}"); do
+    J=""; G=""
+    [[ $i -gt 1 ]] && J=$((i + ${GRASP_SEED:-100}))
+    [[ $i -eq 3 ]] && G="--yaw-offset plate=${GRASP_YAW:-180}"
+    echo "== capture cap$i (jitter seed: ${J:-none}${G:+, $G})"
+    seg_capture $OUT/captures/cap$i "$J" "$G" > $OUT/capture_cap$i.log 2>&1 || { cat $OUT/capture_cap$i.log; echo "FAIL capture cap$i"; exit 1; }
+    grep -E "jitter|yaw offset|captured" $OUT/capture_cap$i.log || true
+    CAPS+=(/demo/$OUT/captures/cap$i)
+  done
+  RC=0
+  timeout "${GRASP_TEST_TIMEOUT:-1800}" docker run "${SEG_ARGS[@]}" $GRASP_IMAGE \
+    python -m autodemo_perception.grasp_test --captures "${CAPS[@]}" --out /demo/$OUT/eval || RC=$?
+  cp $OUT/eval/summary.txt $OUT/eval/results.json $OUT/ 2>/dev/null || true
+  if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
+    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/results.json $OUT/capture_cap*.log "$SIM_METRICS_DIR"/
+    for d in $OUT/eval/cap*/; do cp "$d/grasps.json" "$SIM_METRICS_DIR/$(basename "$d")_grasps.json"; done
+  fi
+  if [[ -n "${SIM_DATA_DIR:-}" ]]; then
+    for d in $OUT/eval/cap*/; do
+      c=$(basename "$d"); mkdir -p "$SIM_DATA_DIR/$c" && cp "$d"/*.png "$SIM_DATA_DIR/$c/"
     done
   fi
   exit $RC

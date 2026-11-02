@@ -54,3 +54,55 @@ reproject with both K's.
 lights x0.85-1.15), then `autodemo_perception.seg_test` scores IoU per camera/object against the labels
 (visible objects need IoU >= 0.7; detections of absent objects fail). `SEG_MODELS=a,b,...` benchmarks more
 models (names in `segmenter.DETECTORS` / `SAMS`).
+
+# Grasp poses (task 6): `autodemo_perception/grasp_pose.py`
+
+Grasp poses for the plate and bowl and the bin drop point, from perception only: task 5 masks + depth +
+camera intrinsics/pose (`camera_info.json`) + the known meshes in `object_models/` (they would exist on the
+real rig too). No sim object pose is read (`<capture>/gt/` is for the scorer). CPU only, ~3-5 s per capture.
+Image `autodemo-perception-grasp:latest` = this image + Open3D (`perception/Dockerfile.grasp`,
+`./run.sh grasp-build`), so one container can segment and estimate.
+
+Method (model-free + known-mesh registration):
+1. Per camera, every valid depth pixel (not a depth edge: 3x3 range < 1 cm) is back-projected with the depth K,
+   projected into the colour image with the colour K (same optical frame in sim; a `T_color_depth` in
+   `camera_info.json` is applied if present), kept if inside the mask eroded by 3 px, and moved to the world
+   with the camera pose. Views with >= 1500 mask pixels are fused (scene cam always; the left wrist adds the
+   bowl, the right wrist the bin). Voxel 3 mm + statistical outlier removal (Open3D).
+2. Table plane: RANSAC (Open3D) on scene-camera points outside all masks -> base height of the objects.
+3. Initial pose from the scene-camera cloud: plate/bin = PCA box in xy (centre, long-axis yaw mod 180),
+   bowl = circle fit to the rim. Then ICP of the mesh (visible-side surface samples, 2 mm spacing) with
+   x, y, yaw free and the base on the table, from every yaw hypothesis: plate yaw0 + k*90 deg (the
+   3-compartment plate is asymmetric; the dividers make the right flip fit best), bin yaw0 / +90, bowl yaw
+   fixed (symmetric). Best = lowest truncated mean residual.
+4. Grasps = task 4's grasp definitions in the object frame (`object_grasps`, identical to
+   `table_clean_gt.Planner.rim_grasps`) moved by the estimated pose, in task 4's order: plate = vertical pinch
+   of the long divider 2 cm beside the T-junction (then the other divider offsets, then rim grasps); bowl =
+   front wall (facing world -x) 4 cm below the lip, hand along the 25-deg wall (then +-15/30 deg around the
+   rim). Bin: drop point = opening centre at rim height, plus the bin pose (opening `inner_top`).
+5. Each grasp is checked for IK (+ 8 cm pre-grasp) with `scripts/piperx_ik.py` (right arm, no collisions);
+   `grasp` = the first reachable candidate.
+
+```python
+from autodemo_perception.grasp_pose import estimate, estimate_all
+r = estimate(capture_dir, "plate", masks=masks_dir)   # masks: dir <cam>/<obj>_mask.png or {cam: {obj: mask}}
+r["grasp"]["T"]          # 4x4 TCP pose (world, <arm>_tcp convention: z approach, x closing); 180 deg about z = same grasp
+r["grasp"]["label"], r["grasp"]["reachable"], r["grasp"]["q"]   # task 4 label, IK result (right arm)
+r["grasps"]              # all candidates, task 4 order;  r["T_obj"] object pose (bottom-centre frame, as object_models/)
+r["confidence"]          # 0..1 (fit inliers within 5 mm, cloud size, plate flip margin); r["ok"], r["error"]
+estimate(capture_dir, "bin", masks=masks_dir)["drop_point"]   # [x, y, z]; r["T_obj"] for drop planning
+res, scene = estimate_all(capture_dir, masks_dir)              # all three, one cloud pass
+```
+The bin's `T_obj` / the plate's and bowl's `T_obj` can replace the sim poses in task 4's planner
+(`table_clean_gt.Planner`), which is how task 7 can reuse the scripted executor.
+
+CLI: `./run.sh grasp-estimate CAPTURE [OUT]` (paths under gz_mujoco_demo; segments first, or reuses
+`GRASP_MASKS=dir`) -> `OUT/grasps.json`, `OUT/<cam>_grasp.png` (mesh + grasp drawn into each view),
+`OUT/topdown_cloud.png`. In-container: `python -m autodemo_perception.grasp_pose --capture DIR [--masks DIR] --out DIR`.
+
+Test: `./run.sh grasp-test` (`autodemo_perception/grasp_test.py`): 3 fresh captures (nominal, jittered
++-2 cm / +-10 deg, jittered + plate yaw +`GRASP_YAW` deg), segmentation, estimation, scoring against the sim
+poses that `capture_frames.py --gt` stores in `<capture>/gt/object_poses.json` (scorer only). Ground-truth
+grasp = task 4's grasp with the same label from the GT pose (bowl: front grasp from the GT centre);
+PASS = grasp within 2.5 cm / 15 deg, drop point within 3 cm, every object. `gen_piperx_rig.py --yaw-offset
+plate=DEG` sets the large yaw change.
