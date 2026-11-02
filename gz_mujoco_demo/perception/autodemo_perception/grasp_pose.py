@@ -543,6 +543,20 @@ def estimate(capture, obj, masks, scene: Scene | None = None, check_reach=True, 
     return out
 
 
+def in_bin(sc, res, obj):
+    """Task 7: is obj (its fused cloud) inside the estimated bin's outer footprint, i.e. already
+    cleared? None when obj or the bin was not found. Uses the cloud, not obj's pose estimate
+    (that assumes the object stands on the table)."""
+    b = res.get("bin") or {}
+    P = sc.cloud(obj)
+    if not b.get("ok") or len(P) < 80:
+        return None
+    T = np.array(b["T_obj"])
+    hx, hy = model("bin").size[:2] / 2
+    c = np.median((P - T[:3, 3]) @ T[:3, :3], axis=0)
+    return bool(abs(c[0]) < hx and abs(c[1]) < hy)
+
+
 def estimate_all(capture, masks, objects=OBJECTS, check_reach=True):
     t0 = time.time()
     sc = Scene(capture, masks)

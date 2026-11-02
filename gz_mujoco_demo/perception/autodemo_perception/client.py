@@ -47,6 +47,19 @@ def segment_capture(capture_dir, out_dir, cams=None, prompts=None, url=URL, time
     return _post("/segment_capture", req, url, timeout)
 
 
+def perceive(capture_dir, out_dir, render=True, url=URL, timeout=300):
+    """Task 7: segment + poses / grasps / bin drop point of a capture (service in the grasp image).
+    Paths as the service container sees them (/demo = gz_mujoco_demo)."""
+    import urllib.error
+    try:
+        res = _post("/perceive", {"capture_dir": capture_dir, "out_dir": out_dir, "render": render}, url, timeout)
+    except urllib.error.HTTPError as e:     # the service reports exceptions as HTTP 500 + {"error"}
+        res = json.loads(e.read() or b'{"error": "HTTP error"}')
+    if "error" in res:
+        raise RuntimeError(res["error"])
+    return res
+
+
 def health(url=URL, timeout=5):
     with urllib.request.urlopen(url + "/health", timeout=timeout) as r:
         return json.loads(r.read())

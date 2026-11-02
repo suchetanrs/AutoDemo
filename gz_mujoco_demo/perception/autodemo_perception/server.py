@@ -9,12 +9,18 @@ POST /segment               {"rgb_npy_b64" | "rgb_png_b64", "prompts"?: {obj: [p
 POST /segment_capture       {"capture_dir", "out_dir", "cams"?, "prompts"?} (paths as seen in this container,
                             /demo = gz_mujoco_demo) -> writes <out>/<cam>/{<obj>_mask.png,detections.json,
                             overlay.png} and returns the detections (no masks inline)
+POST /perceive              (task 7; needs the grasp image, autodemo-perception-grasp) {"capture_dir", "out_dir",
+                            "render"?: true} -> segments into <out>/masks, estimates poses / grasps / bin drop
+                            point (grasp_pose.estimate_all, no IK check) + "in_bin" per plate / bowl, writes
+                            <out>/perception.json (+ renders) and returns {"results", "detections", "timings"}
 """
 import argparse
 import base64
 import io
 import json
+import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -31,6 +37,30 @@ def decode_rgb(req):
     if "rgb_npy_b64" in req:
         return np.load(io.BytesIO(base64.b64decode(req["rgb_npy_b64"])), allow_pickle=False)
     return np.array(Image.open(io.BytesIO(base64.b64decode(req["rgb_png_b64"]))).convert("RGB"))
+
+
+def perceive(req):
+    from .grasp_pose import estimate_all, in_bin   # Open3D: grasp image only
+    t0 = time.time()
+    cap, out = req["capture_dir"], req["out_dir"]
+    masks = os.path.join(out, "masks")
+    seg = segment_capture(SEG, cap, masks, req.get("prompts"), req.get("cams"))
+    t1 = time.time()
+    res, sc = estimate_all(cap, masks, check_reach=False)
+    for obj in ("plate", "bowl"):
+        res[obj]["in_bin"] = in_bin(sc, res, obj)
+    t2 = time.time()
+    if req.get("render", True):
+        from .grasp_render import render_all
+        render_all(sc, res, out)
+    dets = {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()}
+            for cam, r in seg.items()}
+    timings = dict(segment_s=round(t1 - t0, 3), estimate_s=round(t2 - t1, 3), render_s=round(time.time() - t2, 3),
+                   segment_per_cam={cam: r["timings"] for cam, r in seg.items()})
+    js = dict(results=res, detections=dets, timings=timings, model=SEG.name)
+    with open(os.path.join(out, "perception.json"), "w") as fh:
+        json.dump(js, fh, indent=1)
+    return js
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -60,6 +90,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == "/segment_capture":
                     res = segment_capture(SEG, req["capture_dir"], req["out_dir"], req.get("prompts"), req.get("cams"))
                     return self.reply(200, {"cams": res, "model": SEG.name})
+                if self.path == "/perceive":
+                    return self.reply(200, perceive(req))
             self.reply(404, {"error": "not found"})
         except Exception as e:  # noqa: BLE001 - report to the client
             self.reply(500, {"error": f"{type(e).__name__}: {e}"})
