@@ -77,6 +77,7 @@ class Planner:
 
     def __init__(self, say=print):
         self.say = say
+        self.hinge_safe = True          # drop tilt of a centre-held object along the jaw axis only (find_drop)
         self.deadline = None            # optional wall-clock budget (time.time() value) for plan_object
         self.rig = pk.Rig()
         self.kin = ArmKin(self.rig, ARM)
@@ -98,9 +99,14 @@ class Planner:
         return np.array(pts), np.array(pts[-8:])
 
     def in_bin_box(self, pts, T_bin, margin):
+        """Points within margin of the bin's outside: its tapered wall (outer_foot at the floor -> lip size
+        at the rim; the bin is 2.8 cm narrower per side at the floor than at the lip, a plain box made a plate
+        lying 6 mm outside the lip footprint 'collide' before it was lifted, task 7)."""
         m = self.bin_meta
         Pl = (pts - T_bin[:3, 3]) @ T_bin[:3, :3]
-        hx, hy = m["size"][0] / 2 + margin, m["size"][1] / 2 + margin
+        f = np.clip(Pl[:, 2] / m["rim_height"], 0.0, 1.0)
+        hx = m["outer_foot"][0] / 2 + (m["size"][0] - m["outer_foot"][0]) / 2 * f + margin
+        hy = m["outer_foot"][1] / 2 + (m["size"][1] - m["outer_foot"][1]) / 2 * f + margin
         return (np.abs(Pl[:, 0]) < hx) & (np.abs(Pl[:, 1]) < hy) & (Pl[:, 2] < m["rim_height"] + margin)
 
     def over_opening(self, pts, T_bin, margin=0.015):
@@ -294,6 +300,8 @@ class Planner:
         # hinge line and the plate swings in the jaws (task 7: it hung vertical and hit the bin wall)
         if np.hypot(c_obj[0], c_obj[1]) > 0.08:
             headings = [math.atan2(c_obj[1], c_obj[0])]
+        elif not self.hinge_safe:
+            headings = [0.0, -math.pi / 2, -math.pi / 4, math.pi / 2]     # task 4's original list
         else:
             h0 = math.atan2(T_g[1, 0], T_g[0, 0])
             headings = [(h0 + d + math.pi) % (2 * math.pi) - math.pi
@@ -320,11 +328,15 @@ class Planner:
         lifts = {}
         for score, z, pitch, T_d in cands:
             self.check_budget()
-            for z_lift in (0.15, 0.22, 0.30, 0.10):
-                # lift straight up (orientation kept), then over to the drop pose
+            # lift straight up (orientation kept), then over to the drop pose; an object standing right
+            # beside the bin (task 7 jitter) is lifted up and 5 cm away from the bin instead
+            for z_lift in ((0.15, 0), (0.22, 0), (0.30, 0), (0.10, 0), (0.22, 1), (0.30, 1)):
                 if z_lift not in lifts:
                     T_lift = T_g.copy()
-                    T_lift[2, 3] = max(z_lift, T_g[2, 3] + 0.06)
+                    T_lift[2, 3] = max(z_lift[0], T_g[2, 3] + 0.06)
+                    if z_lift[1]:
+                        away = T_g[:2, 3] - T_bin[:2, 3]
+                        T_lift[:2, 3] += 0.05 * away / np.linalg.norm(away)
                     lifts[z_lift] = self.kin.cartesian_path(q_g, T_lift, speed=LIFT_SPEED)
                     if lifts[z_lift] is not None and self.path_problems(
                             lifts[z_lift][1], T_bin, others, carried, grip=0.0, floor=0.0):
