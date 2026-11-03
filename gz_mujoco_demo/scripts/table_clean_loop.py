@@ -18,8 +18,10 @@ drop pose and the scripted segments -> execute:
   retreat | MoveIt home | close (wrist cameras see the scene as at the start)
 -> re-capture. Grasp failure = the jaws close (nearly) fully, i.e. nothing between the fingers
 (after closing, after the lift, before opening over the bin); then back off, go home, re-perceive
-and retry (at most MAX_ATTEMPTS per object). Done when no plate / bowl is detected outside the bin.
-A MoveIt failure (planning / validation) falls back to task 4's checked scripted path (counted).
+and retry (at most MAX_ATTEMPTS per object). Done when no object of ORDER is detected outside the bin.
+An object something stands on (perception "supports", e.g. the plate under a cup) is skipped until
+that is gone. A MoveIt failure (planning / validation) falls back to task 4's checked scripted path
+(counted). Loop.run(order=[obj]) is also the body of the pick_<obj>_place_in_tub skills (skills/).
 
   python3 /demo/scripts/table_clean_loop.py --out /demo/output/table_clean/ep1
 Writes OUT/trace.json (every iteration: masks dir, estimates, plan, moves, jaws, timings, outcome),
@@ -46,9 +48,13 @@ from piperx_ik import joint_path  # noqa: E402
 from piperx_moveit.api import BridgeClient, PiperXMoveIt, quat_from_matrix  # noqa: E402
 
 ARM = pp.ARM
-OBJECTS = ("plate", "bowl")
+OBJECTS = ("plate", "bowl", "cup")      # pickable objects the perception service reports
 MAX_ATTEMPTS = int(os.environ.get("LOOP_MAX_ATTEMPTS", 3))      # 1 + 2 retries per object
 HOLD_MIN = 0.0025           # jaw opening [m] above which something is between the fingers
+# jaws closed as a ramp of this many small steps over CLOSE_RAMP_S sim s (task S: a step command to 0 hits a
+# small curved cup wall at up to ~1 m/s and the inner finger tunnels through it; the plate / bowl keep the step)
+CLOSE_RAMP = {"cup": 20}
+CLOSE_RAMP_S = 1.0
 CARRY_SLOW = float(os.environ.get("LOOP_CARRY_SLOW", 2.0))       # min time stretch of MoveIt carry moves
 CARRY_VMAX = float(os.environ.get("LOOP_CARRY_VMAX", 0.35))      # rad/s peak joint speed while carrying
 MOVEIT_TRIES = 4
@@ -59,6 +65,8 @@ TABLE = dict(x=(0.10, 1.00), y=(-0.69, 0.69))                    # lightbox floo
 # failure-injection probe (not used by the DoD runs): "plate:0.03,0.02" shifts the plate's estimated
 # pose by (dx, dy) m on its FIRST attempt only, to exercise grasp-failure detection and retries
 INJECT = os.environ.get("LOOP_INJECT", "")
+# diagnosis probe: LOOP_PROBE_CAPTURE=1 also captures every camera right before and after closing the jaws
+PROBE_CAPTURE = os.environ.get("LOOP_PROBE_CAPTURE", "") == "1"
 
 
 def jsonable(o):
@@ -79,7 +87,30 @@ def scene_sig(res, obj):
         p = res[o].get("pose") or {}
         return (p.get("x"), p.get("y"), p.get("yaw_deg"))
     return dict(obj=pose(obj), bin=pose("bin"),
-                others=sorted(o for o in OBJECTS if o != obj and res[o].get("ok") and res[o].get("in_bin") is False))
+                others=sorted(o for o in on_table(res) if o != obj))
+
+
+def on_table(res):
+    """Objects perception sees outside the bin."""
+    return [o for o in OBJECTS if res.get(o, {}).get("ok") and res[o].get("in_bin") is False]
+
+
+def capture_via(bridge, d, timeout=180):
+    """One synchronized capture of every rig camera into d through the bridge -> (d, wall s)."""
+    done = os.path.join(d, "capture_done.json")
+    if os.path.exists(done):
+        os.remove(done)
+    t0 = time.time()
+    bridge.send({"cmd": "capture", "out": d})
+    while not os.path.exists(done):
+        if time.time() - t0 > timeout:
+            raise TimeoutError("capture did not finish")
+        time.sleep(0.1)
+    time.sleep(0.05)
+    r = json.load(open(done))
+    if not r["ok"]:
+        raise RuntimeError(f"capture failed: {r['message']}")
+    return d, time.time() - t0
 
 
 def same_scene(a, b, tol_xy=0.005, tol_yaw=3.0):
@@ -96,15 +127,17 @@ def same_scene(a, b, tol_xy=0.005, tol_yaw=3.0):
 
 
 class Loop:
-    def __init__(self, out, order, max_iters):
+    def __init__(self, out, order, max_iters, bridge=None, node_name="table_clean_loop"):
         self.out = out
         self.order = order
         self.max_iters = max_iters
+        self.max_attempts = MAX_ATTEMPTS
         # the world starts paused (sim_test.py starts the MP4, then unpauses) and publishes no
         # state until then: wait for it here, MoveItPy's own wait is short
-        bridge = BridgeClient()
-        bridge.wait(timeout=600)
-        self.rig = PiperXMoveIt(node_name="table_clean_loop", bridge=bridge, unpause=False)
+        if bridge is None:
+            bridge = BridgeClient()
+            bridge.wait(timeout=600)
+        self.rig = PiperXMoveIt(node_name=node_name, bridge=bridge, unpause=False)
         self.planner = pp.Planner(say=self.say)
         self.planner.planned_moves = True       # MoveIt plans pre-grasp / carry: a blocked scripted path is no veto
         self.trace = []
@@ -136,22 +169,16 @@ class Loop:
         self.wait_sim(dt)
         return self.jaw()
 
+    def close_jaws(self, obj, w_open):
+        """Close the jaws (target 0) and return the opening: one step, or a ramp for CLOSE_RAMP objects."""
+        n = CLOSE_RAMP.get(obj, 0)
+        for i in range(1, n):
+            self.rig.bridge.send({"cmd": "grip", "arm": ARM, "w": float(w_open * (1 - i / n))})
+            self.wait_sim(CLOSE_RAMP_S / n)
+        return self.grip(0.0, 1.0)
+
     def capture(self, k):
-        d = os.path.join(self.out, f"cap{k}")
-        done = os.path.join(d, "capture_done.json")
-        if os.path.exists(done):
-            os.remove(done)
-        t0 = time.time()
-        self.rig.bridge.send({"cmd": "capture", "out": d})
-        while not os.path.exists(done):
-            if time.time() - t0 > 180:
-                raise TimeoutError("capture did not finish")
-            time.sleep(0.1)
-        time.sleep(0.05)
-        r = json.load(open(done))
-        if not r["ok"]:
-            raise RuntimeError(f"capture failed: {r['message']}")
-        return d, time.time() - t0
+        return capture_via(self.rig.bridge, os.path.join(self.out, f"cap{k}"))
 
     # ------------------------------------------------------------ execution
     def exec_tq(self, ts, qs, slow=1.0, settle_tol=0.01, settle_timeout=3.0):
@@ -365,8 +392,7 @@ class Loop:
             rec["injected_offset"] = d
             self.say(f"{obj}: PROBE: estimate shifted by {d} m (LOOP_INJECT)")
         T_bin = np.array(res["bin"]["T_obj"])
-        others = {o: np.array(res[o]["T_obj"]) for o in OBJECTS
-                  if o != obj and res[o].get("ok") and res[o].get("in_bin") is False}
+        others = {o: np.array(res[o]["T_obj"]) for o in on_table(res) if o != obj}
         table_z = res[obj].get("table_z", 0.0)
         t0 = time.time()
         try:
@@ -390,7 +416,12 @@ class Loop:
         if not m["ok"]:
             return "no path to the pre-grasp"
         moves.append(self.scripted("approach", p["approach"]))
-        jaws["closed"] = round(self.grip(0.0, 1.0), 4)
+        if PROBE_CAPTURE:
+            capture_via(self.rig.bridge, os.path.join(self.out, f"cap{rec['iter']}_before_close"))
+        jaws["closed"] = round(self.close_jaws(obj, pp.OPEN_W[obj]), 4)
+        if PROBE_CAPTURE:
+            capture_via(self.rig.bridge, os.path.join(self.out, f"cap{rec['iter']}_after_close"))
+            rec["probe_state"] = {k: self.st()["arms"][ARM].get(k) for k in ("q", "grip", "fingers", "tcp")}
         if jaws["closed"] < HOLD_MIN:
             self.say(f"{obj}: jaws closed to {jaws['closed'] * 1000:.1f} mm: nothing grasped, backing off")
             self.grip(pp.OPEN_W[obj], 0.5)
@@ -441,7 +472,15 @@ class Loop:
         self.grip(0.0, 0.5)
 
     # ------------------------------------------------------------ main loop
-    def run(self):
+    def run(self, order=None, out=None):
+        """Clear the objects of order (default self.order) into the bin; out: new output dir (trace,
+        captures) for this run. Returns the summary (verdict "clean" = none of them left on the table)."""
+        if order is not None:
+            self.order = list(order)
+        if out is not None:
+            self.out = out
+            os.makedirs(out, exist_ok=True)
+        self.trace = []
         t_start = time.time()
         while self.st()["t"] < 1.5:          # objects settle after the unpause
             time.sleep(0.05)
@@ -451,6 +490,7 @@ class Loop:
         cleared_seen = set()
         history = {o: [] for o in OBJECTS}      # per object: scene signature, grasp and outcome of each attempt
         gave_up = {}
+        first, last, relations = None, None, []
         k = 0
         verdict = "max iterations"
         while k < self.max_iters:
@@ -471,57 +511,73 @@ class Loop:
             rec["perception_timings"] = perc["timings"]
             res = perc["results"]
             est = {}
-            for o in ("plate", "bowl", "bin"):
-                r = res[o]
+            for o in OBJECTS + ("bin",):
+                r = res.get(o, {})
                 est[o] = dict(ok=r.get("ok"), pose=r.get("pose"), confidence=r.get("confidence"),
                               n_points=r.get("n_points"), views=r.get("views"), in_bin=r.get("in_bin"),
                               grasp=(r.get("grasp") or {}).get("label"), drop_point=r.get("drop_point"),
+                              supported_by=r.get("supported_by"), supports=r.get("supports"),
                               error=r.get("error"))
             rec["estimates"] = est
+            relations = perc.get("relations", [])
+            rec["relations"] = [f"{r['subject']} {r['relation']} {r['object']}" for r in relations]
+            first, last = first or est, est
             rec["masks"] = os.path.join(cap, "masks")
             self.say(f"iter {k}: " + "; ".join(
                 f"{o} {'-' if not e['ok'] else ('IN BIN' if e['in_bin'] else ('' if o == 'bin' else 'table'))} "
                 f"{'' if not e['ok'] else (e['pose']['x'], e['pose']['y'], e['pose']['yaw_deg'])}"
-                for o, e in est.items()) + f" (perceive {rec['perceive_s']} s)")
+                for o, e in est.items() if e["ok"] or o in self.order + ["bin"]) + f" (perceive {rec['perceive_s']} s)"
+                + (f"; {rec['relations']}" if relations else ""))
             if not res["bin"].get("ok"):
                 rec["decision"] = "bin not found"
                 verdict = "bin not found"
                 break
             for o in OBJECTS:
-                if res[o].get("in_bin") or not res[o].get("ok"):
+                if res.get(o, {}).get("in_bin") or not res.get(o, {}).get("ok"):
                     if attempts[o] and o not in cleared_seen:
                         cleared_seen.add(o)
                         outcome[o] = "cleared" if res[o].get("in_bin") else "cleared (not detected any more)"
-            todo = [o for o in self.order if res[o].get("ok") and res[o].get("in_bin") is False]
+            todo = [o for o in self.order if o in on_table(res)]
             # an unchanged scene would get the identical plan again (task 7b: 3x the same infeasible plan):
             # leave out grasps already tried on this very scene, give up on an object whose plan failed on it
             exclude = {}
             for o in todo:
                 same = [h for h in history[o] if same_scene(h["sig"], scene_sig(res, o))]
                 exclude[o] = sorted({h["grasp"] for h in same if h["grasp"]})
-                if attempts[o] < MAX_ATTEMPTS and same and same[-1]["outcome"] == "no feasible grasp/drop plan":
-                    attempts[o] = MAX_ATTEMPTS
+                if attempts[o] < self.max_attempts and same and same[-1]["outcome"] == "no feasible grasp/drop plan":
+                    attempts[o] = self.max_attempts
                     gave_up[o] = (f"no feasible plan and the scene is unchanged since attempt {same[-1]['attempt']}"
                                   f" (excluded grasps: {exclude[o] or 'none'})")
                     self.say(f"{o}: giving up: {gave_up[o]}")
-            todo_ok = [o for o in todo if attempts[o] < MAX_ATTEMPTS]
+            todo_ok = [o for o in todo if attempts[o] < self.max_attempts]
+            # task S: never pick an object something stands on (e.g. the plate under the cup)
+            blocked = {o: res[o].get("supports") for o in todo_ok if res[o].get("supports")}
+            todo_ok = [o for o in todo_ok if o not in blocked]
+            if blocked:
+                rec["blocked"] = blocked
             if not todo:
                 rec["decision"] = "nothing left outside the bin"
                 verdict = "clean"
                 break
+            if not todo_ok and blocked:
+                rec["decision"] = "blocked: " + "; ".join(f"{o} has {v} on top" for o, v in blocked.items())
+                verdict = "blocked"
+                for o, v in blocked.items():
+                    outcome[o] = f"blocked: {', '.join(v)} on top"
+                break
             if not todo_ok:
                 rec["decision"] = f"gave up on {todo}: " + "; ".join(
-                    f"{o}: {gave_up.get(o, f'{MAX_ATTEMPTS} attempts')}" for o in todo)
+                    f"{o}: {gave_up.get(o, f'{self.max_attempts} attempts')}" for o in todo)
                 verdict = "gave up"
                 for o in todo:
-                    outcome[o] = "failed: " + gave_up.get(o, f"{MAX_ATTEMPTS} attempts")
+                    outcome[o] = "failed: " + gave_up.get(o, f"{self.max_attempts} attempts")
                 break
             obj = todo_ok[0]
             attempts[obj] += 1
             rec.update(decision=f"pick {obj}", object=obj, attempt=attempts[obj])
             if exclude[obj]:
                 rec["excluded_grasps"] = exclude[obj]
-            self.say(f"pick {obj} (attempt {attempts[obj]}/{MAX_ATTEMPTS})"
+            self.say(f"pick {obj} (attempt {attempts[obj]}/{self.max_attempts})"
                      + (f", scene unchanged: not again {exclude[obj]}" if exclude[obj] else ""))
             t0 = time.time()
             s0 = self.st()["t"]
@@ -536,12 +592,13 @@ class Loop:
             self.dump()
         retries = {o: max(0, a - 1) for o, a in attempts.items()}
         summary = dict(verdict=verdict, iterations=k, attempts=attempts, retries=retries,
-                       retries_total=sum(retries.values()), outcome=outcome,
+                       retries_total=sum(retries.values()), outcome=outcome, order=self.order,
+                       initial_estimates=first, final_estimates=last, final_relations=relations,
+                       attempt_outcomes={o: [h["outcome"] for h in history[o]] for o in OBJECTS if history[o]},
                        wall_s=round(time.time() - t_start, 1), sim_s=round(self.st()["t"] - sim_t0, 1),
                        timings=self.timing_summary(),
                        moveit_fallbacks=sum(m["planner"] == "scripted-fallback" for r in self.trace for m in r.get("moves", [])))
         self.dump(summary)
-        self.say("LOOP_END " + json.dumps(jsonable(dict(verdict=verdict, attempts=attempts, retries=retries))))
         return summary
 
     def timing_summary(self):
@@ -574,7 +631,7 @@ class Loop:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--order", default=os.environ.get("LOOP_ORDER") or "bowl,plate")
+    ap.add_argument("--order", default=os.environ.get("LOOP_ORDER") or "cup,bowl,plate")
     ap.add_argument("--max-iters", type=int, default=10)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -585,6 +642,7 @@ def main():
         loop.dump(dict(verdict=f"crashed: {type(e).__name__}: {e}"))
         loop.say("LOOP_END " + json.dumps({"verdict": f"crashed: {type(e).__name__}: {e}"}))
         raise
+    loop.say("LOOP_END " + json.dumps(jsonable({k: s[k] for k in ("verdict", "attempts", "retries")})))
     print(json.dumps(jsonable(s), indent=1), flush=True)
     return 0 if s["verdict"] == "clean" else 1
 

@@ -29,7 +29,10 @@ ARM = "right"
 ORDER = ("plate", "bowl")
 # jaw opening for the approach [m]: small for the plate (fingers go between its walls; a hand
 # tilted to a rim wall would put its outer finger (w/2 + finger) * sin(13 deg) lower)
-OPEN_W = {"plate": 0.04, "bowl": 0.07}
+OPEN_W = {"plate": 0.04, "bowl": 0.07, "cup": 0.04}
+# bowl / cup rim pinch: fingertips this far below the lip (task S: the cup like the bowl, one finger inside;
+# 0.04 m of jaw opening leaves ~2 cm per side to the 3 mm wall, well inside the 0.1 m stroke)
+RIM_GRASP_DEPTH = {"bowl": 0.04, "cup": 0.035}
 PLATE_TIP_CLEAR = 0.002         # fingertips this far above the plate floor: pads cover both divider bands
 TIP = 0.018                     # fingertips are 1.8 cm beyond the TCP (URDF: tcp 0.12, tips 0.138)
 APPROACH_SPEED = float(os.environ.get("T4_APPROACH_SPEED", 0.04))   # m/s, last 8 cm
@@ -100,7 +103,7 @@ class Planner:
         self.planned_moves = False
         self.rig = pk.Rig()
         self.kin = ArmKin(self.rig, ARM)
-        self.models = {n: ObjModel(n) for n in ("plate", "bowl", "bin")}
+        self.models = {n: ObjModel(n) for n in ("plate", "bowl", "cup", "bin")}
         self.bin_meta = self.models["bin"].meta
 
     # --- geometry ---------------------------------------------------------
@@ -225,10 +228,10 @@ class Planner:
                     app = (foot - top) / np.linalg.norm(foot - top)
                     tip = top + app * (H - h_tip) / (-app[2])
                     out.append((f"edge{tuple(int(v) for v in n)}{off:+.2f}", tip, app, n))
-        else:   # bowl: rim points around the circumference
+        else:   # bowl / cup: rim points around the circumference
             Rt, Rb, H = m["rim_outer_radius"], m["foot_radius"], m["depth"]
             t = m["wall"]
-            h_tip = H - 0.04
+            h_tip = H - RIM_GRASP_DEPTH[name]
             for az in range(0, 360, 15):
                 a = math.radians(az)
                 n = np.array([math.cos(a), math.sin(a), 0.0])
