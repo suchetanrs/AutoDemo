@@ -109,6 +109,47 @@ def keep_inside_lightbox(name, x, y, yaw, clear=0.003):
     return x2, y2
 
 
+def footprint(name, x, y, yaw):
+    """Corners (4x2) of an object's top footprint (model.json size) at a world pose."""
+    meta = json.load(open(ROOT / "object_models" / name / "model.json"))
+    hx, hy = meta["size"][0] / 2, meta["size"][1] / 2
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    return np.array([(x + c * u - s * v, y + s * u + c * v) for u, v in ((hx, hy), (-hx, hy), (-hx, -hy), (hx, -hy))])
+
+
+def poly_gap(A, B):
+    """Distance between two convex polygons (corners in order); 0 when they overlap."""
+    def inside(p, P):
+        sg = [(P[(i + 1) % len(P)] - P[i]) @ np.array([[0, 1], [-1, 0]]) @ (p - P[i]) for i in range(len(P))]
+        return all(v >= 0 for v in sg) or all(v <= 0 for v in sg)
+
+    def seg_d(p, a, b):
+        t = np.clip(np.dot(p - a, b - a) / np.dot(b - a, b - a), 0.0, 1.0)
+        return np.linalg.norm(p - (a + t * (b - a)))
+    if any(inside(p, B) for p in A) or any(inside(p, A) for p in B):
+        return 0.0
+    return min(seg_d(p, Q[i], Q[(i + 1) % len(Q)]) for P, Q in ((A, B), (B, A)) for p in P for i in range(len(Q)))
+
+
+def keep_gap_to_bin(poses, gap):
+    """Jittered scenes: move plate / bowl straight away from the bin until their footprints are at least gap m
+    from the bin's lip footprint. The inside-lightbox clamp can push the bin several cm toward the objects
+    (task 7 seed 304: plate 2 mm from the bin, under its flaring wall)."""
+    bx, by, _, byaw = poses["bin"]
+    B = footprint("bin", bx, by, byaw)
+    for n in ("plate", "bowl"):
+        x, y, z, yaw = poses[n]
+        d = np.array([x - bx, y - by]) / math.hypot(x - bx, y - by)
+        x2, y2 = x, y
+        for _ in range(100):
+            if poly_gap(footprint(n, x2, y2, yaw), B) >= gap:
+                break
+            x2, y2 = x2 + 0.002 * d[0], y2 + 0.002 * d[1]
+        if (x2, y2) != (x, y):
+            print(f"gap to bin {n}: x {x:.4f} -> {x2:.4f}, y {y:.4f} -> {y2:.4f} (min gap {gap} m)")
+            poses[n] = (x2, y2, z, yaw)
+
+
 def f(*v):
     return " ".join(f"{x:.9g}" for x in v)
 
@@ -516,6 +557,9 @@ def main():
                     help="table_clean: seed for small random object pose (+-2 cm, +-10 deg) and light (x0.85-1.15) changes")
     ap.add_argument("--yaw-offset", action="append", default=[], metavar="NAME=DEG",
                     help="table_clean: add DEG to an object's yaw (after --jitter), e.g. plate=180 (task 6)")
+    ap.add_argument("--bin-gap", type=float, default=0.01,
+                    help="table_clean, jittered: min gap [m] between the bin's and the other objects' footprints "
+                         "(0 = off, the pre-task-7b scenes)")
     a = ap.parse_args()
     yaw_off = {k: float(v) for k, v in (s.split("=") for s in a.yaw_offset)}
     world_name = WORLD if a.scene == "rig" else f"{WORLD.split('_')[0]}_{a.scene}"
@@ -530,6 +574,7 @@ def main():
     if rng is not None:
         light_scale = float(rng.uniform(0.85, 1.15))
     if a.scene == "table_clean":
+        poses = {}
         for n, (x, y, z, yaw) in TABLE_CLEAN.items():
             if rng is not None:
                 x, y = x + rng.uniform(-0.02, 0.02), y + rng.uniform(-0.02, 0.02)
@@ -540,6 +585,10 @@ def main():
                 print(f"yaw offset {n}: {yaw_off[n]:+.1f} -> yaw {yaw:.1f} deg")
             if rng is not None or n in yaw_off:
                 x, y = keep_inside_lightbox(n, x, y, yaw)
+            poses[n] = (x, y, z, yaw)
+        if (rng is not None or yaw_off) and a.bin_gap > 0:
+            keep_gap_to_bin(poses, a.bin_gap)
+        for n, (x, y, z, yaw) in poses.items():
             object_model(n, out.parent)
             objects += f"""
     <include>

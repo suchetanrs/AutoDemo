@@ -46,10 +46,12 @@
 #                       bridge + scorer (gz image), perception service (grasp image), loop
 #                       (scripts/table_clean_loop.py, MoveIt image). One episode in output/table_clean/ep1:
 #                       summary.{txt,json} (scorer checks), loop_summary.json, trace.json, cap<k>/
-#                       (captures, masks, renders), episode.mp4. TC_JITTER=<seed>, TC_YAW=<plate deg>
+#                       (captures, masks, renders), episode.mp4. TC_JITTER=<seed>, TC_YAW=<plate deg>,
+#                       TC_BIN_GAP=<m> min bin-object gap for jittered scenes (default 0.01, 0 = off)
 #   ./run.sh table-clean-test  TC_RUNS (5) episodes, fresh sim each (ep1 nominal, the others jittered
 #                       +-2 cm/+-10 deg with seeds TC_SEED+k, episode TC_FLIP_EP (5) also turns the plate
-#                       by TC_YAW (180) deg), one perception service for all; GT-free check of the loop
+#                       by TC_YAW (180) deg; TC_NOMINAL=0: ep1 jittered too, seed TC_SEED+1), one perception
+#                       service for all; GT-free check of the loop
 #                       code; output/table_clean_test/summary.{txt,json}; SIM_METRICS_DIR / SIM_DATA_DIR copy
 #                       metrics+logs / MP4s+traces+renders
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
@@ -336,7 +338,7 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
     docker rm -f tc_sim_$TAG tc_loop_$TAG >/dev/null 2>&1 || true
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
       set +u; source /opt/gz_ws/install/setup.bash; set -u
-      python3 scripts/gen_piperx_rig.py --scene table_clean ${jit:+--jitter $jit} $gen > $out/gen.log 2>&1
+      python3 scripts/gen_piperx_rig.py --scene table_clean ${jit:+--jitter $jit} ${TC_BIN_GAP:+--bin-gap $TC_BIN_GAP} $gen > $out/gen.log 2>&1
       cd $out && rm -f MUJOCO_LOG.TXT
       gz sim -s --headless-rendering -v 3 /demo/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
       python3 /demo/scripts/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
@@ -361,6 +363,12 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
     start_perception || { echo "perception service did not start"; exit 1; }
     G=""; [[ -n "${TC_YAW:-}" ]] && G="--yaw-offset plate=$TC_YAW"
     RC=0; episode $OUT "${TC_JITTER:-}" "$G" || RC=$?
+    if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
+      mkdir -p "$SIM_METRICS_DIR" && cp $OUT/{summary.json,summary.txt,loop_summary.json,loop.log,score.log,sim_test.log,bridge.log,gz_sim.log,gen.log,trace.json} "$SIM_METRICS_DIR"/ 2>/dev/null || true
+    fi
+    if [[ -n "${SIM_DATA_DIR:-}" ]]; then
+      mkdir -p "$SIM_DATA_DIR" && cp $OUT/episode.mp4 $OUT/trace.json $OUT/loop_summary.json "$SIM_DATA_DIR"/ 2>/dev/null || true
+    fi
     exit $RC
   fi
   OUT=output/table_clean_test
@@ -376,7 +384,7 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv > $OUT/gpu_apps_idle.csv 2>/dev/null || true
   for i in $(seq 1 "${TC_RUNS:-5}"); do
     J=""; G=""
-    [[ $i -gt 1 ]] && J=$((i + ${TC_SEED:-200}))
+    [[ $i -gt 1 || "${TC_NOMINAL:-1}" == 0 ]] && J=$((i + ${TC_SEED:-200}))
     [[ $i -eq ${TC_FLIP_EP:-5} ]] && G="--yaw-offset plate=${TC_YAW:-180}"
     echo "== episode ep$i (jitter seed: ${J:-none}${G:+, $G})"
     RC=0; episode $OUT/ep$i "$J" "$G" || RC=$?
