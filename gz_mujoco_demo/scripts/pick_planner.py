@@ -37,10 +37,21 @@ LIFT_SPEED = float(os.environ.get("T4_LIFT_SPEED", 0.05))
 TRANSIT_SPEED = float(os.environ.get("T4_TRANSIT_SPEED", 0.10))
 JOINT_VMAX = 0.8                # rad/s for free joint moves
 PRE = 0.08                      # pre-grasp retreat along the approach axis [m]
+CARRY_BIN_CLEAR = 0.008         # carried object vs the bin's outside [m]
+# lift variants when the straight lift is blocked (object beside the bin, task 7b): first slide the held
+# object this far horizontally away from the bin, rising SLIDE_RISE (the bin wall flares out ~1 cm per
+# 10 cm of height, so a shallow diagonal still opens the gap), then straight up
+SLIDE_DIST = (0.04, 0.06, 0.08)
+SLIDE_RISE = 0.01
+GRASP_BUDGET_S = float(os.environ.get("T4_GRASP_BUDGET_S", 30.0))   # drop search per grasp candidate (a failing one took 105 s)
 LIGHTBOX = dict(x=(0.10, 1.00), y=(-0.69, 0.69))
 SEEDS = [pk.HOME, [0.3, 2.0, -0.9, 0.5, 0.0, -1.3], [0.9, 1.9, -0.5, 0.1, 0.2, -0.7],
          [1.27, 2.4, -1.8, 0.9, 0.4, -0.3], [-0.3, 1.9, -2.1, 1.45, -0.1, 1.3],
          [-0.2, 1.75, -1.9, 1.0, -0.1, -0.15], [0, 1.6, -1.4, 1.5, 0, 0]]
+
+
+class GraspBudget(Exception):
+    """One grasp candidate used up GRASP_BUDGET_S: try the next one."""
 
 
 def q2R(w, x, y, z):
@@ -79,6 +90,11 @@ class Planner:
         self.say = say
         self.hinge_safe = True          # drop tilt of a centre-held object along the jaw axis only (find_drop)
         self.deadline = None            # optional wall-clock budget (time.time() value) for plan_object
+        self._planned = None
+        self.grasp_deadline = None      # per grasp candidate (GRASP_BUDGET_S), set by plan_object
+        # task 7b (closed loop, MoveIt plans the free moves): accept a grasp whose scripted pre-grasp move or
+        # carry transit is blocked when the end states are clear (to_pre / transit None, caller plans them)
+        self.planned_moves = False
         self.rig = pk.Rig()
         self.kin = ArmKin(self.rig, ARM)
         self.models = {n: ObjModel(n) for n in ("plate", "bowl", "bin")}
@@ -109,6 +125,17 @@ class Planner:
         hy = m["outer_foot"][1] / 2 + (m["size"][1] - m["outer_foot"][1]) / 2 * f + margin
         return (np.abs(Pl[:, 0]) < hx) & (np.abs(Pl[:, 1]) < hy) & (Pl[:, 2] < m["rim_height"] + margin)
 
+    def bin_clearance(self, pts, T_bin):
+        """Smallest (box-norm) distance of pts to the bin's tapered outside, negative inside (the
+        signed version of in_bin_box: in_bin_box(pts, T, m) == bin_clearance(pts, T) < m per point)."""
+        m = self.bin_meta
+        Pl = (pts - T_bin[:3, 3]) @ T_bin[:3, :3]
+        f = np.clip(Pl[:, 2] / m["rim_height"], 0.0, 1.0)
+        hx = m["outer_foot"][0] / 2 + (m["size"][0] - m["outer_foot"][0]) / 2 * f
+        hy = m["outer_foot"][1] / 2 + (m["size"][1] - m["outer_foot"][1]) / 2 * f
+        d = np.maximum(np.maximum(np.abs(Pl[:, 0]) - hx, np.abs(Pl[:, 1]) - hy), Pl[:, 2] - m["rim_height"])
+        return float(d.min())
+
     def over_opening(self, pts, T_bin, margin=0.015):
         """Points inside the bin's inner opening footprint (shrunk by margin)."""
         m = self.bin_meta
@@ -136,8 +163,16 @@ class Planner:
                     probs.append(f"arm in {nm} at sample {k}")
             if carried:
                 P = self.models[carried[0]].world_pts(self.kin.fk(qs[k]) @ carried[1])
-                if self.in_bin_box(P, T_bin, 0.008).any():
+                c = self.bin_clearance(P, T_bin)
+                # an object resting (as perceived) closer than the margin to the bin may move off as long
+                # as its clearance never shrinks (task 7b: plate 2 mm from the bin, under the lip's flare)
+                if k == 0:
+                    escaping, c_best = c < CARRY_BIN_CLEAR, c
+                elif escaping and c >= CARRY_BIN_CLEAR:
+                    escaping = False
+                if c < CARRY_BIN_CLEAR and not (escaping and c >= c_best - 0.0005):
                     probs.append(f"{carried[0]} hits the bin at sample {k}")
+                c_best = max(c_best, c)
                 if (P[:, 2] < -0.002).any():
                     probs.append(f"{carried[0]} drags on the floor at sample {k}")
             if probs:
@@ -147,6 +182,8 @@ class Planner:
     def check_budget(self):
         if self.deadline is not None and time.time() > self.deadline:
             raise RuntimeError("planning time budget exceeded")
+        if self.grasp_deadline is not None and time.time() > self.grasp_deadline:
+            raise GraspBudget()
 
     def obj_box(self, name, T):
         P = self.models[name].world_pts(T)
@@ -229,13 +266,20 @@ class Planner:
             q = self.kin.ik_multi(T, [seed] + [np.array(s) for s in SEEDS])
         return q
 
-    def plan_object(self, name, T_obj, T_bin, others, q_now):
+    def plan_object(self, name, T_obj, T_bin, others, q_now, exclude=()):
         """Full scripted plan for one object (poses 4x4 world, others = {name: T} obstacles,
-        q_now = current arm joints): dict of steps, or raises RuntimeError."""
+        q_now = current arm joints, exclude = grasp labels not to use): dict of steps, or raises
+        RuntimeError. With planned_moves, a grasp whose scripted move to the pre-grasp is blocked is
+        still returned (to_pre None) when the pre-grasp state itself is clear: the caller plans that move."""
         rim_z = T_bin[2, 3] + self.bin_meta["rim_height"]
         tried = []
-        for label, T_g, n_w in self.rim_grasps(name, T_obj)[:8]:
+        for label, T_g, n_w in self.rim_grasps(name, T_obj):
+            if label in exclude:
+                tried.append(f"{label}: excluded")
+                continue
+            self.grasp_deadline = None
             self.check_budget()
+            self.grasp_deadline = time.time() + GRASP_BUDGET_S
             q_g = self.ik(T_g, q_now)
             if q_g is None:
                 tried.append(f"{label}: no IK")
@@ -269,25 +313,74 @@ class Planner:
                 if not p:
                     to_pre = (np.array(ts), np.array(qs))
                     break
+            pre_why = p[0] if to_pre is None else ""
             if to_pre is None:
-                tried.append(f"{label}: move to pre-grasp: {p[0]}")
-                continue
+                p_state = self.path_problems(np.array([q_pre]), T_bin, {name: T_obj, **others})
+                if not self.planned_moves or p_state:
+                    tried.append(f"{label}: move to pre-grasp: {p[0]}")
+                    continue
             p = self.path_problems(approach[1], T_bin, others, grip=OPEN_W[name], floor=0.0)
             if p:
                 tried.append(f"{label}: approach: {p[0]}")
                 continue
             T_to = np.linalg.inv(T_g) @ T_obj          # object in the TCP frame (rigid carry)
-            drop = self.find_drop(name, T_g, q_g, T_to, T_bin, rim_z, others)
+            try:
+                drop = self.find_drop(name, T_g, q_g, T_to, T_bin, rim_z, others)
+            except GraspBudget:
+                drop, self.last_why = None, f"grasp budget {GRASP_BUDGET_S:.0f} s exceeded"
             if drop is None:
                 tried.append(f"{label}: no drop pose / transit ({self.last_why})")
                 continue
+            self.grasp_deadline = None
             if tried:
                 self.say(f"{name}: skipped " + "; ".join(tried))
+            if to_pre is None:
+                self.say(f"{name}: scripted move to the pre-grasp blocked ({pre_why}): pre-grasp clear, to be planned")
             self.say(f"{name}: grasp {label} at {np.round(T_g[:3, 3], 3).tolist()} "
                     f"(approach {np.round(T_g[:3, 2], 2).tolist()}), drop {drop['desc']}")
-            return dict(label=label, T_g=T_g, to_pre=to_pre, approach=approach, q_g=q_g,
+            return dict(label=label, T_g=T_g, to_pre=to_pre, q_pre=q_pre, approach=approach, q_g=q_g,
                         T_to=T_to, **drop)
         raise RuntimeError(f"{name}: no feasible grasp: " + "; ".join(tried[:8]))
+
+    def away_dirs(self, name, T_obj, T_bin):
+        """Horizontal unit vectors leading the object away from the bin: from the bin centre, and along the
+        outward normal of the bin wall the object is nearest to (differ when the bin is turned)."""
+        c = self.models[name].world_pts(T_obj).mean(axis=0)
+        out = []
+        a = c[:2] - T_bin[:2, 3]
+        out.append(a / max(np.linalg.norm(a), 1e-9))
+        Pl = T_bin[:3, :3].T @ (c - T_bin[:3, 3])
+        m = self.bin_meta
+        ex, ey = abs(Pl[0]) - m["size"][0] / 2, abs(Pl[1]) - m["size"][1] / 2
+        n = T_bin[:2, 0] * np.sign(Pl[0]) if ex > ey else T_bin[:2, 1] * np.sign(Pl[1])
+        n = n / np.linalg.norm(n)
+        if np.dot(n, out[0]) < 0.999:
+            out.append(n)
+        return out
+
+    def lift_path(self, q_g, T_g, T_bin, key, dirs):
+        """Lift (t, q) for a lift key (z, mode): mode 0 straight up, 1 up + 5 cm away from the bin,
+        ("slide", i, d) d m along dirs[i] rising SLIDE_RISE, then straight up. None if IK fails."""
+        z, mode = key
+        T_lift = T_g.copy()
+        T_lift[2, 3] = max(z, T_g[2, 3] + 0.06)
+        if mode == 1:
+            away = T_g[:2, 3] - T_bin[:2, 3]
+            T_lift[:2, 3] += 0.05 * away / np.linalg.norm(away)
+        if not isinstance(mode, tuple):
+            return self.kin.cartesian_path(q_g, T_lift, speed=LIFT_SPEED)
+        _, i, d = mode
+        T_s = T_g.copy()
+        T_s[:2, 3] += d * dirs[i]
+        T_s[2, 3] += SLIDE_RISE
+        s1 = self.kin.cartesian_path(q_g, T_s, speed=LIFT_SPEED)
+        if s1 is None:
+            return None
+        T_lift[:2, 3] = T_s[:2, 3]
+        s2 = self.kin.cartesian_path(s1[1][-1], T_lift, speed=LIFT_SPEED)
+        if s2 is None:
+            return None
+        return np.concatenate([s1[0], s2[0][1:] + s1[0][-1]]), np.vstack([s1[1], s2[1][1:]])
 
     def find_drop(self, name, T_g, q_g, T_to, T_bin, rim_z, others):
         """Lift + transit + drop pose with the object predicted over the bin opening."""
@@ -326,18 +419,39 @@ class Planner:
         def bump(k):
             why[k] = why.get(k, 0) + 1
         lifts = {}
+        # lift straight up (orientation kept), then over to the drop pose; an object standing right
+        # beside the bin (task 7 jitter) is lifted up and 5 cm away from the bin instead, or first slid
+        # away from the bin (centre-away / nearest-wall normal) and then lifted straight up (task 7b)
+        dirs = self.away_dirs(name, T_g @ T_to, T_bin)
+        passes = [[(0.15, 0), (0.22, 0), (0.30, 0), (0.10, 0), (0.22, 1), (0.30, 1)],
+                  [(z, ("slide", i, d)) for z in (0.30, 0.26, 0.22) for d in SLIDE_DIST for i in range(len(dirs))]]
+        # with planned_moves, _search_drop keeps the first drop with a clear lift + drop state but no clear
+        # scripted transit in self._planned: used when nothing better is found within the grasp budget
+        self._planned = None
+        try:
+            res = None
+            for lift_keys in passes:        # slides only when no plain lift works (they cost time)
+                res = res or self._search_drop(name, cands, lift_keys, lifts, dirs, q_g, T_g, T_to, T_bin, rim_z,
+                                               others, carried, bump, mdl)
+        except GraspBudget:
+            res = None
+            if self._planned is None:
+                raise
+        planned, self._planned = self._planned, None
+        if res is None:
+            res = planned
+        if res is not None:
+            return res
+        self.last_why = f"{len(cands)} candidates over the opening; rejected: {why}"
+        return None
+
+    def _search_drop(self, name, cands, lift_keys, lifts, dirs, q_g, T_g, T_to, T_bin, rim_z, others, carried,
+                     bump, mdl):
         for score, z, pitch, T_d in cands:
             self.check_budget()
-            # lift straight up (orientation kept), then over to the drop pose; an object standing right
-            # beside the bin (task 7 jitter) is lifted up and 5 cm away from the bin instead
-            for z_lift in ((0.15, 0), (0.22, 0), (0.30, 0), (0.10, 0), (0.22, 1), (0.30, 1)):
+            for z_lift in lift_keys:
                 if z_lift not in lifts:
-                    T_lift = T_g.copy()
-                    T_lift[2, 3] = max(z_lift[0], T_g[2, 3] + 0.06)
-                    if z_lift[1]:
-                        away = T_g[:2, 3] - T_bin[:2, 3]
-                        T_lift[:2, 3] += 0.05 * away / np.linalg.norm(away)
-                    lifts[z_lift] = self.kin.cartesian_path(q_g, T_lift, speed=LIFT_SPEED)
+                    lifts[z_lift] = self.lift_path(q_g, T_g, T_bin, z_lift, dirs)
                     if lifts[z_lift] is not None and self.path_problems(
                             lifts[z_lift][1], T_bin, others, carried, grip=0.0, floor=0.0):
                         lifts[z_lift] = None
@@ -357,6 +471,17 @@ class Planner:
                     if not self.over_opening(P, T_bin).all() or P[:, 2].min() < rim_z + 0.03:
                         bump("flipped drop off the opening")
                         break
+                if self.planned_moves and self._planned is None and not self.path_problems(
+                        np.array([q_d]), T_bin, others, carried, grip=0.0):
+                    T_up = T_d.copy()
+                    T_up[:3, 3] -= T_d[:3, 2] * 0.06
+                    q_up = self.kin.ik(T_up, q_d, symmetric=False)
+                    if q_up is not None:
+                        P = mdl.world_pts(T_d @ T_to)
+                        self._planned = dict(lift=lift, transit=None, q_d=q_d, q_up=q_up, T_d=T_d,
+                                             desc=f"TCP {np.round(T_d[:3, 3], 3).tolist()} pitch {pitch} deg, lift to "
+                                                  f"{z_lift}, transit to be planned (no scripted one clear), object z "
+                                                  f"{P[:, 2].min():.3f}..{P[:, 2].max():.3f} (rim {rim_z:.3f})")
                 # transit: a joint move to the drop pose, or a joint move to 8 cm above and
                 # behind it followed by a straight line down/in
                 options = [[("joint", q_d)]]
@@ -399,9 +524,9 @@ class Planner:
                         bump("retreat IK")
                         continue
                     P = self.models[name].world_pts(T_d @ T_to)
-                    return dict(lift=lift, transit=(np.array(ts), qs), q_up=q_up, T_d=T_d,
+                    self._planned = None
+                    return dict(lift=lift, transit=(np.array(ts), qs), q_d=qs[-1], q_up=q_up, T_d=T_d,
                                 desc=f"TCP {np.round(T_d[:3, 3], 3).tolist()} pitch {pitch} deg, lift to "
                                      f"{z_lift}, transit {'+'.join(k for k, _ in vias)}, object z "
                                      f"{P[:, 2].min():.3f}..{P[:, 2].max():.3f} (rim {rim_z:.3f})")
-        self.last_why = f"{len(cands)} candidates over the opening; rejected: {why}"
         return None
