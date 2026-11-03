@@ -1,0 +1,103 @@
+"""Offline check of the agent loop + mock planner against a fake skill executor (host, no sim, stdlib only):
+    python3 -m planner.test_mock          (from gz_mujoco_demo/)
+The fake executor plays a tiny world (objects with location / supports) and answers in the skills' result
+format; pick outcomes can be scripted per call to exercise retries, give-up and object_blocked.
+"""
+import json
+import sys
+
+from skills import registry
+
+from .agent import run_agent
+from .mock_model import MockPlannerModel
+
+SIZES = {"plate": [0.25, 0.2, 0.022], "bowl": [0.218, 0.218, 0.085], "cup": [0.09, 0.09, 0.095]}
+POSES = {"plate": (0.27, -0.16), "bowl": (0.32, 0.12), "cup": (0.23, -0.19), "bin": (0.55, -0.5)}
+
+
+class FakeWorld:
+    def __init__(self, objs, on=None, script=None, hide_relation=False):
+        self.loc = {o: "table" for o in objs}
+        self.on = dict(on or {})                # top -> bottom
+        self.script = {k: list(v) for k, v in (script or {}).items()}     # skill -> outcomes ("ok" | failure code)
+        self.hide_relation = hide_relation
+
+    def describe(self):
+        objs = []
+        for o in ("plate", "bowl", "cup"):
+            if o not in self.loc:
+                objs.append(dict(name=o, detected=False))
+                continue
+            sup = [t for t, b in self.on.items() if b == o and self.loc[t] == "table"]
+            top = [self.on[o]] if o in self.on and self.loc[o] == "table" else []
+            if self.hide_relation:
+                sup, top = [], []
+            objs.append(dict(name=o, detected=True, pose=dict(x=POSES[o][0], y=POSES[o][1], z=0, yaw_deg=0),
+                             size_m=SIZES[o], location=self.loc[o], on_top_of=top, supports=sup,
+                             pickable_now=self.loc[o] == "table" and not sup))
+        objs.append(dict(name="bin", detected=True, pose=dict(x=0.55, y=-0.5, z=0, yaw_deg=0), location="table"))
+        return dict(success=True, failure_code=None, objects=objs, relations=[], message="")
+
+    def __call__(self, name, inp):
+        if name == "describe_scene":
+            return dict(self.describe(), skill=name)
+        o = name[len("pick_"):-len("_place_in_tub")]
+        if self.loc.get(o) != "table":
+            return dict(skill=name, success=True, failure_code=None, attempts=0, retries=0, message="already in the tub")
+        sup = [t for t, b in self.on.items() if b == o and self.loc[t] == "table"]
+        if sup:
+            return dict(skill=name, success=False, failure_code="object_blocked", attempts=0, retries=0,
+                        blocked_by=sup, message=f"{sup} on top")
+        out = (self.script.get(name) or ["ok"]).pop(0) if self.script.get(name) else "ok"
+        if out == "ok":
+            self.loc[o] = "bin"
+            return dict(skill=name, success=True, failure_code=None, attempts=1, retries=0, message="in the tub")
+        return dict(skill=name, success=False, failure_code=out, attempts=3, retries=2, message=out)
+
+
+def run(world):
+    s = run_agent(MockPlannerModel(), registry.tools(), world, log=lambda *_: None)
+    return s, [c["name"].replace("_place_in_tub", "").replace("describe_scene", "D") for c in s["calls"]]
+
+
+def main():
+    cases = []
+
+    def case(name, world, want_seq, want_left=()):
+        s, seq = run(world)
+        left = sorted(o for o, l in world.loc.items() if l == "table")
+        ok = seq == want_seq and s["stop"] == "end_turn" and left == sorted(want_left)
+        cases.append(ok)
+        print(f"{'PASS' if ok else 'FAIL'}  {name}: {' '.join(seq)} | stop {s['stop']} | left {left} | {s['turns']} turns"
+              + ("" if ok else f"\n      want {' '.join(want_seq)} left {list(want_left)}\n      final: {s['final_text']}"))
+
+    case("nominal (bowl smaller than plate)", FakeWorld(["plate", "bowl"]),
+         ["D", "pick_bowl", "D", "pick_plate", "D"])
+    case("cup on plate: cup first, supporter plate last", FakeWorld(["plate", "bowl", "cup"], on={"cup": "plate"}),
+         ["D", "pick_cup", "D", "pick_bowl", "D", "pick_plate", "D"])
+    case("cup alone: smallest first", FakeWorld(["plate", "bowl", "cup"]),
+         ["D", "pick_cup", "D", "pick_bowl", "D", "pick_plate", "D"])
+    case("one failure then success (planner retry)", FakeWorld(["plate", "bowl"], script={"pick_bowl_place_in_tub": ["grasp_failed"]}),
+         ["D", "pick_bowl", "D", "pick_bowl", "D", "pick_plate", "D"])
+    case("two failures: give up on the bowl, still clear the plate",
+         FakeWorld(["plate", "bowl"], script={"pick_bowl_place_in_tub": ["no_feasible_grasp", "no_feasible_grasp"]}),
+         ["D", "pick_bowl", "D", "pick_bowl", "D", "pick_plate", "D"], want_left=["bowl"])
+    case("relation missed by perception, cup still first (smaller)",
+         FakeWorld(["plate", "cup"], on={"cup": "plate"}, hide_relation=True),
+         ["D", "pick_cup", "D", "pick_plate", "D"])
+    w = FakeWorld(["plate", "cup"], on={"cup": "plate"}, hide_relation=True)
+    SIZES_BAK = dict(SIZES)
+    SIZES["cup"] = [0.5, 0.5, 0.1]          # cup now "bigger": plate is tried first, gets object_blocked
+    case("object_blocked on the first pick -> pick blocked_by next", w,
+         ["D", "pick_plate", "D", "pick_cup", "D", "pick_plate", "D"])
+    SIZES.update(SIZES_BAK)
+    case("cup on plate, cup fails twice: plate stays blocked, planner stops and reports",
+         FakeWorld(["plate", "bowl", "cup"], on={"cup": "plate"},
+                   script={"pick_cup_place_in_tub": ["grasp_failed", "grasp_failed"]}),
+         ["D", "pick_cup", "D", "pick_cup", "D", "pick_bowl", "D"], want_left=["cup", "plate"])
+    print(f"PLANNER_MOCK_TEST {'PASS' if all(cases) else 'FAIL'} ({sum(cases)}/{len(cases)})")
+    return 0 if all(cases) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
