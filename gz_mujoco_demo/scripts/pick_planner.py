@@ -43,6 +43,9 @@ CARRY_BIN_CLEAR = 0.008         # carried object vs the bin's outside [m]
 # 10 cm of height, so a shallow diagonal still opens the gap), then straight up
 SLIDE_DIST = (0.04, 0.06, 0.08)
 SLIDE_RISE = 0.01
+# a carry left to MoveIt starts at the lift's end: the loop's attached swing-envelope box (+1 cm) must not
+# touch its (untapered, lip-sized) bin walls there (seed 304: start state in collision, plate 7 mm above the rim)
+PLANNED_START_CLEAR = 0.02
 GRASP_BUDGET_S = float(os.environ.get("T4_GRASP_BUDGET_S", 30.0))   # drop search per grasp candidate (a failing one took 105 s)
 LIGHTBOX = dict(x=(0.10, 1.00), y=(-0.69, 0.69))
 SEEDS = [pk.HOME, [0.3, 2.0, -0.9, 0.5, 0.0, -1.3], [0.9, 1.9, -0.5, 0.1, 0.2, -0.7],
@@ -428,15 +431,20 @@ class Planner:
         # with planned_moves, _search_drop keeps the first drop with a clear lift + drop state but no clear
         # scripted transit in self._planned: used when nothing better is found within the grasp budget
         self._planned = None
-        try:
-            res = None
-            for lift_keys in passes:        # slides only when no plain lift works (they cost time)
-                res = res or self._search_drop(name, cands, lift_keys, lifts, dirs, q_g, T_g, T_to, T_bin, rim_z,
-                                               others, carried, bump, mdl)
-        except GraspBudget:
-            res = None
-            if self._planned is None:
-                raise
+        res = None
+        for lift_keys in passes:        # slides only when no plain lift works (they cost time)
+            # each pass gets half of the grasp's budget (the plain one must not starve the slides)
+            end = self.grasp_deadline
+            if end is not None:
+                self.grasp_deadline = time.time() + GRASP_BUDGET_S / len(passes)
+            try:
+                res = self._search_drop(name, cands, lift_keys, lifts, dirs, q_g, T_g, T_to, T_bin, rim_z,
+                                        others, carried, bump, mdl)
+            except GraspBudget:
+                bump("pass budget")
+            self.grasp_deadline = end
+            if res is not None:
+                break
         planned, self._planned = self._planned, None
         if res is None:
             res = planned
@@ -471,8 +479,9 @@ class Planner:
                     if not self.over_opening(P, T_bin).all() or P[:, 2].min() < rim_z + 0.03:
                         bump("flipped drop off the opening")
                         break
-                if self.planned_moves and self._planned is None and not self.path_problems(
-                        np.array([q_d]), T_bin, others, carried, grip=0.0):
+                if self.planned_moves and self._planned is None and self.bin_clearance(
+                        mdl.world_pts(self.kin.fk(lift[1][-1]) @ T_to), T_bin) >= PLANNED_START_CLEAR \
+                        and not self.path_problems(np.array([q_d]), T_bin, others, carried, grip=0.0):
                     T_up = T_d.copy()
                     T_up[:3, 3] -= T_d[:3, 2] * 0.06
                     q_up = self.kin.ik(T_up, q_d, symmetric=False)
