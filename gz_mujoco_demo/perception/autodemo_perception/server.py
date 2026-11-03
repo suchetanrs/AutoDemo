@@ -11,8 +11,9 @@ POST /segment_capture       {"capture_dir", "out_dir", "cams"?, "prompts"?} (pat
                             overlay.png} and returns the detections (no masks inline)
 POST /perceive              (task 7; needs the grasp image, autodemo-perception-grasp) {"capture_dir", "out_dir",
                             "render"?: true} -> segments into <out>/masks, estimates poses / grasps / bin drop
-                            point (grasp_pose.estimate_all, no IK check) + "in_bin" per plate / bowl, writes
-                            <out>/perception.json (+ renders) and returns {"results", "detections", "timings"}
+                            point (grasp_pose.estimate_all, no IK check) + "in_bin", "supported_by", "supports" per
+                            plate / bowl / cup, writes <out>/perception.json (+ renders) and returns
+                            {"results", "relations" (task S: on_top_of), "detections", "timings"}
 """
 import argparse
 import base64
@@ -40,15 +41,19 @@ def decode_rgb(req):
 
 
 def perceive(req):
-    from .grasp_pose import estimate_all, in_bin   # Open3D: grasp image only
+    from .grasp_pose import PICKABLE, estimate_all, in_bin, relations   # Open3D: grasp image only
     t0 = time.time()
     cap, out = req["capture_dir"], req["out_dir"]
     masks = os.path.join(out, "masks")
     seg = segment_capture(SEG, cap, masks, req.get("prompts"), req.get("cams"))
     t1 = time.time()
     res, sc = estimate_all(cap, masks, check_reach=False)
-    for obj in ("plate", "bowl"):
+    for obj in PICKABLE:
         res[obj]["in_bin"] = in_bin(sc, res, obj)
+    rel = relations(sc, res)          # task S: e.g. cup on_top_of plate
+    for obj in PICKABLE:
+        res[obj]["supported_by"] = [r["object"] for r in rel if r["subject"] == obj]
+        res[obj]["supports"] = [r["subject"] for r in rel if r["object"] == obj]
     t2 = time.time()
     if req.get("render", True):
         from .grasp_render import render_all
@@ -57,7 +62,7 @@ def perceive(req):
             for cam, r in seg.items()}
     timings = dict(segment_s=round(t1 - t0, 3), estimate_s=round(t2 - t1, 3), render_s=round(time.time() - t2, 3),
                    segment_per_cam={cam: r["timings"] for cam, r in seg.items()})
-    js = dict(results=res, detections=dets, timings=timings, model=SEG.name)
+    js = dict(results=res, relations=rel, detections=dets, timings=timings, model=SEG.name)
     with open(os.path.join(out, "perception.json"), "w") as fh:
         json.dump(js, fh, indent=1)
     return js

@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 
 from .grasp_pose import OBJECTS, TIP, model
 
-COL = {"plate": (255, 200, 0), "bowl": (0, 220, 255), "bin": (60, 255, 60)}
+COL = {"plate": (255, 200, 0), "bowl": (0, 220, 255), "bin": (60, 255, 60), "cup": (255, 80, 255)}
 RED = (255, 40, 40)
 
 

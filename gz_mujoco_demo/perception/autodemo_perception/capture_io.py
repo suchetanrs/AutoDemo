@@ -11,7 +11,7 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw
 
-COLOURS = {"plate": (255, 200, 0), "bowl": (0, 220, 255), "bin": (60, 255, 60)}
+COLOURS = {"plate": (255, 200, 0), "bowl": (0, 220, 255), "bin": (60, 255, 60), "cup": (255, 80, 255)}
 
 
 def load_rgb(capture, cam):

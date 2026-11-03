@@ -106,7 +106,7 @@ def main():
         render_all(sc, res, od, gt)
         json.dump(res, open(os.path.join(od, "grasps.json"), "w"), indent=1)
         rec = {"segment_s": round(t_seg, 2), "estimate_s": res["_meta"]["total_s"], "objects": {}}
-        for obj in OBJECTS:
+        for obj in [o for o in OBJECTS if o in gt]:      # objects in this world (the cup is optional)
             r = res[obj]
             if not r["ok"]:
                 rec["objects"][obj] = dict(pass_=False, error=r.get("error"))

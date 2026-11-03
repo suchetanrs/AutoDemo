@@ -23,9 +23,11 @@ import numpy as np
 import torch
 from PIL import Image
 
-DEFAULT_PROMPTS = {"plate": ["beige plate"], "bowl": ["pink bowl"], "bin": ["dark blue plastic tub"]}
+DEFAULT_PROMPTS = {"plate": ["beige plate"], "bowl": ["pink bowl"], "bin": ["dark blue plastic tub"],
+                   "cup": ["red plastic cup"]}
 # CLIP texts for the verifier: one description per object (first phrase if missing) + scene negatives
-DEFAULT_DESCRIPTIONS = {"plate": "a beige compartment plate", "bowl": "a pink bowl", "bin": "a navy blue plastic bin"}
+DEFAULT_DESCRIPTIONS = {"plate": "a beige compartment plate", "bowl": "a pink bowl", "bin": "a navy blue plastic bin",
+                        "cup": "a red plastic cup"}
 NEGATIVES = ["a beige floor", "a grey wall", "a black robot gripper", "a grey robot arm"]
 
 

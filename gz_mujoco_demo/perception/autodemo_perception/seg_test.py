@@ -26,7 +26,7 @@ from PIL import Image
 from .capture_io import capture_cams, load_rgb, overlay, save_result
 from .segmenter import DEFAULT_PROMPTS, make_segmenter
 
-LABELS = {"plate": 30, "bowl": 40, "bin": 50}
+LABELS = {"plate": 30, "bowl": 40, "bin": 50, "cup": 60}
 
 
 def gpu_used_mb():

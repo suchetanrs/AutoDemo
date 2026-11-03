@@ -47,7 +47,8 @@ from scipy.spatial import cKDTree
 ROOT = os.environ.get("AUTODEMO_ROOT",
                       os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 MODELS = os.path.join(ROOT, "object_models")
-OBJECTS = ("plate", "bowl", "bin")
+OBJECTS = ("plate", "bowl", "bin", "cup")
+PICKABLE = ("plate", "bowl", "cup")
 R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
 LIGHTBOX = dict(x=(0.10, 1.00), y=(-0.69, 0.69))   # floor area used for the table plane
 MIN_MASK_PX = 1500          # views with fewer mask pixels are ignored (image-edge slivers)
@@ -57,6 +58,7 @@ VOXEL = 0.003
 TIP = 0.018                 # fingertips beyond the TCP (URDF: tcp 0.12, tips 0.138), as task 4
 PLATE_TIP_CLEAR = 0.002     # task 4: fingertips 2 mm above the plate floor
 PRE = 0.08                  # pre-grasp retreat along the approach (task 4)
+RIM_GRASP_DEPTH = {"bowl": 0.04, "cup": 0.035}   # fingertips below the lip (= scripts/pick_planner.py)
 
 
 # ---------------------------------------------------------------- small math
@@ -179,17 +181,18 @@ def object_grasps(name):
                 app = (foot - top) / np.linalg.norm(foot - top)
                 tip = top + app * (H - h_tip) / (-app[2])
                 out.append((f"edge{tuple(int(v) for v in n)}{off:+.2f}", tip, app, n))
-    elif name == "bowl":
+    elif name in RIM_GRASP_DEPTH:
         for az in range(0, 360, 15):
-            out.append(_bowl_grasp(m, math.radians(az), f"az{az}"))
+            out.append(_rim_grasp(m, math.radians(az), f"az{az}", RIM_GRASP_DEPTH[name]))
     else:
         return []
     return [(lab, pose_matrix(tip - app * TIP, approach_R(app, n)), n) for lab, tip, app, n in out]
 
 
-def _bowl_grasp(m, az, label):
+def _rim_grasp(m, az, label, depth):
+    """Bowl / cup wall pinch at azimuth az, fingertips depth below the lip, hand along the wall."""
     Rt, Rb, H, t = m["rim_outer_radius"], m["foot_radius"], m["depth"], m["wall"]
-    h_tip = H - 0.04
+    h_tip = H - depth
     n = np.array([math.cos(az), math.sin(az), 0.0])
     top = n * (Rt - t / 2) + np.array([0, 0, H])
     foot = n * (Rb - t / 2)
@@ -200,13 +203,13 @@ def _bowl_grasp(m, az, label):
 
 def world_grasps(name, T_obj):
     """Grasp candidates in the world, task 4's order (dividers first, then rims facing the robot).
-    Bowl: the front grasp (outward normal = world -x, the side facing the arms), then +-15/30 deg."""
-    if name == "bowl":
-        m = model("bowl").meta
+    Bowl / cup: the front grasp (outward normal = world -x, the side facing the arms), then +-15/30 deg."""
+    if name in RIM_GRASP_DEPTH:
+        m = model(name).meta
         yaw = yaw_of(T_obj[:3, :3])
         res = []
         for d in (0, 15, -15, 30, -30):
-            lab, tip, app, n = _bowl_grasp(m, math.pi - yaw + math.radians(d), f"front{d:+d}")
+            lab, tip, app, n = _rim_grasp(m, math.pi - yaw + math.radians(d), f"front{d:+d}", RIM_GRASP_DEPTH[name])
             T_l = pose_matrix(tip - app * TIP, approach_R(app, n))
             res.append((lab, T_obj @ T_l, T_obj[:3, :3] @ n))
         return res
@@ -274,6 +277,21 @@ def load_masks(masks, cam, h, w):
     return out
 
 
+def exclusive_masks(ms):
+    """Pixels claimed by several masks go to the smallest one (task S: a box prompt on the plate can
+    swallow the cup standing on it; the smaller mask is the object in front). -> {obj: bool HxW}."""
+    if len(ms) < 2:
+        return ms
+    out = {}
+    for o, m in ms.items():
+        m = m.copy()
+        for o2, m2 in ms.items():
+            if o2 != o and m2.sum() < m.sum():
+                m &= ~m2
+        out[o] = m
+    return out
+
+
 def capture_cams(capture):
     meta = os.path.join(capture, "meta.json")
     if os.path.exists(meta):
@@ -294,7 +312,7 @@ class Scene:
         for c in cams or capture_cams(capture):
             cam = load_cam(capture, c)
             h, w = cam["color_hw"]
-            ms = load_masks(masks, c, h, w)
+            ms = exclusive_masks(load_masks(masks, c, h, w))
             P, uv = depth_points(cam)
             Pw = to_world(cam, P)
             any_mask = np.zeros(len(P), bool)
@@ -407,6 +425,19 @@ def icp_planar(P, mdl, T0, fix_yaw=False, dists=(0.04, 0.02, 0.01, 0.006, 0.004)
     return T, stats
 
 
+def fit_z(P, mdl, T, span=0.012, step=0.001):
+    """Base height of T by a 1-D search (truncated mean distance of P to the model surface)."""
+    best = (np.inf, T)
+    for dz in np.arange(-span, span + 1e-9, step):
+        T2 = T.copy()
+        T2[2, 3] += dz
+        dd, _ = mdl.tree.query((P - T2[:3, 3]) @ T2[:3, :3])
+        cost = float(np.minimum(dd, 0.01).mean())
+        if cost < best[0]:
+            best = (cost, T2)
+    return best[1]
+
+
 def pca_box(P):
     """Oriented box in xy: centre (mid of the 2..98 % extents along the principal axes), yaw of the
     long axis (mod 180 deg), extents."""
@@ -441,7 +472,16 @@ def register(obj, P, z0, P_init=None):
     if len(P) > 8000:                       # ICP cost; 8k points still cover every surface densely
         P = P[np.random.default_rng(0).choice(len(P), 8000, replace=False)]
     Pi = P if P_init is None or len(P_init) < 80 else P_init
-    if obj == "bowl":
+    if obj == "cup":
+        # the cup may stand on the plate (task S): base height from the rim instead of the table plane
+        # (refined by fit_z after the planar ICP), centre from a circle fit of the rim band
+        rim = float(np.percentile(Pi[:, 2], 99.5))
+        z0 = rim - mdl.meta["depth"]
+        top = Pi[Pi[:, 2] > rim - 0.012]
+        c, r = fit_circle(top[:, :2]) if len(top) > 20 else (Pi[:, :2].mean(0), 0.0)
+        info.update(rim_z=round(rim, 4), rim_circle_centre=c.round(4).tolist(), rim_circle_radius=round(r, 4))
+        hyps.append(("yaw fixed (symmetric)", T_xyz_yaw(c[0], c[1], z0, 0.0)))
+    elif obj == "bowl":
         top = Pi[Pi[:, 2] > Pi[:, 2].max() - 0.012]
         c, r = fit_circle(top[:, :2]) if len(top) > 20 else (Pi[:, :2].mean(0), 0.0)
         info.update(rim_circle_centre=c.round(4).tolist(), rim_circle_radius=round(r, 4))
@@ -455,7 +495,10 @@ def register(obj, P, z0, P_init=None):
             hyps.append((f"pca{k * 90:+d}", T_xyz_yaw(c[0], c[1], z0, yaw + k * math.pi / 2)))
     res = []
     for lab, T0 in hyps:
-        T, st = icp_planar(P, mdl, T0, fix_yaw=(obj == "bowl"))
+        T, st = icp_planar(P, mdl, T0, fix_yaw=(obj in ("bowl", "cup")))
+        if obj == "cup":
+            T = fit_z(P, mdl, T)
+            T, st = icp_planar(P, mdl, T, fix_yaw=True, dists=(0.006, 0.004))
         res.append(dict(label=lab, T=T, stats=st, yaw_deg=round(math.degrees(yaw_of(T[:3, :3])), 2)))
     res.sort(key=lambda r: r["stats"]["trunc_mean_mm"])
     return res, info
@@ -514,9 +557,11 @@ def estimate(capture, obj, masks, scene: Scene | None = None, check_reach=True, 
     c_xy = P[:, :2].mean(0)
     z0 = sc.table_z(*c_xy)
     res, info = register(obj, P, z0, sc.cloud(obj, cams=[sc.scene_cam]) if len(sc.used[obj]) > 1 else None)
+    z_tab = z0
     best = res[0]
     T = best["T"]
-    out.update(ok=True, T_obj=T.round(6).tolist(), table_z=round(z0, 4), init=info,
+    out.update(ok=True, T_obj=T.round(6).tolist(), table_z=round(z_tab, 4), init=info,
+               base_above_table=round(float(T[2, 3]) - z_tab, 4), size=[round(v, 4) for v in model(obj).size],
                pose=dict(x=round(float(T[0, 3]), 4), y=round(float(T[1, 3]), 4), z=round(float(T[2, 3]), 4),
                          yaw_deg=round(math.degrees(yaw_of(T[:3, :3])), 2)),
                fit=best["stats"], hypotheses=[dict(label=r["label"], yaw_deg=r["yaw_deg"], **r["stats"]) for r in res],
@@ -555,6 +600,43 @@ def in_bin(sc, res, obj):
     hx, hy = model("bin").size[:2] / 2
     c = np.median((P - T[:3, 3]) @ T[:3, :3], axis=0)
     return bool(abs(c[0]) < hx and abs(c[1]) < hy)
+
+
+def footprint_contains(T, size, xy, shrink=0.0):
+    """Is the world point xy inside the oriented top footprint (size[0] x size[1]) of an object at T?"""
+    d = T[:3, :3].T @ np.array([xy[0] - T[0, 3], xy[1] - T[1, 3], 0.0])
+    return bool(abs(d[0]) <= size[0] / 2 - shrink and abs(d[1]) <= size[1] / 2 - shrink)
+
+
+def relations(sc, res):
+    """Task S: support relations between objects still on the table, from perception only:
+    A on_top_of B when A's estimated centre lies inside B's estimated footprint, A's lowest points
+    are no lower than B's base and no higher than 2 cm above B's top, and A is the smaller object
+    (B carries A). -> [{subject, relation, object, evidence}] (A's estimated base height above the
+    table is reported too; it is only ~3 mm for a cup standing in the plate)."""
+    out = []
+    objs = [o for o in PICKABLE if res.get(o, {}).get("ok") and not res[o].get("in_bin")]
+    for a in objs:
+        Pa = sc.cloud(a)
+        if len(Pa) < 80:
+            continue
+        xy = np.array(res[a]["T_obj"])[:2, 3]
+        z_lo = float(np.percentile(Pa[:, 2], 2))
+        for b in objs:
+            if b == a:
+                continue
+            Tb, sb = np.array(res[b]["T_obj"]), model(b).size
+            if np.prod(model(a).size[:2]) >= np.prod(sb[:2]) or not footprint_contains(Tb, sb, xy):
+                continue
+            Pb = sc.cloud(b)
+            top_b = float(np.percentile(Pb[:, 2], 98)) if len(Pb) else Tb[2, 3] + sb[2]
+            if Tb[2, 3] - 0.005 <= z_lo <= top_b + 0.02:
+                inside = float(np.mean([footprint_contains(Tb, sb, p) for p in Pa[::max(1, len(Pa) // 200), :2]]))
+                out.append(dict(subject=a, relation="on_top_of", object=b,
+                                evidence=dict(subject_xy=xy.round(4).tolist(), subject_cloud_inside_footprint=round(inside, 2),
+                                              subject_low_z=round(z_lo, 4), object_top_z=round(top_b, 4),
+                                              subject_base_above_table=res[a].get("base_above_table"))))
+    return out
 
 
 def estimate_all(capture, masks, objects=OBJECTS, check_reach=True):
