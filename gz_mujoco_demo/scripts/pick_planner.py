@@ -16,6 +16,7 @@ import json
 import math
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -76,6 +77,7 @@ class Planner:
 
     def __init__(self, say=print):
         self.say = say
+        self.deadline = None            # optional wall-clock budget (time.time() value) for plan_object
         self.rig = pk.Rig()
         self.kin = ArmKin(self.rig, ARM)
         self.models = {n: ObjModel(n) for n in ("plate", "bowl", "bin")}
@@ -135,6 +137,10 @@ class Planner:
             if probs:
                 break
         return probs
+
+    def check_budget(self):
+        if self.deadline is not None and time.time() > self.deadline:
+            raise RuntimeError("planning time budget exceeded")
 
     def obj_box(self, name, T):
         P = self.models[name].world_pts(T)
@@ -223,6 +229,7 @@ class Planner:
         rim_z = T_bin[2, 3] + self.bin_meta["rim_height"]
         tried = []
         for label, T_g, n_w in self.rim_grasps(name, T_obj)[:8]:
+            self.check_budget()
             q_g = self.ik(T_g, q_now)
             if q_g is None:
                 tried.append(f"{label}: no IK")
@@ -282,9 +289,15 @@ class Planner:
         g_pitch = math.degrees(math.asin(-T_g[2, 2]))
         cx, cy = T_bin[0, 3], T_bin[1, 3]
         c_obj = T_g[:3, :3] @ T_to[:3, 3]          # object origin seen from the TCP (world axes)
-        # tilt toward the object's side; a grasp near the centre (plate divider) may tilt any way
-        headings = ([math.atan2(c_obj[1], c_obj[0])] if np.hypot(c_obj[0], c_obj[1]) > 0.08 else
-                    [0.0, -math.pi / 2, -math.pi / 4, math.pi / 2])
+        # tilt toward the object's side. A grasp near the centre (plate divider) tilts along the jaw
+        # closing axis (+-30 deg): tilting ABOUT the closing axis turns the hand around the pinch's
+        # hinge line and the plate swings in the jaws (task 7: it hung vertical and hit the bin wall)
+        if np.hypot(c_obj[0], c_obj[1]) > 0.08:
+            headings = [math.atan2(c_obj[1], c_obj[0])]
+        else:
+            h0 = math.atan2(T_g[1, 0], T_g[0, 0])
+            headings = [(h0 + d + math.pi) % (2 * math.pi) - math.pi
+                        for d in (0.0, math.pi, math.pi / 6, -math.pi / 6, math.pi + math.pi / 6, math.pi - math.pi / 6)]
         cands = []
         for z, heading in itertools.product((0.40, 0.44, 0.36, 0.48), headings):
             for pitch in sorted({round(g_pitch), 60, 50, 70}, key=lambda p: abs(p - g_pitch)):
@@ -306,6 +319,7 @@ class Planner:
             why[k] = why.get(k, 0) + 1
         lifts = {}
         for score, z, pitch, T_d in cands:
+            self.check_budget()
             for z_lift in (0.15, 0.22, 0.30, 0.10):
                 # lift straight up (orientation kept), then over to the drop pose
                 if z_lift not in lifts:
