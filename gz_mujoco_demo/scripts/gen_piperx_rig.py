@@ -93,6 +93,22 @@ TABLE_CLEAN = {"plate": (0.27, -0.16, 0.0005, -90.0),
 OBJECT_MU = {"plate": 0.6, "bowl": 0.5, "bin": 0.5}
 
 
+def keep_inside_lightbox(name, x, y, yaw, clear=0.003):
+    """Jittered poses: shift an object so its rotated top footprint (model.json size) stays clear of the
+    lightbox side / back walls (inner faces y = +-0.69, x = 0.99, rig URDF). The bin stands 7 mm from the
+    right wall nominally; +-10 deg of yaw put its lip 2-3 cm INTO the wall, wedged until something popped
+    it out (task 7 ep2: bin jumped 5.7 cm mid-episode)."""
+    meta = json.load(open(ROOT / "object_models" / name / "model.json"))
+    hx, hy = meta["size"][0] / 2, meta["size"][1] / 2
+    c, s = abs(math.cos(math.radians(yaw))), abs(math.sin(math.radians(yaw)))
+    ex, ey = hx * c + hy * s, hx * s + hy * c          # half extents of the rotated box
+    x2 = min(x, 0.99 - clear - ex)
+    y2 = min(max(y, -0.69 + clear + ey), 0.69 - clear - ey)
+    if (x2, y2) != (x, y):
+        print(f"inside lightbox {name}: x {x:.4f} -> {x2:.4f}, y {y:.4f} -> {y2:.4f}")
+    return x2, y2
+
+
 def f(*v):
     return " ".join(f"{x:.9g}" for x in v)
 
@@ -522,6 +538,8 @@ def main():
             if n in yaw_off:
                 yaw += yaw_off[n]
                 print(f"yaw offset {n}: {yaw_off[n]:+.1f} -> yaw {yaw:.1f} deg")
+            if rng is not None or n in yaw_off:
+                x, y = keep_inside_lightbox(n, x, y, yaw)
             object_model(n, out.parent)
             objects += f"""
     <include>
