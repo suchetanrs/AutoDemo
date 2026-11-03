@@ -132,6 +132,12 @@ def grab(cap, out, cams, gt_topics, world, timeout=180.0):
         ts = cap.common_stamp(keys)
     t_wait = time.time() - t0
     cap.unsubscribe(topics)         # gz renders a camera only while someone listens
+    # camera poses come from /piperx/state: wait for one at/after the image stamp (a Capture created
+    # just before grab() may not have any yet: task 7 bridge, camera_info without T_world_optical)
+    while cap.t() < ts - 1e-3:
+        if time.time() > end:
+            return 2, f"no /piperx/state at the image stamp {ts:.3f} (latest {cap.t():.3f})"
+        time.sleep(0.02)
     with cap.lock:
         msgs = {k: cap.buf[k][ts] for k in keys}
         info = dict(cap.info)
