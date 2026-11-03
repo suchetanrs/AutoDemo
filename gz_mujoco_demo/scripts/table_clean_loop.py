@@ -181,16 +181,18 @@ class Loop:
                 return r.trajectory, {"error": None}
         return None, {"error": "planner failed (with the carried object)"}
 
-    def attach(self, obj, T_to):
+    def attach(self, obj, T_to, swing=True):
         """Carried object as a box attached to the TCP (pose from the planned grasp, T_to = object in
         the TCP frame), allowed to touch the gripper."""
         from geometry_msgs.msg import Pose
         from moveit_msgs.msg import AttachedCollisionObject, CollisionObject
         from shape_msgs.msg import SolidPrimitive
         # box = TCP-frame bounds of the object over its swing about the jaw axis, + 1 cm
+        # (swing=False: the rigid object + 5 mm, the second half of the carry tries)
         P = np.vstack([(Ts @ np.c_[self.planner.models[obj].pts, np.ones(len(self.planner.models[obj].pts))].T).T[:, :3]
-                       for Ts in self.swings(T_to)])
-        lo, hi = P.min(0) - 0.01, P.max(0) + 0.01
+                       for Ts in (self.swings(T_to) if swing else [T_to])])
+        pad = 0.01 if swing else 0.005
+        lo, hi = P.min(0) - pad, P.max(0) + pad
         c = (lo + hi) / 2
         aco = AttachedCollisionObject()
         aco.link_name = f"{ARM}_tcp"
@@ -249,7 +251,7 @@ class Loop:
             sc.process_attached_collision_object(aco)
         self.rig.remove_object("held")
 
-    def move(self, name, goal_q, fallback=None, check=None, slow=1.0, carrying=False, vmax=None):
+    def move(self, name, goal_q, fallback=None, check=None, slow=1.0, carrying=False, vmax=None, on_half=None):
         """MoveIt (OMPL, collision-aware, current perception scene) to joint goal_q; check(qs) -> list of
         problems (extra validation, e.g. the carried object vs the bin) triggers a re-plan; after
         MOVEIT_TRIES failures the scripted fallback (ts, qs) is played (it starts at the planner's
@@ -259,6 +261,9 @@ class Loop:
         tq = None
         for k in range(MOVEIT_TRIES * (2 if carrying else 1)):
             rec["tries"] = k + 1
+            if on_half and k == MOVEIT_TRIES:
+                on_half()
+                rec["problems"].append("-> rigid attached box")
             if carrying:
                 traj, info = self.plan_from_current(np.asarray(goal_q, float))
             else:
@@ -289,8 +294,9 @@ class Loop:
             tq, slow = fallback, 1.0
             self.say(f"{name}: MoveIt failed ({rec['problems'][-3:]}), task 4 scripted path instead")
         err, wall = self.exec_tq(*tq, slow=slow)
+        idx = np.linspace(0, len(tq[1]) - 1, min(12, len(tq[1]))).round().astype(int)
         rec.update(ok=True, duration_s=round(float(tq[0][-1]) * slow, 2), exec_wall_s=round(wall, 2),
-                   final_err=round(err, 4))
+                   final_err=round(err, 4), path_q=np.asarray(tq[1])[idx].round(3))   # for diagnosis
         return rec
 
     def scripted(self, name, tq, slow=1.0):
@@ -381,8 +387,11 @@ class Loop:
             return self.carry_problems(qs, obj, p["T_to"], T_bin, others)
         rec["fallback_carry_problems"] = check(p["transit"][1])
         q_d = p["transit"][1][-1]
+        def rigid():
+            self.detach()
+            self.attach(obj, p["T_to"], swing=False)
         m = self.move("carry_to_drop", q_d, fallback=p["transit"], check=check, slow=CARRY_SLOW, carrying=True,
-                      vmax=CARRY_VMAX)
+                      vmax=CARRY_VMAX, on_half=rigid)
         self.detach()
         moves.append(m)
         if not m["ok"]:
