@@ -73,6 +73,28 @@ def jsonable(o):
     return o
 
 
+def scene_sig(res, obj):
+    """What the planner sees for obj: its pose, the bin pose, which other objects are on the table."""
+    def pose(o):
+        p = res[o].get("pose") or {}
+        return (p.get("x"), p.get("y"), p.get("yaw_deg"))
+    return dict(obj=pose(obj), bin=pose("bin"),
+                others=sorted(o for o in OBJECTS if o != obj and res[o].get("ok") and res[o].get("in_bin") is False))
+
+
+def same_scene(a, b, tol_xy=0.005, tol_yaw=3.0):
+    """Same planner input within perception noise (T6: ~1-2 mm, < 1 deg between captures)."""
+    if a["others"] != b["others"]:
+        return False
+    for k, txy in (("obj", tol_xy), ("bin", 2 * tol_xy)):
+        (x1, y1, w1), (x2, y2, w2) = a[k], b[k]
+        if None in (x1, y1, w1, x2, y2, w2):
+            return False
+        if math.hypot(x1 - x2, y1 - y2) > txy or abs((w1 - w2 + 180) % 360 - 180) > tol_yaw:
+            return False
+    return True
+
+
 class Loop:
     def __init__(self, out, order, max_iters):
         self.out = out
@@ -84,6 +106,7 @@ class Loop:
         bridge.wait(timeout=600)
         self.rig = PiperXMoveIt(node_name="table_clean_loop", bridge=bridge, unpause=False)
         self.planner = pp.Planner(say=self.say)
+        self.planner.planned_moves = True       # MoveIt plans pre-grasp / carry: a blocked scripted path is no veto
         self.trace = []
         self.scene_ids = []
         self.tid = int(time.time()) % 100000 * 10 + 5
@@ -331,8 +354,9 @@ class Loop:
             box(n, T, (lo + hi) / 2, hi - lo)
 
     # ------------------------------------------------------------ one pick attempt
-    def attempt(self, obj, perc, rec):
-        """Plan + execute one pick of obj from the perception result. Returns an outcome string."""
+    def attempt(self, obj, perc, rec, exclude=()):
+        """Plan + execute one pick of obj from the perception result (grasp labels in exclude not used).
+        Returns an outcome string."""
         res = perc["results"]
         T_obj = np.array(res[obj]["T_obj"])
         if INJECT.startswith(obj + ":") and rec.get("attempt") == 1:
@@ -347,19 +371,20 @@ class Loop:
         t0 = time.time()
         try:
             self.planner.deadline = time.time() + PLAN_BUDGET_S
-            p = self.planner.plan_object(obj, T_obj, T_bin, others, self.q())
+            p = self.planner.plan_object(obj, T_obj, T_bin, others, self.q(), exclude=exclude)
         except RuntimeError as e:
             rec["plan"] = dict(ok=False, error=str(e)[:500], plan_s=round(time.time() - t0, 3))
             return "no feasible grasp/drop plan"
         rec["plan"] = dict(ok=True, grasp=p["label"], grasp_tcp=p["T_g"][:3, 3], drop_tcp=p["T_d"][:3, 3],
-                           desc=p["desc"], plan_s=round(time.time() - t0, 3))
+                           desc=p["desc"], plan_s=round(time.time() - t0, 3),
+                           scripted_to_pre=p["to_pre"] is not None, scripted_transit=p["transit"] is not None)
         moves = rec["moves"] = []
         jaws = rec["jaws"] = {}
         t1 = time.time()
         self.set_scene(table_z, T_bin, {obj: T_obj, **others})
         rec["scene_s"] = round(time.time() - t1, 3)
         self.grip(pp.OPEN_W[obj], 0.3)
-        q_pre = p["to_pre"][1][-1]
+        q_pre = p["q_pre"]
         m = self.move("to_pregrasp", q_pre, fallback=p["to_pre"])
         moves.append(m)
         if not m["ok"]:
@@ -385,8 +410,9 @@ class Loop:
 
         def check(qs):
             return self.carry_problems(qs, obj, p["T_to"], T_bin, others)
-        rec["fallback_carry_problems"] = check(p["transit"][1])
-        q_d = p["transit"][1][-1]
+        if p["transit"] is not None:
+            rec["fallback_carry_problems"] = check(p["transit"][1])
+        q_d = p["q_d"]
         def rigid():
             self.detach()
             self.attach(obj, p["T_to"], swing=False)
@@ -423,6 +449,8 @@ class Loop:
         attempts = {o: 0 for o in OBJECTS}
         outcome = {o: None for o in OBJECTS}
         cleared_seen = set()
+        history = {o: [] for o in OBJECTS}      # per object: scene signature, grasp and outcome of each attempt
+        gave_up = {}
         k = 0
         verdict = "max iterations"
         while k < self.max_iters:
@@ -465,27 +493,44 @@ class Loop:
                         cleared_seen.add(o)
                         outcome[o] = "cleared" if res[o].get("in_bin") else "cleared (not detected any more)"
             todo = [o for o in self.order if res[o].get("ok") and res[o].get("in_bin") is False]
+            # an unchanged scene would get the identical plan again (task 7b: 3x the same infeasible plan):
+            # leave out grasps already tried on this very scene, give up on an object whose plan failed on it
+            exclude = {}
+            for o in todo:
+                same = [h for h in history[o] if same_scene(h["sig"], scene_sig(res, o))]
+                exclude[o] = sorted({h["grasp"] for h in same if h["grasp"]})
+                if attempts[o] < MAX_ATTEMPTS and same and same[-1]["outcome"] == "no feasible grasp/drop plan":
+                    attempts[o] = MAX_ATTEMPTS
+                    gave_up[o] = (f"no feasible plan and the scene is unchanged since attempt {same[-1]['attempt']}"
+                                  f" (excluded grasps: {exclude[o] or 'none'})")
+                    self.say(f"{o}: giving up: {gave_up[o]}")
             todo_ok = [o for o in todo if attempts[o] < MAX_ATTEMPTS]
             if not todo:
                 rec["decision"] = "nothing left outside the bin"
                 verdict = "clean"
                 break
             if not todo_ok:
-                rec["decision"] = f"gave up on {todo} after {MAX_ATTEMPTS} attempts each"
+                rec["decision"] = f"gave up on {todo}: " + "; ".join(
+                    f"{o}: {gave_up.get(o, f'{MAX_ATTEMPTS} attempts')}" for o in todo)
                 verdict = "gave up"
                 for o in todo:
-                    outcome[o] = "failed"
+                    outcome[o] = "failed: " + gave_up.get(o, f"{MAX_ATTEMPTS} attempts")
                 break
             obj = todo_ok[0]
             attempts[obj] += 1
             rec.update(decision=f"pick {obj}", object=obj, attempt=attempts[obj])
-            self.say(f"pick {obj} (attempt {attempts[obj]}/{MAX_ATTEMPTS})")
+            if exclude[obj]:
+                rec["excluded_grasps"] = exclude[obj]
+            self.say(f"pick {obj} (attempt {attempts[obj]}/{MAX_ATTEMPTS})"
+                     + (f", scene unchanged: not again {exclude[obj]}" if exclude[obj] else ""))
             t0 = time.time()
             s0 = self.st()["t"]
             try:
-                rec["outcome"] = self.attempt(obj, perc, rec)
+                rec["outcome"] = self.attempt(obj, perc, rec, exclude=exclude[obj])
             except (TimeoutError, RuntimeError) as e:
                 rec["outcome"] = f"error: {e}"
+            history[obj].append(dict(sig=scene_sig(res, obj), attempt=attempts[obj], outcome=rec["outcome"],
+                                     grasp=(rec.get("plan") or {}).get("grasp")))
             rec.update(attempt_wall_s=round(time.time() - t0, 1), attempt_sim_s=round(self.st()["t"] - s0, 1))
             self.say(f"{obj}: {rec['outcome']} ({rec['attempt_wall_s']} s wall)")
             self.dump()
