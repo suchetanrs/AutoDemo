@@ -28,6 +28,7 @@ import piperx_kin as pk  # noqa: E402
 from pick_planner import LIGHTBOX, ObjModel, q2R  # noqa: E402
 
 NAMES = ("plate", "bowl", "bin")
+SETTLE_MAX_S = 20.0
 
 
 class GT:
@@ -119,10 +120,18 @@ def main():
             loop = json.loads(gt.loop_end.split("LOOP_END", 1)[1])
         except ValueError:
             pass
-    hist = []
-    for _ in range(4):
+    # settle: object motion over a sliding 1.5 s window (4 samples, 0.5 s apart), waiting up to SETTLE_MAX_S
+    # sim seconds for it to drop below 3 mm (a plate dropped onto the bowl creeps off its rim for a few s)
+    hist, t_settle0 = [], gt.t()
+    while True:
         hist.append({n: gt.pose(n) for n in NAMES})
+        hist = hist[-4:]
+        if len(hist) == 4:
+            moved_max = max(float(np.linalg.norm(h[n][:3, 3] - hist[-1][n][:3, 3])) for h in hist for n in NAMES)
+            if moved_max < 0.003 or gt.t() - t_settle0 > SETTLE_MAX_S:
+                break
         gt.wait_sim(0.5)
+    settle_wait = round(gt.t() - t_settle0, 1)
     T_end = hist[-1]
     models = {n: ObjModel(n) for n in NAMES}
     bm = models["bin"].meta
@@ -142,7 +151,8 @@ def main():
                             f"x {Pl[:, 0].min():+.3f}..{Pl[:, 0].max():+.3f}, y {Pl[:, 1].min():+.3f}..{Pl[:, 1].max():+.3f} (bin frame)",
                             f"|x| <= {bm['size'][0] / 2:.3f}, |y| <= {bm['size'][1] / 2:.3f}"))
         checks.append(check(f"{name}: below the rim (centre of mass)", com[2] < rim_z, round(float(com[2]), 3), f"< {rim_z:.3f}"))
-        checks.append(check(f"{name}: settled (motion over the last 1.5 s)", moved < 0.003, round(moved, 5), "< 0.003 m"))
+        checks.append(check(f"{name}: settled (motion over the last 1.5 s, waited {settle_wait} s sim)", moved < 0.003,
+                            round(moved, 5), f"< 0.003 m within {SETTLE_MAX_S:.0f} s"))
     off = [n for n, T in T_end.items()
            if not (LIGHTBOX["x"][0] <= T[0, 3] <= LIGHTBOX["x"][1] and LIGHTBOX["y"][0] <= T[1, 3] <= LIGHTBOX["y"][1])
            or T[2, 3] < -0.01]
@@ -159,6 +169,7 @@ def main():
     with open(result, "w") as f:
         json.dump(dict(checks=checks, final=final, loop=loop, sim_time_s=round(gt.t(), 1),
                        gt_track=dict(columns=["t"] + [f"{n}_{c}" for n in NAMES for c in "xyz"], rows=track),
+                       settle_wait_s=settle_wait,
                        initial={n: T[:3, 3].round(4).tolist() for n, T in T0.items()}), f, indent=1)
     done = f"DONE {'SUCCESS' if ok else 'FAILED'}: " + "; ".join(
         f"{n} at {v['pos']} top {v['top_z']}" for n, v in final.items()) + f" (rim {rim_z:.3f})"
