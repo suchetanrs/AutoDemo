@@ -77,7 +77,7 @@ LIGHTBOX = [("floor", (0.86, 0.83, 0.76)), ("wall_left", (0.95, 0.95, 0.95)),
             ("wall_right", (0.95, 0.95, 0.95)), ("back", (0.72, 0.75, 0.78)),
             ("roof", (0.95, 0.95, 0.95))]
 # Semantic labels for the segmentation camera (scorers only)
-LABELS = {"lightbox": 1, "bench": 2, "left": 10, "right": 20, "plate": 30, "bowl": 40, "bin": 50}
+LABELS = {"lightbox": 1, "bench": 2, "left": 10, "right": 20, "plate": 30, "bowl": 40, "bin": 50, "cup": 60}
 
 # Task 4 scene: object poses in the world frame (x, y, z, yaw_deg), origin = bottom centre.
 # Real scene (screenshot 22-24-46): bowl back-left, plate centre, bin back-right beside the
@@ -88,9 +88,15 @@ LABELS = {"lightbox": 1, "bench": 2, "left": 10, "right": 20, "plate": 30, "bowl
 TABLE_CLEAN = {"plate": (0.27, -0.16, 0.0005, -90.0),
                "bowl": (0.32, 0.12, 0.0005, 0.0),
                "bin": (0.55, -0.50, 0.0005, 0.0)}
+# Task S layouts (--layout): which objects the table_clean world holds. The cup stands alone at CUP_POSE
+# (cup_only) or in the plate's big compartment at CUP_ON_PLATE (plate frame x, y; moves with the plate).
+LAYOUTS = {"nominal": ("plate", "bowl", "bin"), "cup_only": ("cup", "bin"),
+           "cup_on_plate": ("plate", "bowl", "bin", "cup")}
+CUP_POSE = (0.28, -0.12, 0.0005, 0.0)
+CUP_ON_PLATE = (0.03, -0.042)
 # Contact friction (documentation only: the MuJoCo plugin ignores SDF <friction>; MuJoCo's
 # default sliding friction 1.0 applies to every pair, README "Notes on the MuJoCo plugin").
-OBJECT_MU = {"plate": 0.6, "bowl": 0.5, "bin": 0.5}
+OBJECT_MU = {"plate": 0.6, "bowl": 0.5, "bin": 0.5, "cup": 0.5}
 
 
 def keep_inside_lightbox(name, x, y, yaw, clear=0.003):
@@ -137,7 +143,7 @@ def keep_gap_to_bin(poses, gap):
     (task 7 seed 304: plate 2 mm from the bin, under its flaring wall)."""
     bx, by, _, byaw = poses["bin"]
     B = footprint("bin", bx, by, byaw)
-    for n in ("plate", "bowl"):
+    for n in [k for k in poses if k != "bin"]:
         x, y, z, yaw = poses[n]
         d = np.array([x - bx, y - by]) / math.hypot(x - bx, y - by)
         x2, y2 = x, y
@@ -560,6 +566,9 @@ def main():
     ap.add_argument("--bin-gap", type=float, default=0.01,
                     help="table_clean, jittered: min gap [m] between the bin's and the other objects' footprints "
                          "(0 = off, the pre-task-7b scenes)")
+    ap.add_argument("--layout", choices=tuple(LAYOUTS), default="nominal",
+                    help="table_clean: nominal (plate, bowl, bin), cup_only (cup, bin), cup_on_plate (nominal + the "
+                         "cup standing on the plate)")
     a = ap.parse_args()
     yaw_off = {k: float(v) for k, v in (s.split("=") for s in a.yaw_offset)}
     world_name = WORLD if a.scene == "rig" else f"{WORLD.split('_')[0]}_{a.scene}"
@@ -575,7 +584,12 @@ def main():
         light_scale = float(rng.uniform(0.85, 1.15))
     if a.scene == "table_clean":
         poses = {}
-        for n, (x, y, z, yaw) in TABLE_CLEAN.items():
+        layout = LAYOUTS[a.layout]
+        base = {**TABLE_CLEAN, "cup": CUP_POSE}
+        for n in layout:
+            if n == "cup" and "plate" in layout:
+                continue                    # placed on the plate below
+            x, y, z, yaw = base[n]
             if rng is not None:
                 x, y = x + rng.uniform(-0.02, 0.02), y + rng.uniform(-0.02, 0.02)
                 yaw += rng.uniform(-10, 10)
@@ -588,6 +602,13 @@ def main():
             poses[n] = (x, y, z, yaw)
         if (rng is not None or yaw_off) and a.bin_gap > 0:
             keep_gap_to_bin(poses, a.bin_gap)
+        if "cup" in layout and "plate" in layout:
+            px, py, pz, pyaw = poses["plate"]
+            c, s_ = math.cos(math.radians(pyaw)), math.sin(math.radians(pyaw))
+            u, v = CUP_ON_PLATE
+            floor = json.load(open(ROOT / "object_models" / "plate" / "model.json"))["floor"]
+            poses["cup"] = (px + c * u - s_ * v, py + s_ * u + c * v, pz + floor + 0.0005, pyaw)
+            print(f"cup on the plate: x {poses['cup'][0]:.4f} y {poses['cup'][1]:.4f} z {poses['cup'][2]:.4f}")
         for n, (x, y, z, yaw) in poses.items():
             object_model(n, out.parent)
             objects += f"""

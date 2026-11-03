@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import piperx_kin as pk  # noqa: E402
 from pick_planner import LIGHTBOX, ObjModel, q2R  # noqa: E402
 
-NAMES = ("plate", "bowl", "bin")
+KNOWN = ("plate", "bowl", "cup", "bin")      # the objects present in the world are scored (task S layouts)
 SETTLE_MAX_S = 20.0
 
 
@@ -48,7 +48,7 @@ class GT:
     def on_poses(self, m):
         out = {}
         for p in m.pose:
-            if p.name in NAMES:
+            if p.name in KNOWN:
                 T = np.eye(4)
                 T[:3, :3] = q2R(p.orientation.w, p.orientation.x, p.orientation.y, p.orientation.z)
                 T[:3, 3] = (p.position.x, p.position.y, p.position.z)
@@ -98,12 +98,13 @@ def main():
         os.remove(result)
     gt = GT(a.world, a.status)
     end = time.time() + 300
-    while (gt.t() < 1.0 or len(gt.poses) < 3) and time.time() < end:
+    while (gt.t() < 1.0 or "bin" not in gt.poses or len(gt.poses) < 2) and time.time() < end:
         time.sleep(0.05)               # sim_test.py unpauses the world
     if gt.t() < 1.0:
         gt.say("DONE FAILED: the world never ran")
         time.sleep(1.0)
         return 2
+    NAMES = [n for n in KNOWN if n in gt.poses]
     T0 = {n: gt.pose(n) for n in NAMES}
     gt.say("initial (GT, scorer only): " + ", ".join(f"{n} {np.round(T[:3, 3], 3).tolist()}" for n, T in T0.items()))
     end = time.time() + a.timeout
@@ -138,7 +139,7 @@ def main():
     T_bin = T_end["bin"]
     rim_z = T_bin[2, 3] + bm["rim_height"]
     final = {}
-    for name in ("plate", "bowl"):
+    for name in [n for n in NAMES if n != "bin"]:
         T = T_end[name]
         P = models[name].world_pts(T)
         Pl = (P - T_bin[:3, 3]) @ T_bin[:3, :3]

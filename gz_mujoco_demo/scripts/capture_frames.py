@@ -65,7 +65,7 @@ class Capture:
     def on_poses(self, m):
         """Scorer only (--gt): object world poses, kept per sim stamp."""
         out = {p.name: [p.position.x, p.position.y, p.position.z, p.orientation.w, p.orientation.x,
-                        p.orientation.y, p.orientation.z] for p in m.pose if p.name in ("plate", "bowl", "bin")}
+                        p.orientation.y, p.orientation.z] for p in m.pose if p.name in ("plate", "bowl", "bin", "cup")}
         with self.lock:
             self.poses[round(stamp(m), 4)] = out
             if len(self.poses) > 400:

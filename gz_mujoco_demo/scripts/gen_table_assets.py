@@ -4,6 +4,8 @@
   plate  beige 3-compartment plate (moulded fibre look), 25 x 20 x 2.2 cm
   bowl   pink PP bowl, 21 cm across the rim, 8.5 cm deep
   bin    dark navy open storage bin, 45 x 35 x 27 cm (sits at the back right)
+  cup    red plastic (party) cup, 8.6 cm across the rim, 9.5 cm tall (task S: the red cup in
+         screenshot 2026-11-02 22-24-46; may stand on the plate)
 
 Dimensions are estimates from the 2026-11-02 rig screenshots (SCOPING.md); masses are
 typical for such items (see MASS). Writes, per object, to object_models/<name>/:
@@ -33,8 +35,12 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Real-object estimates. Plate: bagasse/fibre 3-compartment plates of this size weigh
 # 30-80 g (melamine ones ~250 g; the screenshots look like fibre). Bowl: thin PP bowl
 # ~2.5 mm wall. Bin: PP storage box ~45x35x27 cm.
-MASS = {"plate": 0.07, "bowl": 0.13, "bin": 1.4}
-COLOUR = {"plate": (0.80, 0.77, 0.66), "bowl": (0.98, 0.16, 0.56), "bin": (0.06, 0.09, 0.30)}
+# Cup: 120 g, a heavy reusable tumbler rather than a 10-15 g party cup: light objects get very soft
+# contacts in the MuJoCo plugin and at 40 g / 3 mm wall a closing finger sank into the wall and hooked
+# the cup (task S dev run 1; BRIEF T4).
+MASS = {"plate": 0.07, "bowl": 0.13, "bin": 1.4, "cup": 0.12}
+COLOUR = {"plate": (0.80, 0.77, 0.66), "bowl": (0.98, 0.16, 0.56), "bin": (0.06, 0.09, 0.30),
+          "cup": (0.78, 0.07, 0.09)}
 
 
 def rounded_rect(hx, hy, r, n_corner=5, n_side=(0, 0)):
@@ -188,6 +194,32 @@ def make_bowl():
     return visual, pieces, meta
 
 
+def make_cup():
+    """Tapered cup like the bowl, smaller and steeper: rim pinch (one finger inside) like the bowl.
+    4 mm wall (thicker than a real 1 mm party cup: thin light walls let the fingers sink in, BRIEF T4),
+    cut into 24 azimuth segments x 3 height bands (one MuJoCo contact per convex pair)."""
+    R_top, R_bot, H = 0.043, 0.030, 0.095
+    t, tb, lip_w, lip_h = 0.004, 0.004, 0.002, 0.003
+    n = 24
+    c = lambda rr: circle(rr, n)            # noqa: E731
+    slope = (R_top - R_bot) / H
+    wall_loops = [loop3(c(R_bot), 0.0),
+                  loop3(c(R_top - slope * lip_h), H - lip_h),
+                  loop3(c(R_top + lip_w), H - lip_h),
+                  loop3(c(R_top + lip_w), H),
+                  loop3(c(R_top - t), H),
+                  loop3(c(R_bot - t + slope * tb), tb)]
+    W = wall_loops
+    pieces = ([prism(c(R_bot), 0.0, tb)] + banded_pieces(W[0], W[1], W[4], W[5], n_bands=3)
+              + segment_pieces(W[1:5]))
+    visual = loft(wall_loops[::-1], cap_first=True, cap_last=True)
+    meta = dict(size=[2 * (R_top + lip_w), 2 * (R_top + lip_w), H], rim_outer_radius=R_top,
+                foot_radius=R_bot, depth=H, wall=t, floor=tb, lip=[lip_w, lip_h],
+                wall_angle_from_vertical_deg=round(math.degrees(math.atan(slope)), 2),
+                material="polypropylene (reusable party-cup look)")
+    return visual, pieces, meta
+
+
 def make_bin():
     Lt, Wt, H = 0.45, 0.35, 0.27            # outer top (under the lip), height
     Lb, Wb = 0.41, 0.31                     # outer foot
@@ -223,7 +255,7 @@ def write_obj(path, m, normals):
 
 
 def build(name, out):
-    visual, pieces, meta = {"plate": make_plate, "bowl": make_bowl, "bin": make_bin}[name]()
+    visual, pieces, meta = {"plate": make_plate, "bowl": make_bowl, "bin": make_bin, "cup": make_cup}[name]()
     d = out / name
     (d / "collision").mkdir(parents=True, exist_ok=True)
     for old in (d / "collision").glob("*.obj"):
@@ -261,7 +293,7 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "object_models"))
     a = ap.parse_args()
     out = pathlib.Path(a.out)
-    for name in ("plate", "bowl", "bin"):
+    for name in ("plate", "bowl", "bin", "cup"):
         m = build(name, out)
         print(f"{name}: bbox {np.round(np.subtract(m['bbox_max'], m['bbox_min']), 3)} m, "
               f"{m['mass']} kg, {len(m['collision'])} convex pieces, watertight visual {m['visual_watertight']}")
