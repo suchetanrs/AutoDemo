@@ -143,7 +143,8 @@ the bin that reads object poses from the simulator (the only pipeline allowed to
 |---|---|
 | `scripts/gen_table_assets.py` -> `object_models/{plate,bowl,bin}/` | Procedural meshes (tracked: the "known object models"): visual OBJ, one OBJ per convex collision piece, `model.json` (size, mass, COM, inertia, colour) |
 | `scripts/gen_piperx_rig.py --scene table_clean` | `worlds/piperx_table_clean.sdf` + `models/table_*` (generated, git-ignored); poses in `TABLE_CLEAN` |
-| `scripts/table_clean_gt.py` | Driver (gz image, next to `gz sim`): poses from `/world/<w>/dynamic_pose/info`, rim/divider grasps from the model, drop-pose search, IK waypoints, one `/piperx/joint_traj` per move, checks |
+| `scripts/table_clean_gt.py` | Driver (gz image, next to `gz sim`): poses from `/world/<w>/dynamic_pose/info`, one `/piperx/joint_traj` per move, checks |
+| `scripts/pick_planner.py` | The planner (numpy, no sim): rim/divider grasps from the model, drop-pose search, IK waypoints, clearance checks; poses are arguments (task 7 feeds it perception) |
 | `scripts/piperx_ik.py` | Numeric IK (damped least squares) + straight TCP lines + trapezoid joint moves for one arm (numpy) |
 
 - Objects: plate 25 x 20 x 2.2 cm, 70 g; bowl 21.8 cm across the lip, 8.5 cm deep, 130 g;
@@ -196,6 +197,44 @@ No sim object poses in the pipeline (the test scores against `<capture>/gt/objec
 ./run.sh grasp-test                      # 3 fresh captures (nominal, jittered, jittered + plate yaw +GRASP_YAW)
 ```
 Interface: `perception/README.md` ("Grasp poses"). `gen_piperx_rig.py --yaw-offset plate=DEG` adds a yaw change.
+
+## Closed-loop table cleaning from perception (`./run.sh table-clean`, task 7)
+
+Capture -> masks (task 5) -> poses / grasps / bin drop point (task 6) -> pick, carry, drop, home -> re-capture,
+until no plate / bowl is detected outside the bin. No sim ground truth in the loop: the loop process runs in the
+MoveIt image, which has no Gazebo bindings, and sees the world only through camera captures, joint states and the
+gripper opening. Sim GT is read only by the scorer at the end of each episode.
+
+```bash
+./run.sh table-clean         # one episode (TC_JITTER=seed, TC_YAW=plate deg): output/table_clean/ep1/
+./run.sh table-clean-test    # TC_RUNS (5) episodes, fresh sim each: ep1 nominal, ep2..5 jittered (+-2 cm / +-10 deg,
+                             # seeds TC_SEED+k), ep TC_FLIP_EP (5) plate turned TC_YAW (180) deg -> summary.txt
+```
+
+```
+ gz image (per episode)                 MoveIt image (per episode)           grasp image (whole run)
+ gz sim + piperx_bridge.py   <--UDP-->  scripts/table_clean_loop.py  --HTTP-->  perception server POST /perceive
+   capture -> <ep>/cap<k>/              MoveItPy (planning scene from           masks, poses, grasps, in_bin
+   table_clean_score.py (GT, scorer)      perception) + pick_planner.py         -> <ep>/cap<k>/perception.json
+   sim_test.py (MP4, verdict)
+```
+
+| Step | How |
+|---|---|
+| Capture | bridge `{"cmd": "capture"}`: every rig camera (capture_frames.py layout, no `gt/`) |
+| Perceive | `/perceive`: masks, `estimate_all`, `in_bin` (fused cloud inside the estimated bin footprint) |
+| Choose | first of `LOOP_ORDER` (default `bowl,plate`, the task list "pink bowl", "beige plate") detected outside the bin, < 3 attempts |
+| Plan | task 4 `Planner.plan_object` on the estimated poses (grasp, drop pose, scripted segments; 90 s budget) |
+| Scene | MoveIt: table slab at the RANSAC plane, bin = floor + 4 walls from the bin estimate, other objects as boxes |
+| Execute | open; MoveIt OMPL to the pre-grasp; scripted approach line; close; scripted lift; MoveIt carry with the object attached (swing envelope box) and checked against the bin (rigid + +-10 deg swing in the jaws), joints <= 0.35 rad/s; open; retreat; MoveIt home; close |
+| Failure | jaws < 2.5 mm after closing / lifting / at the drop = nothing held: back off, home, re-perceive, retry (max 2 retries per object); MoveIt failure -> task 4's scripted path (counted) |
+
+Outputs per episode: `trace.json` (per iteration: capture, masks dir, estimates, decision, plan, every move with
+planner / tries / plan + exec time, jaw openings, outcome), `loop_summary.json` (verdict, attempts, retries, timing
+stats), `summary.{txt,json}` (scorer checks as task 4 + clean log + video; `gt_track` = scorer-side object positions
+at 2 Hz for diagnosis), `episode.mp4`, `cap<k>/` (RGB-D, masks, overlays, `perception.json`, renders).
+`scripts/check_no_gt.py` fails if the loop / planner / perception code mentions a sim GT API (run by the test).
+`LOOP_INJECT=plate:0.04` (probe) shifts the plate estimate on its first attempt to exercise failure detection.
 
 ## Asset pipeline (articulated URDF -> SDF)
 

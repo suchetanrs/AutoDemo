@@ -42,6 +42,16 @@
 #                       estimation, scoring vs sim GT poses (scorer only): output/grasp_test/
 #                       summary.txt; SIM_METRICS_DIR / SIM_DATA_DIR copy metrics / renders;
 #                       GRASP_DEPTH_NOISE=0.002 adds depth noise (m at 0.8 m, ~z^2) as a probe
+#   ./run.sh table-clean  task 7: closed loop from perception only (no sim GT in the loop): sim +
+#                       bridge + scorer (gz image), perception service (grasp image), loop
+#                       (scripts/table_clean_loop.py, MoveIt image). One episode in output/table_clean/ep1:
+#                       summary.{txt,json} (scorer checks), loop_summary.json, trace.json, cap<k>/
+#                       (captures, masks, renders), episode.mp4. TC_JITTER=<seed>, TC_YAW=<plate deg>
+#   ./run.sh table-clean-test  TC_RUNS (5) episodes, fresh sim each (ep1 nominal, the others jittered
+#                       +-2 cm/+-10 deg with seeds TC_SEED+k, episode TC_FLIP_EP (5) also turns the plate
+#                       by TC_YAW (180) deg), one perception service for all; GT-free check of the loop
+#                       code; output/table_clean_test/summary.{txt,json}; SIM_METRICS_DIR / SIM_DATA_DIR copy
+#                       metrics+logs / MP4s+traces+renders
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
 # output/can_on_plate/summary.{json,txt}; exit code 0 = PASS.
 # SIM_METRICS_DIR=/abs/path also copies the summary there.
@@ -197,7 +207,7 @@ fi
 # ---- Task 5: text-prompted segmentation (perception image, own container) ----
 SEG_IMAGE=autodemo-perception:latest
 SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+siglip
-[[ "$MODE" == seg-* || "$MODE" == grasp-* ]] && mkdir -p perception/.cache
+[[ "$MODE" == seg-* || "$MODE" == grasp-* || "$MODE" == table-clean* ]] && mkdir -p perception/.cache
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
   -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo/perception)
@@ -294,6 +304,99 @@ if [[ "$MODE" == grasp-test ]]; then
     for d in $OUT/eval/cap*/; do
       c=$(basename "$d"); mkdir -p "$SIM_DATA_DIR/$c" && cp "$d"/*.png "$SIM_DATA_DIR/$c/"
     done
+  fi
+  exit $RC
+fi
+
+# ---- Task 7: closed loop (sim+bridge+scorer | perception service | MoveIt loop), no GT in the loop ----
+if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
+  set +e   # every step's status is collected below
+  SCENE=piperx_table_clean
+  TAG=$$
+  PERC=tc_perception_$TAG
+  ALLOW='huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
+  DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
+  PARGS=(); for a in "${SEG_ARGS[@]}"; do [[ "$a" == --rm ]] || PARGS+=("$a"); done
+  cleanup() { docker rm -f $PERC "tc_sim_$TAG" "tc_loop_$TAG" >/dev/null 2>&1 || true; [[ -n "${GPU_PID:-}" ]] && kill $GPU_PID 2>/dev/null || true; }
+  trap cleanup EXIT
+  start_perception() {
+    docker rm -f $PERC >/dev/null 2>&1 || true
+    docker run -d --name $PERC "${PARGS[@]}" $GRASP_IMAGE \
+      python -m autodemo_perception.server --model "${SEG_MODEL:-$SEG_MODEL_DEFAULT}" --port 47200 >/dev/null
+    for _ in $(seq 1 120); do
+      curl -sf http://127.0.0.1:47200/health >/dev/null 2>&1 && return 0
+      docker ps -q -f name=$PERC | grep -q . || { docker logs $PERC | tail -20; return 1; }
+      sleep 2
+    done
+    return 1
+  }
+  episode() {   # episode <out dir under gz_mujoco_demo> [jitter seed] [extra gen_piperx_rig args]
+    local out=$1 jit=${2:-} gen=${3:-} rc=0
+    rm -rf $out && mkdir -p $out
+    docker rm -f tc_sim_$TAG tc_loop_$TAG >/dev/null 2>&1 || true
+    docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+      set +u; source /opt/gz_ws/install/setup.bash; set -u
+      python3 scripts/gen_piperx_rig.py --scene table_clean ${jit:+--jitter $jit} $gen > $out/gen.log 2>&1
+      cd $out && rm -f MUJOCO_LOG.TXT
+      gz sim -s --headless-rendering -v 3 /demo/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
+      python3 /demo/scripts/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
+      python3 /demo/scripts/table_clean_score.py --out /demo/$out --world $SCENE --timeout ${TC_TIMEOUT:-2400} > score.log 2>&1 &
+      python3 /demo/scripts/sim_test.py --out /demo/$out --log gz_sim.log --world $SCENE --camera cam_335lg \
+        --status /table_clean/status --label TABLE_CLEAN --video /demo/$out/episode.mp4 \
+        --timeout $(( ${TC_TIMEOUT:-2400} + 120 )) --allow '$ALLOW' > sim_test.log 2>&1
+    " >/dev/null
+    # the loop: MoveIt image, talks only to the bridge (UDP) and the perception service (HTTP)
+    timeout "${TC_TIMEOUT:-2400}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -e LOOP_ORDER -e LOOP_MAX_ATTEMPTS \
+      -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX -e LOOP_SWING_DEG -e LOOP_SWING_CLEAR -e LOOP_INJECT $MOVEIT_IMAGE bash -c \
+      "source /opt/ros/jazzy/setup.bash; python3 /demo/scripts/table_clean_loop.py --out /demo/$out" > $out/loop.log 2>&1 || true
+    docker rm -f tc_loop_$TAG >/dev/null 2>&1 || true
+    rc=$(timeout 600 docker wait tc_sim_$TAG 2>/dev/null || echo 124)
+    docker logs tc_sim_$TAG > $out/container.log 2>&1 || true
+    docker rm -f tc_sim_$TAG >/dev/null 2>&1 || true
+    tail -n 20 $out/sim_test.log 2>/dev/null | grep -E "PASS|FAIL" || true
+    return $rc
+  }
+  if [[ "$MODE" == table-clean ]]; then
+    OUT=output/table_clean/ep1
+    start_perception || { echo "perception service did not start"; exit 1; }
+    G=""; [[ -n "${TC_YAW:-}" ]] && G="--yaw-offset plate=$TC_YAW"
+    RC=0; episode $OUT "${TC_JITTER:-}" "$G" || RC=$?
+    exit $RC
+  fi
+  OUT=output/table_clean_test
+  rm -rf $OUT && mkdir -p $OUT
+  # GT-free loop: the loop code may not mention any sim ground-truth API (docstrings excluded)
+  python3 scripts/check_no_gt.py scripts/table_clean_loop.py scripts/pick_planner.py \
+    perception/autodemo_perception/{grasp_pose,server,client,capture_io,segmenter}.py > $OUT/gt_check.txt 2>&1
+  GT_RC=$?
+  cat $OUT/gt_check.txt
+  nvidia-smi --query-gpu=timestamp,memory.used,memory.total,utilization.gpu --format=csv -l 2 > $OUT/gpu_mem.csv 2>/dev/null &
+  GPU_PID=$!
+  start_perception || { echo "perception service did not start"; exit 1; }
+  nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv > $OUT/gpu_apps_idle.csv 2>/dev/null || true
+  for i in $(seq 1 "${TC_RUNS:-5}"); do
+    J=""; G=""
+    [[ $i -gt 1 ]] && J=$((i + ${TC_SEED:-200}))
+    [[ $i -eq ${TC_FLIP_EP:-5} ]] && G="--yaw-offset plate=${TC_YAW:-180}"
+    echo "== episode ep$i (jitter seed: ${J:-none}${G:+, $G})"
+    RC=0; episode $OUT/ep$i "$J" "$G" || RC=$?
+    echo "$RC" > $OUT/ep$i/exit_code
+  done
+  kill $GPU_PID 2>/dev/null || true; GPU_PID=""
+  python3 scripts/table_clean_report.py $OUT ${TC_RUNS:-5} $GT_RC | tee $OUT/summary.txt
+  RC=${PIPESTATUS[0]}
+  if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
+    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/summary.json $OUT/gt_check.txt $OUT/gpu_mem.csv "$SIM_METRICS_DIR"/ 2>/dev/null
+    for d in $OUT/ep*/; do e=$(basename $d); mkdir -p "$SIM_METRICS_DIR/$e"
+      cp $d/{summary.json,summary.txt,loop_summary.json,loop.log,score.log,sim_test.log,bridge.log,gz_sim.log,gen.log} "$SIM_METRICS_DIR/$e"/ 2>/dev/null || true; done
+  fi
+  if [[ -n "${SIM_DATA_DIR:-}" ]]; then
+    for d in $OUT/ep*/; do e=$(basename $d); mkdir -p "$SIM_DATA_DIR/$e"
+      cp $d/episode.mp4 $d/trace.json $d/loop_summary.json "$SIM_DATA_DIR/$e"/ 2>/dev/null || true
+      for c in $d/cap*/; do k=$(basename $c); mkdir -p "$SIM_DATA_DIR/$e/$k"
+        cp $c/*.png $c/perception.json "$SIM_DATA_DIR/$e/$k"/ 2>/dev/null || true
+        for cam in $c/masks/*/; do cp $cam/overlay.png "$SIM_DATA_DIR/$e/$k/$(basename $cam)_masks.png" 2>/dev/null || true; done
+      done; done
   fi
   exit $RC
 fi

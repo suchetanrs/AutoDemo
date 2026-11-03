@@ -49,6 +49,11 @@ segment_capture("/demo/output/seg_capture", "/demo/output/seg_capture/masks")   
 image; for the scene camera the depth image has other intrinsics (848x480 vs 1280x720, same optical frame):
 reproject with both K's.
 
+Task 7 (closed loop): `POST /perceive` / `client.perceive(capture_dir, out_dir)` (service started from the grasp image,
+`autodemo-perception-grasp`, by `./run.sh table-clean*`) = segment every camera into `<out>/masks/`, then
+`grasp_pose.estimate_all` (poses, grasps, bin drop point; no IK check) and `in_bin` per plate/bowl (median of the
+fused cloud inside the estimated bin footprint: already cleared). Writes `<out>/perception.json` + renders.
+
 ## Test
 `./run.sh seg-test`: 3 fresh sim captures (run 1 nominal, runs 2-3 with object poses +-2 cm / +-10 deg and
 lights x0.85-1.15), then `autodemo_perception.seg_test` scores IoU per camera/object against the labels
