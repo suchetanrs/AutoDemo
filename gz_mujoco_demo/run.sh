@@ -54,6 +54,15 @@
 #                       service for all; GT-free check of the loop
 #                       code; output/table_clean_test/summary.{txt,json}; SIM_METRICS_DIR / SIM_DATA_DIR copy
 #                       metrics+logs / MP4s+traces+renders
+#   ./run.sh skill-sim [LAYOUT]  task S: table_clean sim + bridge (headless) + perception service, idle, for
+#                       skill calls from another terminal. LAYOUT: nominal (default) | cup_only | cup_on_plate;
+#                       SKILL_JITTER=<seed> jitters it. The first skill call unpauses the world. Ctrl-C stops all.
+#   ./run.sh skill ARGS  task S skill CLI (skills/cli.py, MoveIt image) against a running skill-sim:
+#                       skill list | specs | tools | call NAME ['{"max_attempts": 2}'] (skills/README.md)
+#   ./run.sh skill-test  task S: SKILL_RUNS (1) episodes, fresh sim each, layout SKILL_LAYOUT (nominal), seeds
+#                       SKILL_JITTER+k-1 if set; each skill of SKILL_SEQ (pick_bowl_place_in_tub,pick_plate_place_in_tub)
+#                       is a separate `skills.cli call` process, then the task 7 scorer checks every object is in
+#                       the bin: output/skill_test/summary.{txt,json}; SIM_METRICS_DIR / SIM_DATA_DIR copy them
 # The demo is driven by scripts/sim_test.py: PASS/FAIL per check in
 # output/can_on_plate/summary.{json,txt}; exit code 0 = PASS.
 # SIM_METRICS_DIR=/abs/path also copies the summary there.
@@ -65,7 +74,7 @@ cd "$(dirname "$0")"
 MODE="${1:-gui}"
 SCENE=can_on_plate
 [[ "$MODE" == rig* || "$MODE" == moveit* ]] && SCENE=piperx_rig
-[[ "$MODE" == table-clean* || "$MODE" == seg-* ]] && SCENE=piperx_table_clean
+[[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == skill* ]] && SCENE=piperx_table_clean
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
@@ -209,7 +218,7 @@ fi
 # ---- Task 5: text-prompted segmentation (perception image, own container) ----
 SEG_IMAGE=autodemo-perception:latest
 SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+siglip
-[[ "$MODE" == seg-* || "$MODE" == grasp-* || "$MODE" == table-clean* ]] && mkdir -p perception/.cache
+[[ "$MODE" == seg-* || "$MODE" == grasp-* || "$MODE" == table-clean* || "$MODE" == skill* ]] && mkdir -p perception/.cache
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
   -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo/perception)
@@ -311,7 +320,12 @@ if [[ "$MODE" == grasp-test ]]; then
 fi
 
 # ---- Task 7: closed loop (sim+bridge+scorer | perception service | MoveIt loop), no GT in the loop ----
-if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
+# ---- Task S: skill CLI against a running sim (skill-sim) ----
+if [[ "$MODE" == skill ]]; then
+  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_OUT $MOVEIT_IMAGE bash -c \
+    'source /opt/ros/jazzy/setup.bash; exec python3 -m skills.cli "$@"' skill "${@:2}"
+fi
+if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-test || "$MODE" == skill-sim ]]; then
   set +e   # every step's status is collected below
   SCENE=piperx_table_clean
   TAG=$$
@@ -332,8 +346,27 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
     done
     return 1
   }
-  episode() {   # episode <out dir under gz_mujoco_demo> [jitter seed] [extra gen_piperx_rig args]
-    local out=$1 jit=${2:-} gen=${3:-} rc=0
+  loop_driver() {   # the task 7 loop: MoveIt image, talks only to the bridge (UDP) and the perception service (HTTP)
+    local out=$1
+    timeout "${TC_TIMEOUT:-2400}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -e LOOP_ORDER -e LOOP_MAX_ATTEMPTS \
+      -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX -e LOOP_SWING_DEG -e LOOP_SWING_CLEAR -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
+      "source /opt/ros/jazzy/setup.bash; python3 /demo/scripts/table_clean_loop.py --out /demo/$out" > $out/loop.log 2>&1 || true
+  }
+  skill_driver() {  # task S: one `skills.cli call` process per skill of SKILL_SEQ, then release the scorer
+    local out=$1 k=0 name
+    for name in ${SKILL_SEQ//,/ }; do
+      k=$((k + 1))
+      timeout "${SKILL_TIMEOUT:-1500}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX $MOVEIT_IMAGE bash -c \
+        "source /opt/ros/jazzy/setup.bash; python3 -m skills.cli call $name --no-unpause --out /demo/$out/skills \
+         --result /demo/$out/skill_${k}_$name.json" > $out/skill_${k}_$name.log 2>&1 || true
+      docker rm -f tc_loop_$TAG >/dev/null 2>&1 || true
+      tail -n 1 $out/skill_${k}_$name.log | cut -c1-400
+    done
+    timeout 300 docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX $MOVEIT_IMAGE bash -c \
+      "source /opt/ros/jazzy/setup.bash; python3 -m skills.cli end --no-unpause" > $out/skill_end.log 2>&1 || true
+  }
+  episode() {   # episode <out dir under gz_mujoco_demo> [jitter seed] [extra gen_piperx_rig args] [driver]
+    local out=$1 jit=${2:-} gen=${3:-} driver=${4:-loop_driver} rc=0
     rm -rf $out && mkdir -p $out
     docker rm -f tc_sim_$TAG tc_loop_$TAG >/dev/null 2>&1 || true
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
@@ -347,10 +380,7 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
         --status /table_clean/status --label TABLE_CLEAN --video /demo/$out/episode.mp4 \
         --timeout $(( ${TC_TIMEOUT:-2400} + 120 )) --allow '$ALLOW' > sim_test.log 2>&1
     " >/dev/null
-    # the loop: MoveIt image, talks only to the bridge (UDP) and the perception service (HTTP)
-    timeout "${TC_TIMEOUT:-2400}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -e LOOP_ORDER -e LOOP_MAX_ATTEMPTS \
-      -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX -e LOOP_SWING_DEG -e LOOP_SWING_CLEAR -e LOOP_INJECT $MOVEIT_IMAGE bash -c \
-      "source /opt/ros/jazzy/setup.bash; python3 /demo/scripts/table_clean_loop.py --out /demo/$out" > $out/loop.log 2>&1 || true
+    $driver $out
     docker rm -f tc_loop_$TAG >/dev/null 2>&1 || true
     rc=$(timeout 600 docker wait tc_sim_$TAG 2>/dev/null || echo 124)
     docker logs tc_sim_$TAG > $out/container.log 2>&1 || true
@@ -358,6 +388,55 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
     tail -n 20 $out/sim_test.log 2>/dev/null | grep -E "PASS|FAIL" || true
     return $rc
   }
+  if [[ "$MODE" == skill-sim ]]; then
+    trap 'cleanup; exit 0' INT TERM
+    start_perception || { echo "perception service did not start"; exit 1; }
+    docker rm -f tc_sim_$TAG >/dev/null 2>&1 || true
+    mkdir -p output/skill_sim
+    docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+      set +u; source /opt/gz_ws/install/setup.bash; set -u
+      python3 scripts/gen_piperx_rig.py --scene table_clean --layout ${2:-nominal} ${SKILL_JITTER:+--jitter $SKILL_JITTER}
+      cd output/skill_sim && rm -f MUJOCO_LOG.TXT
+      python3 /demo/scripts/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
+      exec gz sim -s --headless-rendering -v 3 /demo/worlds/$SCENE.sdf > gz_sim.log 2>&1" >/dev/null
+    echo "skill-sim ready (layout ${2:-nominal}): ./run.sh skill list | ./run.sh skill call describe_scene"
+    docker wait tc_sim_$TAG >/dev/null &
+    wait $!
+    exit 0
+  fi
+  if [[ "$MODE" == skill-test ]]; then
+    OUT=output/skill_test
+    rm -rf $OUT && mkdir -p $OUT
+    SKILL_SEQ=${SKILL_SEQ:-pick_bowl_place_in_tub,pick_plate_place_in_tub}
+    python3 scripts/check_no_gt.py scripts/table_clean_loop.py scripts/pick_planner.py skills/{__init__,registry,library,context,cli}.py \
+      perception/autodemo_perception/{grasp_pose,server,client,capture_io,segmenter}.py > $OUT/gt_check.txt 2>&1
+    GT_RC=$?
+    tail -n 1 $OUT/gt_check.txt
+    start_perception || { echo "perception service did not start"; exit 1; }
+    for i in $(seq 1 "${SKILL_RUNS:-1}"); do
+      J=""; [[ -n "${SKILL_JITTER:-}" ]] && J=$((SKILL_JITTER + i - 1))
+      echo "== episode ep$i (layout ${SKILL_LAYOUT:-nominal}, jitter seed: ${J:-none}, skills $SKILL_SEQ)"
+      RC=0; episode $OUT/ep$i "$J" "--layout ${SKILL_LAYOUT:-nominal}" skill_driver || RC=$?
+      echo "$RC" > $OUT/ep$i/exit_code
+    done
+    python3 skills/report.py $OUT ${SKILL_RUNS:-1} $GT_RC "$SKILL_SEQ" | tee $OUT/summary.txt
+    RC=${PIPESTATUS[0]}
+    if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
+      mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/summary.json $OUT/gt_check.txt "$SIM_METRICS_DIR"/ 2>/dev/null
+      for d in $OUT/ep*/; do e=$(basename $d); mkdir -p "$SIM_METRICS_DIR/$e"
+        cp $d/{summary.json,summary.txt,score.log,sim_test.log,bridge.log,gz_sim.log,gen.log,skill_end.log} $d/skill_*.json $d/skill_*.log "$SIM_METRICS_DIR/$e"/ 2>/dev/null || true; done
+    fi
+    if [[ -n "${SIM_DATA_DIR:-}" ]]; then
+      for d in $OUT/ep*/; do e=$(basename $d); mkdir -p "$SIM_DATA_DIR/$e"
+        cp $d/episode.mp4 "$SIM_DATA_DIR/$e"/ 2>/dev/null || true
+        for c in $d/skills/*/; do k=$(basename $c); mkdir -p "$SIM_DATA_DIR/$e/$k"
+          cp $c/trace.json $c/loop_summary.json $c/skill_result.json "$SIM_DATA_DIR/$e/$k"/ 2>/dev/null || true
+          for cp_ in $c/cap*/; do [[ -d $cp_ ]] || continue; mkdir -p "$SIM_DATA_DIR/$e/$k/$(basename $cp_)"
+            cp $cp_/*.png $cp_/perception.json "$SIM_DATA_DIR/$e/$k/$(basename $cp_)"/ 2>/dev/null || true; done
+        done; done
+    fi
+    exit $RC
+  fi
   if [[ "$MODE" == table-clean ]]; then
     OUT=output/table_clean/ep1
     start_perception || { echo "perception service did not start"; exit 1; }
@@ -374,7 +453,7 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test ]]; then
   OUT=output/table_clean_test
   rm -rf $OUT && mkdir -p $OUT
   # GT-free loop: the loop code may not mention any sim ground-truth API (docstrings excluded)
-  python3 scripts/check_no_gt.py scripts/table_clean_loop.py scripts/pick_planner.py \
+  python3 scripts/check_no_gt.py scripts/table_clean_loop.py scripts/pick_planner.py skills/{__init__,registry,library,context,cli}.py \
     perception/autodemo_perception/{grasp_pose,server,client,capture_io,segmenter}.py > $OUT/gt_check.txt 2>&1
   GT_RC=$?
   cat $OUT/gt_check.txt

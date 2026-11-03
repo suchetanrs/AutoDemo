@@ -141,8 +141,8 @@ the bin that reads object poses from the simulator (the only pipeline allowed to
 
 | Path | What |
 |---|---|
-| `scripts/gen_table_assets.py` -> `object_models/{plate,bowl,bin}/` | Procedural meshes (tracked: the "known object models"): visual OBJ, one OBJ per convex collision piece, `model.json` (size, mass, COM, inertia, colour) |
-| `scripts/gen_piperx_rig.py --scene table_clean` | `worlds/piperx_table_clean.sdf` + `models/table_*` (generated, git-ignored); poses in `TABLE_CLEAN` |
+| `scripts/gen_table_assets.py` -> `object_models/{plate,bowl,bin,cup}/` | Procedural meshes (tracked: the "known object models"): visual OBJ, one OBJ per convex collision piece, `model.json` (size, mass, COM, inertia, colour) |
+| `scripts/gen_piperx_rig.py --scene table_clean` | `worlds/piperx_table_clean.sdf` + `models/table_*` (generated, git-ignored); poses in `TABLE_CLEAN`; `--layout cup_only` / `cup_on_plate` (task S) adds the red cup |
 | `scripts/table_clean_gt.py` | Driver (gz image, next to `gz sim`): poses from `/world/<w>/dynamic_pose/info`, one `/piperx/joint_traj` per move, checks |
 | `scripts/pick_planner.py` | The planner (numpy, no sim): rim/divider grasps from the model, drop-pose search, IK waypoints, clearance checks; poses are arguments (task 7 feeds it perception) |
 | `scripts/piperx_ik.py` | Numeric IK (damped least squares) + straight TCP lines + trapezoid joint moves for one arm (numpy) |
@@ -223,7 +223,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 |---|---|
 | Capture | bridge `{"cmd": "capture"}`: every rig camera (capture_frames.py layout, no `gt/`) |
 | Perceive | `/perceive`: masks, `estimate_all`, `in_bin` (fused cloud inside the estimated bin footprint) |
-| Choose | first of `LOOP_ORDER` (default `bowl,plate`, the task list "pink bowl", "beige plate") detected outside the bin, < 3 attempts |
+| Choose | first of `LOOP_ORDER` (default `cup,bowl,plate`: the task list "pink bowl", "beige plate", plus task S's cup) detected outside the bin, < 3 attempts, nothing standing on it |
 | Plan | task 4 `Planner.plan_object` on the estimated poses (grasp, drop pose, scripted segments; 90 s budget) |
 | Scene | MoveIt: table slab at the RANSAC plane, bin = floor + 4 walls from the bin estimate, other objects as boxes |
 | Execute | open; MoveIt OMPL to the pre-grasp; scripted approach line; close; scripted lift; MoveIt carry with the object attached (swing envelope box) and checked against the bin (rigid + +-10 deg swing in the jaws), joints <= 0.35 rad/s; open; retreat; MoveIt home; close |
@@ -235,6 +235,14 @@ stats), `summary.{txt,json}` (scorer checks as task 4 + clean log + video; `gt_t
 at 2 Hz for diagnosis), `episode.mp4`, `cap<k>/` (RGB-D, masks, overlays, `perception.json`, renders).
 `scripts/check_no_gt.py` fails if the loop / planner / perception code mentions a sim GT API (run by the test).
 `LOOP_INJECT=plate:0.04` (probe) shifts the plate estimate on its first attempt to exercise failure detection.
+
+## Skills for a task planner (`./run.sh skill ...`, task S)
+
+The loop above as callable skills in a registry (`skills/`): `describe_scene`, `pick_{bowl,plate,cup}_place_in_tub`,
+`go_home`, each with a JSON-schema tool description (LLM tool format) and a structured result (success, failure
+code, retries, timings, perception postcondition). `./run.sh skill-sim [LAYOUT]` + `./run.sh skill call NAME`,
+scored episodes with `./run.sh skill-test`. See [skills/README.md](skills/README.md). The red cup
+(`object_models/cup/`, 9 x 9.5 cm, 120 g, rim pinch like the bowl) can stand on the plate (`--layout cup_on_plate`).
 
 ## Asset pipeline (articulated URDF -> SDF)
 
