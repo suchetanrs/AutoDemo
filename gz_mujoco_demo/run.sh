@@ -102,6 +102,8 @@ DOCKER_ARGS=(
   -e GZ_SIM_SYSTEM_PLUGIN_PATH=/demo/scripts
   # MuJoCo noslip pass removes soft-contact friction creep (docker/patches/)
   -e GZ_MUJOCO_NOSLIP_ITERATIONS="${GZ_MUJOCO_NOSLIP_ITERATIONS:-10}"
+  # Bigger MuJoCo arena: ~330 contacts (cup pieces in the bin + a grasp) overflowed the default one
+  -e GZ_MUJOCO_MEMORY_MB="${GZ_MUJOCO_MEMORY_MB:-64}"
   # MP4 on the GPU encoder: software x264 ("slow" preset) runs in the render thread
   # and cuts the RTF. NONE = software. NVENC has no fallback if a session can't open.
   -e GZ_VIDEO_ALLOWED_ENCODERS="${GZ_VIDEO_ALLOWED_ENCODERS:-NVENC}"

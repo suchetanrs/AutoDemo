@@ -297,6 +297,10 @@ What it took to get a stable friction grasp, and why:
   `GZ_MUJOCO_IMPRATIO`), because SDF doesn't expose solver options yet
   ([gz-physics#1119](https://github.com/gazebosim/gz-physics/issues/1119)).
   noslip = 10 removes the creep; elliptic cones / impratio alone did not.
+- **Arena size.** The plugin's default MuJoCo arena (~186 KB here) overflowed at ~330 contacts
+  (cup pieces in the bin during a bowl grasp: `ERROR: mj_stackAlloc: out of memory`, the sim stops
+  stepping for good). `docker/patches/gz-physics-mujoco-arena-memory.patch` adds `GZ_MUJOCO_MEMORY_MB`
+  (minimum arena); `run.sh` sets 64.
 - **Coupled fingers.** Each finger squeezes with at most 12 N, and a stiff
   common-mode PD keeps the pair centred on the hand (like the real hand's
   mechanical coupling). Otherwise the pair drifts sideways while carrying.

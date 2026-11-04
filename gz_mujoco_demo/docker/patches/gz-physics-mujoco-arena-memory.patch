@@ -1,0 +1,31 @@
+diff --git a/mujoco/src/Base.cc b/mujoco/src/Base.cc
+index a7cd86e4..71f53eba 100644
+--- a/mujoco/src/Base.cc
++++ b/mujoco/src/Base.cc
+@@ -21,6 +21,8 @@
+ #include <gz/physics/Implements.hh>
+ #include <sdf/Types.hh>
+ 
++#include <cstdlib>
++
+ namespace gz
+ {
+ namespace physics
+@@ -177,6 +179,17 @@ bool Base::RecompileSpec(WorldInfo &_worldInfo) const
+   // in mjData::userdata
+   _worldInfo.mjSpecObj->nuserdata = kRequiredUserDataSlots;
+ 
++  // Local patch (gz_mujoco_demo): MuJoCo's default arena is sized from the
++  // model, not from the contacts it will make. Many small convex pieces in
++  // contact (~330 contacts) overflow it ("mj_stackAlloc: out of memory") and
++  // the step stops for good. GZ_MUJOCO_MEMORY_MB sets a minimum arena size.
++  if (const char *mb = std::getenv("GZ_MUJOCO_MEMORY_MB"))
++  {
++    const mjtSize bytes = static_cast<mjtSize>(std::atof(mb) * 1024 * 1024);
++    if (bytes > _worldInfo.mjSpecObj->memory)
++      _worldInfo.mjSpecObj->memory = bytes;
++  }
++
+   int rc = mj_recompile(_worldInfo.mjSpecObj, nullptr, _worldInfo.mjModelObj,
+                         _worldInfo.mjDataObj);
+   _worldInfo.specDirty = false;
