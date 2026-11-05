@@ -1,0 +1,17 @@
+# Tag layout for scene_cam_calib.py extrinsic (example: EDIT to what you printed and where you put it).
+# Print tag36h11 ids 0-5 with a 1/4-size white border; `size` = edge of the BLACK square, measured on the print.
+# Tags lie flat, face up, on the bowl table (lightbox floor). Position = tag centre in the rig world frame:
+#   x forward from the arm base line (the line through both arm-base centres; the lightbox front edge is x = 0.10),
+#   y to the LEFT from the midpoint between the two arm bases (left base y = +0.355, right -0.355).
+# yaw_deg = direction of the printed tag's left->right axis in the world (0 = pointing away from the camera, +x).
+# z defaults to table_z (the bowl table top in the world, rig_geometry.json bowl_table_z).
+family: tag36h11
+size: 0.080
+table_z: 0.010
+tags:
+  0: {x: 0.25, y:  0.25}
+  1: {x: 0.25, y: -0.25}
+  2: {x: 0.50, y:  0.40}
+  3: {x: 0.50, y:  0.00}
+  4: {x: 0.75, y:  0.25}
+  5: {x: 0.75, y: -0.20}
