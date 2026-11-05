@@ -30,33 +30,34 @@ from .api import PiperXMoveIt, flip, matrix_from_quat, tilted, top_down
 from .config import ARMS
 
 JOINT_TOL, POS_TOL, ROT_TOL = 0.05, 0.01, 3.0
-# Scene (rig/world frame, metres). Top-down TCP poses are only reachable in a band
-# x 0.15..0.45 (z <= 0.15), |y - y_base| <~ 0.2 toward the centre (J4 <= 89 deg limits the
-# wrist; README "Reachability"). Plate/bowl area: x 0.20..0.45, |y| <= 0.30. Bin (T4,
-# assumed): back right beside the right arm, rim z ~0.30; reachable drop poses there are
-# tilted (top-down is not reachable at z >= 0.30 beyond x ~0.35).
+# Scene (rig/world frame, metres). Arm bases at (0, +-0.355, 0.015) since task M (11.5 cm lower than
+# before). Top-down TCP poses are only reachable in a band x 0.15..0.45 at z 0.05 (x <= 0.35 at z 0.15),
+# |y - y_base| <~ 0.3 toward the centre, never at z >= 0.30 (J4 <= 89 deg limits the wrist; README
+# "Reachability"). Real layout (task M): plate (0.405, -0.085), bowl (0.613, -0.323) beyond the top-down
+# band (grasped by a tilted wall pinch, the real rig's pre-grasp below), tub opening (0.581, -0.7415),
+# rim z 0.323: drop poses over it are reachable only ~30-45 deg below horizontal (posecheck scan).
 LEFT_POSES = [
-    ("pregrasp plate-area centre", top_down(0.30, 0.10, 0.15, 0.0)),
+    ("pregrasp plate-area centre", top_down(0.30, 0.10, 0.12, 0.0)),
     ("pregrasp plate-area front", top_down(0.25, 0.20, 0.12, math.pi / 2)),
-    ("pregrasp bowl-area low", top_down(0.35, 0.00, 0.10, math.pi / 4)),
-    ("pregrasp far, low", top_down(0.40, 0.30, 0.08, 0.0)),
-    ("pregrasp left side", top_down(0.20, 0.45, 0.15, math.pi / 2)),
-    ("high over table", top_down(0.25, 0.30, 0.30, 0.0)),
+    ("pregrasp bowl-area low", top_down(0.35, 0.05, 0.08, math.pi / 4)),
+    ("pregrasp far, low", top_down(0.40, 0.30, 0.06, 0.0)),
+    ("pregrasp left side", top_down(0.20, 0.45, 0.12, math.pi / 2)),
+    ("high over table", top_down(0.25, 0.30, 0.20, 0.0)),
     ("pregrasp far left", top_down(0.45, 0.40, 0.10, -math.pi / 4)),
     ("tilted 45 deg forward", tilted(0.35, 0.50, 0.35, 45)),
-    ("pregrasp right of centre", top_down(0.30, -0.02, 0.20, 0.0)),
+    ("pregrasp centre line", top_down(0.30, 0.00, 0.12, 0.0)),
     ("home", "home"),
 ]
 RIGHT_POSES = [
-    ("pregrasp plate-area centre", top_down(0.30, -0.10, 0.15, 0.0)),
+    ("pregrasp over the plate (real layout)", top_down(0.38, -0.10, 0.10, 0.0)),
     ("pregrasp plate-area front", top_down(0.25, -0.20, 0.12, math.pi / 2)),
-    ("pregrasp bowl-area low", top_down(0.35, 0.00, 0.10, -math.pi / 4)),
-    ("above bin (back right), tilted", tilted(0.50, -0.50, 0.42, 45, -45)),
-    ("above bin, steep", tilted(0.40, -0.50, 0.45, 60)),
-    ("pregrasp far, low", top_down(0.40, -0.30, 0.08, 0.0)),
-    ("pregrasp right side", top_down(0.20, -0.45, 0.15, math.pi / 2)),
-    ("high over table", top_down(0.25, -0.30, 0.30, 0.0)),
-    ("pregrasp left of centre", top_down(0.30, 0.02, 0.20, 0.0)),
+    ("pregrasp bowl wall pinch (real rig plan_grasp2)", tilted(0.477, -0.341, 0.171, 72)),
+    ("above tub, tilted", tilted(0.50, -0.65, 0.40, 30, -45)),
+    ("above tub, steeper", tilted(0.45, -0.60, 0.40, 45, -30)),
+    ("pregrasp far, low", top_down(0.40, -0.30, 0.06, 0.0)),
+    ("pregrasp right side", top_down(0.20, -0.45, 0.12, math.pi / 2)),
+    ("high over table", top_down(0.25, -0.30, 0.20, 0.0)),
+    ("pregrasp centre line", top_down(0.30, 0.00, 0.12, 0.0)),
     ("home", "home"),
 ]
 BOTH = (top_down(0.30, 0.15, 0.18, 0.0), top_down(0.30, -0.15, 0.18, 0.0))
@@ -156,7 +157,7 @@ def main():
     _, info = rig.plan("left", top_down(right_tcp[0], right_tcp[1], right_tcp[2], 0.0))
     rej["on_right_arm"] = info
     checks.append(check("reject: left goal at the right arm's TCP", not info["ok"], info["error"], "no plan"))
-    same = top_down(0.32, 0.0, 0.15, 0.0)
+    same = top_down(0.30, 0.0, 0.12, 0.0)
     q_l, q_r = rig.ik("left", same), rig.ik("right", same)
     _, info = rig.plan_both(same, same)
     rej["arms_crossing"] = dict(info, left_alone_ok=q_l is not None, right_alone_ok=q_r is not None)

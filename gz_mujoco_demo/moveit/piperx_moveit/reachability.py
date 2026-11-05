@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Offline reachability of TCP orientations over the lightbox (no sim needed).
 
-Left arm (the rig is mirror-symmetric: right = y -> -y, yaw -> -yaw), a grid of TCP
-positions over the lightbox floor (x 0.15..0.95, y -0.65..0.65, several heights) and
+Per arm (--arm; the lightbox is not mirror-symmetric since task M: walls y +0.79 / -0.975),
+a grid of TCP positions over the lightbox floor (x 0.15..0.95, y across the lightbox walls, several heights) and
 orientations (top-down with the fingers closing along x / along y, tilted 45 deg toward
 +x, horizontal toward +x): is there a collision-free IK solution (right arm at home,
 180-deg grasp symmetry allowed)? Writes reachability.json and prints a map per height.
 
-  python3 -m piperx_moveit.reachability [--out reachability.json]
+  python3 -m piperx_moveit.reachability [--out reachability.json] [--arm left|right|both]
 """
 import argparse
 import json
@@ -18,7 +18,7 @@ import time
 import numpy as np
 
 from .api import PiperXMoveIt, tilted, top_down
-from .config import ARMS, HOME
+from .config import ARMS, DESC, HOME
 
 
 class StaticBridge:
@@ -47,14 +47,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="reachability.json")
     ap.add_argument("--step", type=float, default=0.1)
+    ap.add_argument("--arm", default="left", choices=["left", "right", "both"])
     args = ap.parse_args()
     rig = PiperXMoveIt(node_name="piperx_reach", bridge=StaticBridge(), publish_joint_states=False, unpause=False)
     xs = np.round(np.arange(0.15, 0.951, args.step), 3)
-    ys = np.round(np.arange(-0.65, 0.651, args.step), 3)
+    wy = json.loads((DESC / "rig_geometry.json").read_text())["lightbox_inner"]["y"]
+    ys = np.array([y for y in np.round(np.arange(-1.05, 1.051, args.step), 3) if wy[0] + 0.02 < y < wy[1] - 0.02])
     zs = [0.05, 0.15, 0.30, 0.45]
     res = {"grid": {"x": xs.tolist(), "y": ys.tolist(), "z": zs}, "arms": {}}
     t0 = time.time()
-    for arm in ("left",):
+    for arm in (ARMS if args.arm == "both" else (args.arm,)):
         res["arms"][arm] = {}
         for name, f in ORIENTS.items():
             ok = np.zeros((len(zs), len(xs), len(ys)), bool)
