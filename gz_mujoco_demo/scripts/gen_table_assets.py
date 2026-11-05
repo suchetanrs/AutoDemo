@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Procedural meshes of the three table-cleaning objects on the real rig (task 4):
+"""Procedural meshes of the table-cleaning objects on the real rig (task 4):
 
-  plate  beige 3-compartment plate (moulded fibre look), 25 x 20 x 2.2 cm
-  bowl   pink PP bowl, 21 cm across the rim, 8.5 cm deep
-  bin    dark navy open storage bin, 45 x 35 x 27 cm (sits at the back right)
+  plate  beige 3-compartment plate (moulded fibre look), 21 x 21 x 2.1 cm
+  bowl   pink PP bowl, 22.2 cm across the rim (lip), 7.3 cm deep, wall 18 deg from vertical
+  bin    dark navy open tub, 57 x 40 cm at the lip, opening 55 x 35.4 cm, 31.3 cm to the rim
   cup    red plastic (party) cup, 8.6 cm across the rim, 9.5 cm tall (task S: the red cup in
          screenshot 2026-11-02 22-24-46; may stand on the plate)
 
-Dimensions are estimates from the 2026-11-02 rig screenshots (SCOPING.md); masses are
-typical for such items (see MASS). Writes, per object, to object_models/<name>/:
+Plate, bowl and bin dimensions: rig_description/measured.yaml (depth fits of the real objects,
+2026-11-03/04); the cup's are estimates from the 2026-11-02 screenshots. Masses are typical for
+such items (see MASS). Writes, per object, to object_models/<name>/:
 
   <name>.obj            visual mesh (watertight, metres, origin = bottom centre, z up)
   collision/<name>_cNN.obj  convex pieces, one file each (gz-physics#1162: collisions
@@ -29,8 +30,10 @@ import pathlib
 
 import numpy as np
 import trimesh
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+MEASURED = yaml.safe_load((ROOT / "rig_description" / "measured.yaml").read_text())["objects"]
 
 # Real-object estimates. Plate: bagasse/fibre 3-compartment plates of this size weigh
 # 30-80 g (melamine ones ~250 g; the screenshots look like fibre). Bowl: thin PP bowl
@@ -130,7 +133,7 @@ def offset_rr(hx, hy, r, d, n_corner, n_side=(0, 0)):
 
 # --- objects -----------------------------------------------------------------
 def make_plate():
-    L, W, H = 0.25, 0.20, 0.022           # outer top extent, rim height
+    (L, W), H = MEASURED["plate"]["size"], MEASURED["plate"]["height"]   # outer top extent, rim height
     t, tf, draft = 0.003, 0.003, 0.005    # wall, floor thickness, inward draft at the foot
     r = 0.03
     nc = 5
@@ -172,8 +175,11 @@ def make_plate():
 
 
 def make_bowl():
-    R_top, R_bot, H = 0.105, 0.065, 0.085   # outer radius at the rim / at the foot, depth
+    m = MEASURED["bowl"]
     t, tb, lip_w, lip_h = 0.0025, 0.003, 0.004, 0.004
+    H = m["height"]
+    R_top = m["rim_radius_outer"] - lip_w   # outer wall radius at the rim (the fitted rim radius includes the lip)
+    R_bot = R_top - H * math.tan(math.radians(m["wall_from_vertical_deg"]))   # at the foot
     n = 24
     c = lambda rr: circle(rr, n)            # noqa: E731
     slope = (R_top - R_bot) / H
@@ -221,24 +227,31 @@ def make_cup():
 
 
 def make_bin():
-    Lt, Wt, H = 0.45, 0.35, 0.27            # outer top (under the lip), height
-    Lb, Wb = 0.41, 0.31                     # outer foot
-    t, tb, r, lip_w, lip_h = 0.004, 0.005, 0.03, 0.008, 0.012
+    m = MEASURED["bin"]
+    t, tb, r, lip_h, taper = 0.004, 0.005, 0.03, 0.012, 0.02   # wall, floor, corner, lip height, foot inset/side
+    (Ll, Wl), (Li, Wi), H = m["outer"], m["inner_opening"], m["height"]   # lip outline, opening, rim height
+    Lt, Wt = Li + 2 * t, Wi + 2 * t          # outer wall under the lip
+    Lb, Wb = Lt - 2 * taper, Wt - 2 * taper  # outer foot (taper assumed, as the old 45 x 35 bin)
     nc = 4
 
-    def rr(hx, hy, d):
-        return offset_rr(hx, hy, r, d, nc)
-    wall_loops = [loop3(rr(Lb / 2, Wb / 2, 0), 0.0),
-                  loop3(rr(Lt / 2, Wt / 2, 0), H - lip_h),
-                  loop3(rr(Lt / 2, Wt / 2, lip_w), H - lip_h),
-                  loop3(rr(Lt / 2, Wt / 2, lip_w), H),
-                  loop3(rr(Lt / 2, Wt / 2, -t), H),
-                  loop3(rr(Lb / 2, Wb / 2, -t), tb)]
-    pieces = [prism(rr(Lb / 2, Wb / 2, 0), 0.0, tb)] + segment_pieces(wall_loops)
+    def rr(hx, hy, rad):
+        return rounded_rect(hx, hy, rad, nc)
+    wall_loops = [loop3(rr(Lb / 2, Wb / 2, r), 0.0),
+                  loop3(rr(Lt / 2, Wt / 2, r), H - lip_h),
+                  loop3(rr(Ll / 2, Wl / 2, r), H - lip_h),
+                  loop3(rr(Ll / 2, Wl / 2, r), H),
+                  loop3(rr(Li / 2, Wi / 2, r - t), H),
+                  loop3(rr(Lb / 2 - t, Wb / 2 - t, r - t), tb)]
+    W = wall_loops
+    # wall and lip as separate convex pieces: one hull over both would fill the wedge under the
+    # (up to 19 mm wide) lip down to the tapered foot
+    pieces = ([prism(rr(Lb / 2, Wb / 2, r), 0.0, tb)] + segment_pieces([W[0], W[1], W[4], W[5]])
+              + segment_pieces(W[1:5]))
     visual = loft(wall_loops[::-1], cap_first=True, cap_last=True)
-    meta = dict(size=[Lt + 2 * lip_w, Wt + 2 * lip_w, H], outer_top=[Lt, Wt], outer_foot=[Lb, Wb],
-                inner_top=[Lt - 2 * t, Wt - 2 * t], rim_height=H, wall=t, floor=tb,
-                lip=[lip_w, lip_h], corner_radius=r, material="polypropylene")
+    meta = dict(size=[Ll, Wl, H], outer_top=[Lt, Wt], outer_foot=[Lb, Wb],
+                inner_top=[Li, Wi], rim_height=H, wall=t, floor=tb,
+                lip=[[round((Ll - Lt) / 2, 4), round((Wl - Wt) / 2, 4)], lip_h], corner_radius=r,
+                material="polypropylene")
     return visual, pieces, meta
 
 

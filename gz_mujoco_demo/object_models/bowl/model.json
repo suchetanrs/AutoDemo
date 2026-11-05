@@ -3,29 +3,29 @@
  "generator": "scripts/gen_table_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.13,
- "density_effective": 804.94,
+ "density_effective": 715.44,
  "com": [
+  0.0,
   -0.0,
-  -0.0,
-  0.038473
+  0.027703
  ],
  "inertia": {
-  "ixx": 0.000535782,
-  "iyy": 0.000535782,
-  "izz": 0.000831827,
+  "ixx": 0.000553707,
+  "iyy": 0.000553707,
+  "izz": 0.00092871,
   "ixy": 0.0,
   "ixz": 0.0,
   "iyz": 0.0
  },
  "bbox_min": [
-  -0.109,
-  -0.109,
+  -0.111,
+  -0.111,
   0.0
  ],
  "bbox_max": [
-  0.109,
-  0.109,
-  0.085
+  0.111,
+  0.111,
+  0.073
  ],
  "colour_rgb": [
   0.98,
@@ -134,19 +134,19 @@
   "collision/bowl_c96.obj"
  ],
  "size": [
-  0.218,
-  0.218,
-  0.085
+  0.222,
+  0.222,
+  0.073
  ],
- "rim_outer_radius": 0.105,
- "foot_radius": 0.065,
- "depth": 0.085,
+ "rim_outer_radius": 0.107,
+ "foot_radius": 0.08328086217499783,
+ "depth": 0.073,
  "wall": 0.0025,
  "floor": 0.003,
  "lip": [
   0.004,
   0.004
  ],
- "wall_angle_from_vertical_deg": 25.2,
+ "wall_angle_from_vertical_deg": 18.0,
  "material": "polypropylene"
 }

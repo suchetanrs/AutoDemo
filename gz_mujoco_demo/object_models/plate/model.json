@@ -3,29 +3,29 @@
  "generator": "scripts/gen_table_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.07,
- "density_effective": 253.27,
+ "density_effective": 287.65,
  "com": [
-  0.0,
-  0.002981,
-  0.00638
+  -0.0,
+  0.003329,
+  0.006212
  ],
  "inertia": {
-  "ixx": 0.000278356,
-  "iyy": 0.000428687,
-  "izz": 0.000701349,
+  "ixx": 0.000297741,
+  "iyy": 0.000306637,
+  "izz": 0.000599134,
   "ixy": 0.0,
   "ixz": 0.0,
-  "iyz": -5.46771e-07
+  "iyz": -6.49836e-07
  },
  "bbox_min": [
-  -0.125,
-  -0.1,
+  -0.105,
+  -0.105,
   0.0
  ],
  "bbox_max": [
-  0.125,
-  0.1,
-  0.022
+  0.105,
+  0.105,
+  0.021
  ],
  "colour_rgb": [
   0.8,
@@ -159,28 +159,16 @@
   "collision/plate_c121.obj",
   "collision/plate_c122.obj",
   "collision/plate_c123.obj",
-  "collision/plate_c124.obj",
-  "collision/plate_c125.obj",
-  "collision/plate_c126.obj",
-  "collision/plate_c127.obj",
-  "collision/plate_c128.obj",
-  "collision/plate_c129.obj",
-  "collision/plate_c130.obj",
-  "collision/plate_c131.obj",
-  "collision/plate_c132.obj",
-  "collision/plate_c133.obj",
-  "collision/plate_c134.obj",
-  "collision/plate_c135.obj",
-  "collision/plate_c136.obj"
+  "collision/plate_c124.obj"
  ],
  "size": [
-  0.25,
-  0.2,
-  0.022
+  0.21,
+  0.21,
+  0.021
  ],
  "wall": 0.003,
  "floor": 0.003,
- "rim_height": 0.022,
+ "rim_height": 0.021,
  "corner_radius": 0.03,
  "foot_inset": 0.005,
  "dividers": {
@@ -193,7 +181,7 @@
    "x": 0.0,
    "y": [
     0.015,
-    0.092
+    0.09699999999999999
    ],
    "height": 0.018,
    "thickness": 0.006
