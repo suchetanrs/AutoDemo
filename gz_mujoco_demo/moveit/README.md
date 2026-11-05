@@ -115,7 +115,9 @@ its limit. Measured with collision-free IK (`python3 -m piperx_moveit.reachabili
 left arm; the right arm is the mirror image), see `metrics/t3/reachability.json` in the
 session folder:
 
-Grid x 0.15..0.95, y -0.65..0.65 (0.1 m), fraction of grid points reachable per height:
+Grid x 0.15..0.95, y -0.65..0.65 (0.1 m), fraction of grid points reachable per height
+(measured with the OLD mounts, arm bases at z 0.13 / y +-0.375; task M moved them to z 0.015 / y +-0.355,
+11.5 cm lower: re-run reachability before relying on these numbers):
 
 | TCP orientation (left arm) | z 0.05 | z 0.15 | z 0.30 | z 0.45 | where |
 |---|---|---|---|---|---|
