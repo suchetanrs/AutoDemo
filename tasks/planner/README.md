@@ -10,7 +10,7 @@ python3 -m tools.tests.test_mock                  # offline: agent loop + mock v
 ./run.sh planner                              # terminal 2: one episode with the mock -> output/planner/
 ./run.sh planner --backend claude             # real Claude (needs `pip install anthropic` in the MoveIt image
                                               #   and SDK credentials, e.g. ANTHROPIC_API_KEY; not tested here)
-./run.sh planner-test                         # scored regression (8 scenes, resumable): output/planner_test/
+./run.sh test-e2e                            # one scored cup_on_plate episode; test-full: 8 scenes, resumable
 ```
 
 ## Design
@@ -34,4 +34,4 @@ python3 -m tools.tests.test_mock                  # offline: agent loop + mock v
   content blocks are returned as dicts and sent back unchanged. Credentials come from the SDK (never in code).
 - `run.py`: one process per episode with one `SkillContext` (one bridge client, one MoveIt); writes
   `transcript.json`, `planner_summary.json`, `skills/<NN>_<skill>/`, then sends LOOP_END for the scorer.
-- `report.py`: the planner-test verdict per episode (scorer, stop, order, gt/ captures) and the summary.
+- `report.py`: the test-e2e / test-full verdict per episode (scorer, stop, order, gt/ captures) and the summary.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Task P: PASS/FAIL table over `./run.sh planner-test` episodes (stdlib only, host).
+"""Task P: PASS/FAIL table over `./run.sh test-e2e` / `test-full` episodes (stdlib only, host).
 
   python3 tools/reports/planner_report.py OUT GT_CHECK_RC NAME[,NAME...]   -> stdout table, OUT/summary.json; exit 0 = all PASS
 

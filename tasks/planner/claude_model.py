@@ -1,7 +1,7 @@
 """Real-Claude backend (optional, `--backend claude`): the same create() interface as MockPlannerModel, backed
 by the Anthropic Messages API. Needs the `anthropic` package (not in the MoveIt image: `pip install anthropic`)
 and credentials the SDK resolves itself (ANTHROPIC_API_KEY, or a profile from `ant auth login`). No key is ever
-read or stored here. Not used by `./run.sh planner-test`.
+read or stored here. Not used by the regression tiers (mock).
 """
 from __future__ import annotations
 

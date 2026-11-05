@@ -6,7 +6,7 @@ service, e.g. `./run.sh skill-sim`; the backend comes from the entry point tools
   python3 -m tools.entry skill tools                   LLM tool definitions (Anthropic `tools` format) as JSON
   python3 -m tools.entry skill call NAME ['{"max_attempts": 2}'] [--out DIR] [--result FILE] [--no-unpause]
   python3 -m tools.entry skill end [--label TEXT]      tell a waiting scorer that the episode is over
-                                                (status line "[loop] LOOP_END {...}", `./run.sh skill-test`)
+                                                (status line "[loop] LOOP_END {...}", `./run.sh skill end`)
 call prints the result JSON (last stdout line) and exits 0 on success, 1 on failure.
 """
 import argparse

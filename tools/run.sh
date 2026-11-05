@@ -41,36 +41,32 @@
 #                       summary.{txt,json} (scorer checks), loop_summary.json, trace.json, cap<k>/
 #                       (captures, masks, renders), episode.mp4. TC_JITTER=<seed>, TC_YAW=<plate deg>,
 #                       TC_BIN_GAP=<m> min bin-object gap for jittered scenes (default 0.01, 0 = off)
-#   ./run.sh table-clean-test  TC_RUNS (5) episodes, fresh sim each (ep1 nominal, the others jittered
-#                       +-2 cm/+-10 deg with seeds TC_SEED+k, episode TC_FLIP_EP (5) also turns the plate
-#                       by TC_YAW (180) deg; TC_NOMINAL=0: ep1 jittered too, seed TC_SEED+1), one perception
-#                       service for all; GT-free check of the loop
-#                       code; output/table_clean_test/summary.{txt,json}; SIM_METRICS_DIR / SIM_DATA_DIR copy
-#                       metrics+logs / MP4s+traces+renders
 #   ./run.sh skill-sim [LAYOUT]  task S: table_clean sim + bridge (headless) + perception service, idle, for
 #                       skill calls from another terminal. LAYOUT: nominal (default) | cup_only | cup_on_plate;
 #                       SKILL_JITTER=<seed> jitters it. The first skill call unpauses the world. Ctrl-C stops all.
 #   ./run.sh skill ARGS  task S skill CLI (tasks/skills/cli.py, MoveIt image) against a running skill-sim:
 #                       skill list | specs | tools | call NAME ['{"max_attempts": 2}'] (tasks/skills/README.md)
-#   ./run.sh skill-test  task S: SKILL_RUNS (1) episodes, fresh sim each, layout SKILL_LAYOUT (nominal), seeds
-#                       SKILL_JITTER+k-1 if set; each skill of SKILL_SEQ (pick_bowl_place_in_tub,pick_plate_place_in_tub)
-#                       is a separate `skills.cli call` process, then the task 7 scorer checks every object is in
-#                       the bin: output/skill_test/summary.{txt,json}; SIM_METRICS_DIR / SIM_DATA_DIR copy them
 #   ./run.sh planner ARGS  task P planner episode (tasks/planner/run.py, MoveIt image) against a running skill-sim:
 #                       planner [--backend mock|claude] [--out output/planner] (tasks/planner/README.md)
-#   ./run.sh planner-test  task P: the mock LLM planner clears each scene of PLANNER_EPISODES (default: T7b's
-#                       nominal seeds 401-405 with 405 plate +180, cup_on_plate nominal + seeds 601, 602), fresh
-#                       sim each, one planner process per episode, then the task 7 scorer. Resumable: episodes
-#                       with output/planner_test/<name>/result.json are skipped (PLANNER_FRESH=1 wipes);
-#                       SIM_METRICS_DIR / SIM_DATA_DIR get each episode as soon as it ends
+# Regression tiers (tools/README.md "Regression"): no video (SIM_VIDEO=1 records the episodes), sim profile at 2x speed
+#   ./run.sh test-quick  ~6 min, no episodes: static checks (layers, MoveIt-only, GT-free), mock planner + skill registry,
+#                       real_rig fake-arm tests, perception offline on tools/fixtures (T5 + T6 vs sim GT, real/vials
+#                       sanity), T2 rig, T3 moveit-test -> output/test_quick/summary.txt
+#   ./run.sh test-e2e    one scored cup_on_plate planner episode (E2E_SEED, default 601; mock planner -> skills -> MoveIt
+#                       loop -> scorer) -> output/test_e2e/; scene-camera key frames in <ep>/frames/
+#   ./run.sh test-full   nightly: test-quick, then FULL_EPISODES (default: nominal x3 + plate 180 + cup_only + cup_on_plate
+#                       nominal + 2 jittered, seeds FULL_SEED+k, FULL_SEED fixed per output dir) with one warm perception
+#                       service; resumable (episodes with result.json are skipped; FULL_FRESH=1 wipes);
+#                       output/test_full/{summary.txt,DONE}; SIM_METRICS_DIR gets each episode as it ends
 # Gazebo itself comes from simulation/gz/gz_ws (built by simulation/gz/build_gz.sh), mounted at /opt/gz_ws.
 set -euo pipefail
+SELF=$(realpath "$0")
 cd "$(dirname "$0")/.."   # repo root: every path below is relative to it, mounted at /demo
 [[ -f simulation/gz/gz_ws/install/setup.bash ]] || { echo "Build Gazebo first: simulation/gz/build_gz.sh"; exit 1; }
 MODE="${1:-}"
 [[ -n "$MODE" ]] || { sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2; }
 SCENE=piperx_rig
-[[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == skill* || "$MODE" == planner* ]] && SCENE=piperx_table_clean
+[[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-e2e || "$MODE" == test-full ]] && SCENE=piperx_table_clean
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
@@ -182,7 +178,7 @@ fi
 # ---- Task 5: text-prompted segmentation (perception image, own container) ----
 SEG_IMAGE=autodemo-perception:latest
 SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+siglip
-[[ "$MODE" == seg-* || "$MODE" == grasp-* || "$MODE" == table-clean* || "$MODE" == skill* || "$MODE" == planner* ]] && mkdir -p perception/.cache
+[[ "$MODE" == seg-* || "$MODE" == grasp-* || "$MODE" == table-clean* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-* ]] && mkdir -p perception/.cache
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
   -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo)
@@ -295,6 +291,42 @@ if [[ "$MODE" == grasp-test ]]; then
   exit $RC
 fi
 
+# ---- Regression, quick tier: no episodes ----
+if [[ "$MODE" == test-quick ]]; then
+  set +e
+  OUT=output/test_quick
+  rm -rf $OUT && mkdir -p $OUT
+  T0=$(date +%s)
+  step() {   # step NAME CMD... : log $OUT/NAME.log, one result line in $OUT/NAME.res
+    local n=$1 t=$(date +%s) rc; shift
+    "$@" > $OUT/$n.log 2>&1; rc=$?
+    printf '%s  %-12s %4d s  %s\n' "$([[ $rc == 0 ]] && echo PASS || echo FAIL)" "$n" $(( $(date +%s) - t )) \
+      "$(grep -E 'PASS|FAIL' $OUT/$n.log | tail -n 1 | cut -c1-150)" > $OUT/$n.res
+    cat $OUT/$n.res
+  }
+  GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner}.py tasks/skills/{__init__,registry,library,context,cli}.py
+    perception/{pose/grasp_pose,service/server,service/client,capture_io,segmentation/segmenter}.py
+    tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py)
+  host() {   # CPU-only checks, concurrent with the GPU perception step
+    step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]}"
+    step mock bash -c "python3 -m tools.tests.test_mock && python3 -m tools.tests.test_registry"
+    step real_rig bash -c "python3 real_rig/tests/test_backends.py $OUT/real_backends && python3 real_rig/tests/test_executor.py $OUT/real_executor"
+  }
+  host &
+  HOST_PID=$!
+  step perception timeout 900 docker run "${SEG_ARGS[@]}" $GRASP_IMAGE python -m tools.tests.perception_offline --out /demo/$OUT/perception
+  wait $HOST_PID
+  step rig env SIM_METRICS_DIR= "$SELF" rig
+  step moveit timeout 900 env SIM_METRICS_DIR= "$SELF" moveit-test
+  N=$(cat $OUT/*.res | wc -l); NP=$(grep -c '^PASS' <(cat $OUT/*.res))
+  { cat $OUT/{static,mock,real_rig,perception,rig,moveit}.res
+    echo "TEST_QUICK $([[ $N == 6 && $NP == 6 ]] && echo PASS || echo FAIL) ($NP/6 steps, $(( $(date +%s) - T0 )) s wall)"; } > $OUT/summary.txt
+  tail -n 1 $OUT/summary.txt
+  [[ -n "${SIM_METRICS_DIR:-}" ]] && mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/*.log $OUT/perception/summary.txt "$SIM_METRICS_DIR"/ 2>/dev/null
+  grep -q '^TEST_QUICK PASS' $OUT/summary.txt
+  exit $?
+fi
+
 # ---- Task 7: closed loop (sim+bridge+scorer | perception service | MoveIt loop), no GT in the loop ----
 # ---- Task S: skill CLI against a running sim (skill-sim) ----
 if [[ "$MODE" == skill ]]; then
@@ -305,7 +337,7 @@ if [[ "$MODE" == planner ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY $MOVEIT_IMAGE bash -c \
     'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
 fi
-if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-test || "$MODE" == skill-sim || "$MODE" == planner-test ]]; then
+if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full ]]; then
   set +e   # every step's status is collected below
   SCENE=piperx_table_clean
   TAG=$$
@@ -335,19 +367,6 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-
       -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
       "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim loop --no-unpause --out /demo/$out" > $out/loop.log 2>&1 || true
   }
-  skill_driver() {  # task S: one `skills.cli call` process per skill of SKILL_SEQ, then release the scorer
-    local out=$1 k=0 name
-    for name in ${SKILL_SEQ//,/ }; do
-      k=$((k + 1))
-      timeout "${SKILL_TIMEOUT:-1500}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
-        "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim skill call $name --no-unpause --out /demo/$out/skills \
-         --result /demo/$out/skill_${k}_$name.json" > $out/skill_${k}_$name.log 2>&1 || true
-      docker rm -f tc_loop_$TAG >/dev/null 2>&1 || true
-      tail -n 1 $out/skill_${k}_$name.log | cut -c1-400
-    done
-    timeout 300 docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
-      "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim skill end --no-unpause" > $out/skill_end.log 2>&1 || true
-  }
   planner_driver() {  # task P: one planner process (one MoveIt, one bridge client) calls every skill, then LOOP_END
     local out=$1
     timeout "${PLANNER_TIMEOUT:-3600}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND \
@@ -356,7 +375,8 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-
     tail -n 1 $out/planner.log | cut -c1-300
   }
   episode() {   # episode <out dir under the repo root> [jitter seed] [extra gen_piperx_rig args] [driver]
-    local out=$1 jit=${2:-} gen=${3:-} driver=${4:-loop_driver} rc=0
+    local out=$1 jit=${2:-} gen=${3:-} driver=${4:-loop_driver} rc=0 VIDEO_ARG=""
+    [[ "${SIM_VIDEO:-1}" == 1 ]] && VIDEO_ARG="--video /demo/$out/episode.mp4"   # SIM_VIDEO=0: no MP4 (faster)
     rm -rf $out && mkdir -p $out
     docker rm -f tc_sim_$TAG tc_loop_$TAG >/dev/null 2>&1 || true
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
@@ -367,7 +387,7 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-
       python3 /demo/simulation/bridge/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
       python3 /demo/tools/table_clean_score.py --out /demo/$out --world $SCENE --timeout ${TC_TIMEOUT:-2400} > score.log 2>&1 &
       python3 /demo/simulation/sim_test.py --out /demo/$out --log gz_sim.log --world $SCENE --camera cam_335lg \
-        --status /table_clean/status --label TABLE_CLEAN --video /demo/$out/episode.mp4 \
+        --status /table_clean/status --label TABLE_CLEAN ${VIDEO_ARG} \
         --timeout $(( ${TC_TIMEOUT:-2400} + 120 )) --allow '$ALLOW' > sim_test.log 2>&1
     " >/dev/null
     $driver $out
@@ -394,82 +414,68 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-
     wait $!
     exit 0
   fi
-  if [[ "$MODE" == skill-test ]]; then
-    OUT=output/skill_test
-    rm -rf $OUT && mkdir -p $OUT
-    SKILL_SEQ=${SKILL_SEQ:-pick_bowl_place_in_tub,pick_plate_place_in_tub}
-    python3 tools/tests/check_no_gt.py "${GT_FILES[@]}" > $OUT/gt_check.txt 2>&1
-    GT_RC=$?
-    tail -n 1 $OUT/gt_check.txt
-    start_perception || { echo "perception service did not start"; exit 1; }
-    for i in $(seq 1 "${SKILL_RUNS:-1}"); do
-      J=""; [[ -n "${SKILL_JITTER:-}" ]] && J=$((SKILL_JITTER + i - 1))
-      echo "== episode ep$i (layout ${SKILL_LAYOUT:-nominal}, jitter seed: ${J:-none}, skills $SKILL_SEQ)"
-      RC=0; episode $OUT/ep$i "$J" "--layout ${SKILL_LAYOUT:-nominal}" skill_driver || RC=$?
-      echo "$RC" > $OUT/ep$i/exit_code
-    done
-    python3 tools/reports/skills_report.py $OUT ${SKILL_RUNS:-1} $GT_RC "$SKILL_SEQ" | tee $OUT/summary.txt
-    RC=${PIPESTATUS[0]}
-    if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
-      mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/summary.json $OUT/gt_check.txt "$SIM_METRICS_DIR"/ 2>/dev/null
-      for d in $OUT/ep*/; do e=$(basename $d); mkdir -p "$SIM_METRICS_DIR/$e"
-        cp $d/{summary.json,summary.txt,score.log,sim_test.log,bridge.log,gz_sim.log,gen.log,skill_end.log} $d/skill_*.json $d/skill_*.log "$SIM_METRICS_DIR/$e"/ 2>/dev/null || true; done
-    fi
-    if [[ -n "${SIM_DATA_DIR:-}" ]]; then
-      for d in $OUT/ep*/; do e=$(basename $d); mkdir -p "$SIM_DATA_DIR/$e"
-        cp $d/episode.mp4 "$SIM_DATA_DIR/$e"/ 2>/dev/null || true
-        for c in $d/skills/*/; do k=$(basename $c); mkdir -p "$SIM_DATA_DIR/$e/$k"
-          cp $c/trace.json $c/loop_summary.json $c/skill_result.json "$SIM_DATA_DIR/$e/$k"/ 2>/dev/null || true
-          for cp_ in $c/cap*/; do [[ -d $cp_ ]] || continue; mkdir -p "$SIM_DATA_DIR/$e/$k/$(basename $cp_)"
-            cp $cp_/*.png $cp_/perception.json "$SIM_DATA_DIR/$e/$k/$(basename $cp_)"/ 2>/dev/null || true; done
-        done; done
-    fi
-    exit $RC
-  fi
-  if [[ "$MODE" == planner-test ]]; then
-    OUT=output/planner_test
-    [[ "${PLANNER_FRESH:-0}" == 1 ]] && rm -rf $OUT
+  episodes() {   # episodes OUT "name|layout|seed|gen;..." : scored planner episodes, resumable; summary via planner_report
+    local OUT=$1 EPS=$2 NAMES="" STARTED=0 name layout seed gen spec t0 RC
     mkdir -p $OUT
-    export TC_TIMEOUT=${TC_TIMEOUT:-3600}
-    # name|layout|jitter seed|extra gen_piperx_rig args ; ...
-    EPS=${PLANNER_EPISODES:-"tc401|nominal|401|;tc402|nominal|402|;tc403|nominal|403|;tc404|nominal|404|;tc405|nominal|405|--yaw-offset plate=180;cop_nominal|cup_on_plate||;cop601|cup_on_plate|601|;cop602|cup_on_plate|602|"}
+    export TC_TIMEOUT=${TC_TIMEOUT:-1800} PLANNER_TIMEOUT=${PLANNER_TIMEOUT:-1800}
     python3 tools/tests/check_no_gt.py tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py \
       "${GT_FILES[@]}" > $OUT/gt_check.txt 2>&1
-    GT_RC=$?
+    local GT_RC=$?
     tail -n 1 $OUT/gt_check.txt
-    NAMES=""; STARTED=0
     IFS=';' read -ra EPL <<< "$EPS"
     for spec in "${EPL[@]}"; do
       IFS='|' read -r name layout seed gen <<< "$spec"
       NAMES="${NAMES:+$NAMES,}$name"
       if [[ -f $OUT/$name/result.json ]]; then echo "== $name: done before, skipped ($(cat $OUT/$name/result.json))"; continue; fi
-      [[ $STARTED == 1 ]] || { start_perception || { echo "perception service did not start"; exit 1; }; STARTED=1; }
+      [[ $STARTED == 1 ]] || { start_perception || { echo "perception service did not start"; return 1; }; STARTED=1; }
       echo "== episode $name (layout $layout, jitter seed: ${seed:-none}${gen:+, $gen}) $(date +%T)"
       t0=$(date +%s)
       RC=0; episode $OUT/$name "$seed" "--layout $layout $gen" planner_driver || RC=$?
+      # key frames instead of a video: the scene camera at every perception capture (skill order)
+      mkdir -p $OUT/$name/frames
+      for c in $OUT/$name/planner/skills/*/cap*/; do
+        [[ -f $c/cam_335lg/color.png ]] && cp $c/cam_335lg/color.png "$OUT/$name/frames/$(basename "$(dirname "$c")")_$(basename "$c").png"
+      done
       printf '{"name": "%s", "layout": "%s", "seed": "%s", "gen": "%s"}\n' "$name" "$layout" "$seed" "$gen" > $OUT/$name/spec.json
       echo "{\"rc\": $RC, \"wall_s\": $(( $(date +%s) - t0 ))}" > $OUT/$name/result.json
       if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
         m="$SIM_METRICS_DIR/$name"; mkdir -p "$m"
         cp $OUT/$name/{summary.json,summary.txt,score.log,sim_test.log,bridge.log,gz_sim.log,gen.log,planner.log,spec.json,result.json} "$m"/ 2>/dev/null || true
         cp $OUT/$name/planner/{transcript.json,planner_summary.json} "$m"/ 2>/dev/null || true
-      fi
-      if [[ -n "${SIM_DATA_DIR:-}" ]]; then
-        dd="$SIM_DATA_DIR/$name"; mkdir -p "$dd"
-        cp $OUT/$name/episode.mp4 $OUT/$name/planner/transcript.json "$dd"/ 2>/dev/null || true
-        for c in $OUT/$name/planner/skills/*/; do k=$(basename $c); mkdir -p "$dd/$k"
-          cp $c/trace.json $c/loop_summary.json $c/skill_result.json "$dd/$k"/ 2>/dev/null || true
-          for cp_ in $c/cap*/; do [[ -d $cp_ ]] || continue; mkdir -p "$dd/$k/$(basename $cp_)"
-            cp $cp_/*.png $cp_/perception.json "$dd/$k/$(basename $cp_)"/ 2>/dev/null || true; done
-        done
+        [[ $RC == 0 ]] || cp -r $OUT/$name/frames "$m"/ 2>/dev/null || true
       fi
     done
     python3 tools/reports/planner_report.py $OUT $GT_RC "$NAMES" | tee $OUT/summary.txt
     RC=${PIPESTATUS[0]}
-    if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
-      cp $OUT/summary.txt $OUT/summary.json $OUT/gt_check.txt "$SIM_METRICS_DIR"/ 2>/dev/null || true
-    fi
-    exit $RC
+    [[ -n "${SIM_METRICS_DIR:-}" ]] && cp $OUT/summary.txt $OUT/summary.json $OUT/gt_check.txt "$SIM_METRICS_DIR"/ 2>/dev/null
+    return $RC
+  }
+  if [[ "$MODE" == test-e2e ]]; then
+    export SIM_VIDEO=${SIM_VIDEO:-0}
+    OUT=output/test_e2e
+    rm -rf $OUT
+    S=${E2E_SEED:-601}
+    episodes $OUT "cop$S|cup_on_plate|$S|"
+    exit $?
+  fi
+  if [[ "$MODE" == test-full ]]; then
+    export SIM_VIDEO=${SIM_VIDEO:-0}
+    OUT=output/test_full
+    [[ "${FULL_FRESH:-0}" == 1 ]] && rm -rf $OUT
+    mkdir -p $OUT && rm -f $OUT/DONE
+    [[ -f $OUT/seed ]] || echo "${FULL_SEED:-$(( 1000 + 10#$(date +%j) * 10 ))}" > $OUT/seed   # fresh seeds per night, fixed on resume
+    B=$(cat $OUT/seed)
+    QRC=0
+    if [[ -f $OUT/quick.rc ]]; then QRC=$(cat $OUT/quick.rc); echo "== test-quick: done before (rc $QRC)"
+    else "$SELF" test-quick > $OUT/quick.log 2>&1 || QRC=$?; echo $QRC > $OUT/quick.rc; cp output/test_quick/summary.txt $OUT/quick_summary.txt; tail -n 1 $OUT/quick_summary.txt; fi
+    EPS=${FULL_EPISODES:-"tc$((B+1))|nominal|$((B+1))|;tc$((B+2))|nominal|$((B+2))|;tc$((B+3))|nominal|$((B+3))|;tc$((B+4))_flip|nominal|$((B+4))|--yaw-offset plate=180;cup$((B+5))|cup_only|$((B+5))|;cop_nominal|cup_on_plate||;cop$((B+6))|cup_on_plate|$((B+6))|;cop$((B+7))|cup_on_plate|$((B+7))|"}
+    ERC=0; episodes $OUT/episodes "$EPS" || ERC=$?
+    { cat $OUT/quick_summary.txt 2>/dev/null; cat $OUT/episodes/summary.txt
+      echo "TEST_FULL $([[ $QRC == 0 && $ERC == 0 ]] && echo PASS || echo FAIL) (quick rc $QRC, episodes rc $ERC, seeds from $B)"; } > $OUT/summary.txt
+    tail -n 1 $OUT/summary.txt
+    touch $OUT/DONE
+    [[ $QRC == 0 && $ERC == 0 ]]
+    exit $?
   fi
   if [[ "$MODE" == table-clean ]]; then
     OUT=output/table_clean/ep1
@@ -484,41 +490,6 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-
     fi
     exit $RC
   fi
-  OUT=output/table_clean_test
-  rm -rf $OUT && mkdir -p $OUT
-  # GT-free loop: the loop code may not mention any sim ground-truth API (docstrings excluded)
-  python3 tools/tests/check_no_gt.py "${GT_FILES[@]}" > $OUT/gt_check.txt 2>&1
-  GT_RC=$?
-  cat $OUT/gt_check.txt
-  nvidia-smi --query-gpu=timestamp,memory.used,memory.total,utilization.gpu --format=csv -l 2 > $OUT/gpu_mem.csv 2>/dev/null &
-  GPU_PID=$!
-  start_perception || { echo "perception service did not start"; exit 1; }
-  nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv > $OUT/gpu_apps_idle.csv 2>/dev/null || true
-  for i in $(seq 1 "${TC_RUNS:-5}"); do
-    J=""; G=""
-    [[ $i -gt 1 || "${TC_NOMINAL:-1}" == 0 ]] && J=$((i + ${TC_SEED:-200}))
-    [[ $i -eq ${TC_FLIP_EP:-5} ]] && G="--yaw-offset plate=${TC_YAW:-180}"
-    echo "== episode ep$i (jitter seed: ${J:-none}${G:+, $G})"
-    RC=0; episode $OUT/ep$i "$J" "$G" || RC=$?
-    echo "$RC" > $OUT/ep$i/exit_code
-  done
-  kill $GPU_PID 2>/dev/null || true; GPU_PID=""
-  python3 tools/reports/table_clean_report.py $OUT ${TC_RUNS:-5} $GT_RC | tee $OUT/summary.txt
-  RC=${PIPESTATUS[0]}
-  if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
-    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.txt $OUT/summary.json $OUT/gt_check.txt $OUT/gpu_mem.csv "$SIM_METRICS_DIR"/ 2>/dev/null
-    for d in $OUT/ep*/; do e=$(basename $d); mkdir -p "$SIM_METRICS_DIR/$e"
-      cp $d/{summary.json,summary.txt,loop_summary.json,loop.log,score.log,sim_test.log,bridge.log,gz_sim.log,gen.log} "$SIM_METRICS_DIR/$e"/ 2>/dev/null || true; done
-  fi
-  if [[ -n "${SIM_DATA_DIR:-}" ]]; then
-    for d in $OUT/ep*/; do e=$(basename $d); mkdir -p "$SIM_DATA_DIR/$e"
-      cp $d/episode.mp4 $d/trace.json $d/loop_summary.json "$SIM_DATA_DIR/$e"/ 2>/dev/null || true
-      for c in $d/cap*/; do k=$(basename $c); mkdir -p "$SIM_DATA_DIR/$e/$k"
-        cp $c/*.png $c/perception.json "$SIM_DATA_DIR/$e/$k"/ 2>/dev/null || true
-        for cam in $c/masks/*/; do cp $cam/overlay.png "$SIM_DATA_DIR/$e/$k/$(basename $cam)_masks.png" 2>/dev/null || true; done
-      done; done
-  fi
-  exit $RC
 fi
 
 echo "unknown mode: $MODE (./run.sh without arguments lists the modes)"; exit 2

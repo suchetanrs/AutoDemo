@@ -3,7 +3,7 @@
 The closed loop of task 7 split into named, callable skills in a registry, so a task planner (later an LLM
 through tool calls) decides the order and calls them one by one. Same rules as task 7: no sim ground truth in
 any skill (the skills run in the MoveIt image, which has no Gazebo bindings; `tools/tests/check_no_gt.py` checks
-the code). The task 7 scorer is the only GT reader, at the end of a `skill-test` episode.
+the code). The task 7 scorer is the only GT reader, at the end of a scored episode (`test-e2e` / `test-full`).
 
 | Skill | Kind | Parameters | Does |
 |---|---|---|---|
@@ -33,9 +33,7 @@ in the tub succeeds without moving ("already in the tub"): calls are idempotent.
 ./run.sh skill specs                   # full specs: parameters, returns, pre/postconditions, failure codes
 ./run.sh skill call describe_scene
 ./run.sh skill call pick_cup_place_in_tub '{"max_attempts": 2}'
-./run.sh skill-test                    # scored episode(s): fresh sim, SKILL_SEQ called one process per skill,
-                                       #   then the task 7 scorer (every object in the bin): output/skill_test/
-SKILL_LAYOUT=cup_only SKILL_SEQ=pick_cup_place_in_tub SKILL_RUNS=2 ./run.sh skill-test
+./run.sh test-e2e                      # scored episode: the planner calls the skills, then the task 7 scorer
 python3 -m tools.tests.test_registry        # unit check, host, no sim (from )
 ```
 

@@ -1,0 +1,20 @@
+# tools
+
+Run tooling: `run.sh` (all modes; `./run.sh` at the repo root delegates here), `entry.py` (backend + command entry
+point), `tests/`, `reports/`, `table_clean_score.py` (the only sim ground-truth reader), `fixtures/` (saved captures).
+
+## Regression
+
+| Tier | Command | Wall | Contents |
+|---|---|---|---|
+| quick | `./run.sh test-quick` | ~6 min | static checks (`check_layers`, `check_moveit_only`, `check_no_gt`), mock planner + skill registry, real_rig fake-arm tests (`--net none`), perception offline on `fixtures/` (T5 masks + T6 grasps vs sim GT, GT-free sanity of the real bowl and vials captures; one segmenter load), T2 `rig`, T3 `moveit-test`. No episodes. |
+| e2e | `./run.sh test-e2e` | ~4-5 min | one scored cup_on_plate episode: mock planner -> skills -> MoveIt loop -> scorer. `E2E_SEED` (default 601). |
+| full | `./run.sh test-full` | ~45 min | nightly: test-quick, then 8 scored planner episodes (nominal x3, plate +180 deg, cup_only, cup_on_plate nominal + 2 jittered) on fresh seeds (`FULL_SEED`, default from the date, kept on resume). Resumable (`FULL_FRESH=1` wipes), writes `output/test_full/{summary.txt,DONE}`. |
+
+Each prints one PASS/FAIL line and exits 0 on PASS; details in `output/test_{quick,e2e,full}/`.
+Episodes record no video (`SIM_VIDEO=1` turns the MP4 back on); `<episode>/frames/` keeps the scene camera image
+of every perception capture as key frames, and `SIM_METRICS_DIR` gets them for failed episodes.
+The sim motion profile runs at 2x (`planning/config/profiles.yaml` `speed`; approach, lift and carry stay at the 1x
+speeds because the plate's divider pinch slipped at 2x); the real profile is unchanged (0.30 rad/s cap).
+Single tests are still available: `rig`, `moveit-test`, `seg-test` / `grasp-test` (fixtures, or `SEG_LIVE=1` /
+`GRASP_LIVE=1` for fresh sim captures), `table-clean` (one loop episode), `python3 -m tools.tests.perception_offline`.

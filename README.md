@@ -75,7 +75,7 @@ arm bases, x into the lightbox, y toward the left arm. Joint names are the URDF'
 
 | Topic | Type | Meaning |
 |---|---|---|
-| `/piperx/<arm>/joint_cmd` | `gz.msgs.Double_V` | 6 joint targets [rad], clipped to the URDF limits; setpoint slews at <= `PIPERX_MAX_JOINT_VEL` (1.5 rad/s) |
+| `/piperx/<arm>/joint_cmd` | `gz.msgs.Double_V` | 6 joint targets [rad], clipped to the URDF limits; setpoint slews at <= `PIPERX_MAX_JOINT_VEL` (2.5 rad/s) |
 | `/piperx/<arm>/gripper_cmd` | `gz.msgs.Double` | jaw opening [m], 0 .. 0.1 (the rig's `<arm>_gripper`; each finger moves half) |
 | `/piperx/joint_traj` | `gz.msgs.StringMsg` (JSON) | `{"id", "arms": {<arm>: {"t": [..], "q": [[6], ..]}}}`: trajectory for one or both arms, interpolated in-loop at 1 kHz against sim time (task 3; a `joint_cmd` cancels it). Use this instead of streaming `joint_cmd` (streamed commands arrive late) |
 | `/piperx/state` | `gz.msgs.StringMsg` (JSON, 50 Hz sim) | per arm `q`, `qd`, `sp`, `target`, `grip`, `tcp`, `link6`, `base`; world pose of every camera sensor (`[x y z qw qx qy qz]`); `traj` `{id, done}` |
@@ -243,8 +243,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 
 ```bash
 ./run.sh table-clean         # one episode (TC_JITTER=seed, TC_YAW=plate deg): output/table_clean/ep1/
-./run.sh table-clean-test    # TC_RUNS (5) episodes, fresh sim each: ep1 nominal, ep2..5 jittered (+-2 cm / +-10 deg,
-                             # seeds TC_SEED+k), ep TC_FLIP_EP (5) plate turned TC_YAW (180) deg -> summary.txt
+# scored regression episodes (planner -> skills -> this loop): ./run.sh test-e2e | test-full (tools/README.md)
 ```
 
 ```
@@ -268,7 +267,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 Outputs per episode: `trace.json` (per iteration: capture, masks dir, estimates, decision, plan, every move with
 planner / tries / plan + exec time, jaw openings, outcome), `loop_summary.json` (verdict, attempts, retries, timing
 stats), `summary.{txt,json}` (scorer checks as task 4 + clean log + video; `gt_track` = scorer-side object positions
-at 2 Hz for diagnosis), `episode.mp4`, `cap<k>/` (RGB-D, masks, overlays, `perception.json`, renders).
+at 2 Hz for diagnosis), `episode.mp4` (unless SIM_VIDEO=0), `cap<k>/` (RGB-D, masks, overlays, `perception.json`, renders).
 `tools/tests/check_no_gt.py` fails if the loop / planner / perception code mentions a sim GT API (run by the test).
 `LOOP_INJECT=plate:0.04` (probe) shifts the plate estimate on its first attempt to exercise failure detection.
 
@@ -277,7 +276,7 @@ at 2 Hz for diagnosis), `episode.mp4`, `cap<k>/` (RGB-D, masks, overlays, `perce
 The loop above as callable skills in a registry (`skills/`): `describe_scene`, `pick_{bowl,plate,cup}_place_in_tub`,
 `go_home`, each with a JSON-schema tool description (LLM tool format) and a structured result (success, failure
 code, retries, timings, perception postcondition). `./run.sh skill-sim [LAYOUT]` + `./run.sh skill call NAME`,
-scored episodes with `./run.sh skill-test`. See [tasks/skills/README.md](tasks/skills/README.md). The red cup
+scored episodes with `./run.sh test-e2e` / `test-full` (through the planner). See [tasks/skills/README.md](tasks/skills/README.md). The red cup
 (`perception/object_models/cup/`, 9 x 9.5 cm, 120 g, rim pinch like the bowl) can stand on the plate (`--layout cup_on_plate`).
 
 ## Notes on the MuJoCo plugin (as pinned)
