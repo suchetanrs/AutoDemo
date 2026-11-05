@@ -465,6 +465,29 @@ def fit_circle(xy):
     return c, float(math.sqrt(max(s[2] + c @ c, 0.0)))
 
 
+def grid_hypotheses(P, mdl, c, z0, n=4):
+    """Coarse search (yaw every 5 deg, centre +-2 cm in 1 cm steps) of the truncated mean distance:
+    the n best distinct yaws as extra ICP starts. The plate is square since task M (0.21 x 0.21):
+    its PCA axis is arbitrary and planar ICP from the four PCA starts converged 78 deg off on the
+    nominal capture although the GT pose is the cost minimum."""
+    Ps = P[np.random.default_rng(1).choice(len(P), min(len(P), 1500), replace=False)]
+    cand = []
+    for yd in range(0, 360, 5):
+        for dx in (-0.02, -0.01, 0.0, 0.01, 0.02):
+            for dy in (-0.02, -0.01, 0.0, 0.01, 0.02):
+                T = T_xyz_yaw(c[0] + dx, c[1] + dy, z0, math.radians(yd))
+                dd, _ = mdl.tree.query((Ps - T[:3, 3]) @ T[:3, :3], distance_upper_bound=0.01)
+                cand.append((float(np.minimum(dd, 0.01).mean()), yd, T))
+    cand.sort(key=lambda r: r[0])
+    out = []
+    for cost, yd, T in cand:
+        if all(abs(wrap(math.radians(yd - y2))) > math.radians(20) for _, y2 in out):
+            out.append((T, yd))
+        if len(out) == n:
+            break
+    return [(f"grid{yd:+d}", T) for T, yd in out]
+
+
 def register(obj, P, z0, P_init=None):
     """Pose of obj from its cloud P: initial guess(es) from P_init (default P; the scene camera's
     full view: a close-up wrist view alone biases the box / circle) + planar ICP on P from every
@@ -496,6 +519,8 @@ def register(obj, P, z0, P_init=None):
         ks = (0, 1, 2, 3) if obj == "plate" else (0, 1)
         for k in ks:
             hyps.append((f"pca{k * 90:+d}", T_xyz_yaw(c[0], c[1], z0, yaw + k * math.pi / 2)))
+        if obj == "plate":
+            hyps += grid_hypotheses(P, mdl, c, z0)
     res = []
     for lab, T0 in hyps:
         T, st = icp_planar(P, mdl, T0, fix_yaw=(obj in ("bowl", "cup")))
