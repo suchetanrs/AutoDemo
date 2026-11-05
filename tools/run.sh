@@ -298,7 +298,7 @@ fi
 # ---- Task 7: closed loop (sim+bridge+scorer | perception service | MoveIt loop), no GT in the loop ----
 # ---- Task S: skill CLI against a running sim (skill-sim) ----
 if [[ "$MODE" == skill ]]; then
-  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_OUT $MOVEIT_IMAGE bash -c \
+  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_OUT -e LOOP_PROBE_CAPTURE -e LOOP_INJECT $MOVEIT_IMAGE bash -c \
     'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim skill "$@"' skill "${@:2}"
 fi
 if [[ "$MODE" == planner ]]; then

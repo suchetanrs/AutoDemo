@@ -133,13 +133,13 @@ class Loop:
         return float(self.st()["arms"][ARM]["grip"])
 
     def grip(self, w, speed=None, settle=0.0):
-        """Gripper command (direct, not a planned motion): waits until the jaws reach w or stop on something (1 s of
-        robot time, plus the travel at speed), then settle s; returns the opening reached."""
-        t = 1.0 + (abs(w - self.jaw()) / speed if speed else 0.0)
-        w_reached = float(self.rig.gripper(ARM, w, speed=speed, timeout=t))
-        if settle:
-            self.robot.sleep(settle)
-        return w_reached
+        """Gripper command (direct, not a planned motion), then 1 s of robot time (plus the travel at speed, plus
+        settle) before the opening is read: a step close on a thin wall reads ~0 for a moment (the fingers dip into
+        the soft contact) before it settles at the wall's width, so an early read calls a good grasp empty."""
+        t = 1.0 + (abs(w - self.jaw()) / speed if speed else 0.0) + settle
+        self.rig.gripper(ARM, w, speed=speed, wait=False)
+        self.robot.sleep(t)
+        return self.jaw()
 
     def capture(self, k):
         t0 = time.time()
