@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Task 7: closed-loop table cleaning from perception only (no sim ground truth in the loop).
 
-Runs in the MoveIt image (piperx-moveit-jazzy, cwd /demo/moveit) next to:
-  - the sim + simulation/bridge/piperx_bridge.py (gz image): joint trajectories, gripper, state, camera
-    captures ({"cmd": "capture"}) and status lines, all over the UDP bridge;
+Runs in the MoveIt image (piperx-moveit-jazzy) with a CameraSource and a RobotExecutor (execution/interfaces.py;
+sim backend = UDP bridge to the gz sim, real backend = DDS to the rig, picked by tools/entry.py) next to:
   - the perception service (grasp image, `./run.sh seg-serve`-like, POST /perceive): masks (task 5),
     object poses / grasps / bin drop point (task 6) and "in_bin" per object.
 This process never talks to Gazebo: it sees the world only through camera captures, the arm's
@@ -23,7 +22,7 @@ An object something stands on (perception "supports", e.g. the plate under a cup
 that is gone. A MoveIt failure (planning / validation) falls back to task 4's checked scripted path
 (counted). Loop.run(order=[obj]) is also the body of the pick_<obj>_place_in_tub skills (skills/).
 
-  python3 /demo/execution/table_clean_loop.py --out /demo/output/table_clean/ep1
+  python3 -m tools.entry --backend sim loop --out /demo/output/table_clean/ep1
 Writes OUT/trace.json (every iteration: masks dir, estimates, plan, moves, jaws, timings, outcome),
 OUT/loop_summary.json and OUT/cap<k>/ (capture + perception masks / renders); sends
 "LOOP_END {json}" on the status topic (the scorer, tools/table_clean_score.py, waits for it).
@@ -32,17 +31,15 @@ import argparse
 import json
 import math
 import os
-import sys
 import time
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from execution import pick_planner as pp  # noqa: E402
-from perception.service.client import perceive  # noqa: E402
-from planning import piperx_kin as pk  # noqa: E402
-from planning.piperx_ik import joint_path  # noqa: E402
-from planning.piperx_moveit.api import BridgeClient, PiperXMoveIt, quat_from_matrix  # noqa: E402
+from execution import pick_planner as pp
+from perception.service.client import perceive
+from planning import piperx_kin as pk
+from planning.piperx_ik import joint_path
+from planning.piperx_moveit.api import PiperXMoveIt, quat_from_matrix
 
 ARM = pp.ARM
 OBJECTS = ("plate", "bowl", "cup")      # pickable objects the perception service reports
@@ -92,24 +89,6 @@ def on_table(res):
     return [o for o in OBJECTS if res.get(o, {}).get("ok") and res[o].get("in_bin") is False]
 
 
-def capture_via(bridge, d, timeout=180):
-    """One synchronized capture of every rig camera into d through the bridge -> (d, wall s)."""
-    done = os.path.join(d, "capture_done.json")
-    if os.path.exists(done):
-        os.remove(done)
-    t0 = time.time()
-    bridge.send({"cmd": "capture", "out": d})
-    while not os.path.exists(done):
-        if time.time() - t0 > timeout:
-            raise TimeoutError("capture did not finish")
-        time.sleep(0.1)
-    time.sleep(0.05)
-    r = json.load(open(done))
-    if not r["ok"]:
-        raise RuntimeError(f"capture failed: {r['message']}")
-    return d, time.time() - t0
-
-
 def same_scene(a, b, tol_xy=0.005, tol_yaw=3.0):
     """Same planner input within perception noise (T6: ~1-2 mm, < 1 deg between captures)."""
     if a["others"] != b["others"]:
@@ -124,17 +103,14 @@ def same_scene(a, b, tol_xy=0.005, tol_yaw=3.0):
 
 
 class Loop:
-    def __init__(self, out, order, max_iters, bridge=None, node_name="table_clean_loop"):
+    def __init__(self, out, order, max_iters, camera, robot, node_name="table_clean_loop"):
+        """camera, robot: execution/interfaces.py backends (sim or real, chosen by the entry point)."""
         self.out = out
         self.order = order
         self.max_iters = max_iters
         self.max_attempts = MAX_ATTEMPTS
-        # the world starts paused (sim_test.py starts the MP4, then unpauses) and publishes no
-        # state until then: wait for it here, MoveItPy's own wait is short
-        if bridge is None:
-            bridge = BridgeClient()
-            bridge.wait(timeout=600)
-        self.rig = PiperXMoveIt(node_name=node_name, bridge=bridge, unpause=False)
+        self.camera, self.robot = camera, robot
+        self.rig = PiperXMoveIt(robot, node_name=node_name)
         self.planner = pp.Planner(say=self.say)
         self.planner.planned_moves = True       # MoveIt plans pre-grasp / carry: a blocked scripted path is no veto
         self.trace = []
@@ -143,14 +119,10 @@ class Loop:
 
     # ------------------------------------------------------------ io
     def say(self, text):
-        print(f"[loop] {text}", flush=True)
-        try:
-            self.rig.bridge.send({"cmd": "status", "text": f"[loop] {text}"[:8000]})
-        except Exception:  # noqa: BLE001 - status lines are best effort
-            pass
+        self.robot.status(f"[loop] {text}")
 
     def st(self):
-        return self.rig.sim_state()
+        return self.robot.state()
 
     def q(self):
         return np.array(self.st()["arms"][ARM]["q"])
@@ -159,10 +131,10 @@ class Loop:
         return float(self.st()["arms"][ARM]["grip"])
 
     def wait_sim(self, dt):
-        self.rig.bridge.wait_sim(dt)
+        self.robot.sleep(dt)
 
     def grip(self, w, dt=1.0):
-        self.rig.bridge.send({"cmd": "grip", "arm": ARM, "w": float(w)})
+        self.robot.gripper(ARM, w)
         self.wait_sim(dt)
         return self.jaw()
 
@@ -170,32 +142,21 @@ class Loop:
         """Close the jaws (target 0) and return the opening: one step, or a ramp for CLOSE_RAMP objects."""
         n = CLOSE_RAMP.get(obj, 0)
         for i in range(1, n):
-            self.rig.bridge.send({"cmd": "grip", "arm": ARM, "w": float(w_open * (1 - i / n))})
+            self.robot.gripper(ARM, w_open * (1 - i / n))
             self.wait_sim(CLOSE_RAMP_S / n)
         return self.grip(0.0, 1.0)
 
     def capture(self, k):
-        return capture_via(self.rig.bridge, os.path.join(self.out, f"cap{k}"))
+        t0 = time.time()
+        return self.camera.capture(os.path.join(self.out, f"cap{k}")), time.time() - t0
 
     # ------------------------------------------------------------ execution
     def exec_tq(self, ts, qs, slow=1.0, settle_tol=0.01, settle_timeout=3.0):
-        """Play a joint trajectory (t, q) of the right arm in the sim (one /piperx/joint_traj via
-        the bridge), wait for the end + settling. -> (final joint error, wall s)."""
-        ts, qs = np.asarray(ts, float) * slow, np.asarray(qs, float)
-        n = max(2, min(200, len(ts)))
-        tt = np.linspace(0, ts[-1], n) if len(ts) > n else ts
-        qq = np.stack([np.interp(tt, ts, qs[:, k]) for k in range(6)], 1)
-        self.tid += 1
-        tid = self.tid
-        t0 = time.time()
-        b = self.rig.bridge
-        b.send({"cmd": "traj", "id": tid, "arms": {ARM: {"t": np.round(tt, 4).tolist(), "q": np.round(qq, 5).tolist()}}})
-        b.wait(lambda s: s.get("traj", {}).get("id") == tid, timeout=10)
-        s = b.wait(lambda s: s["traj"]["id"] == tid and s["traj"]["done"], timeout=60 + 20 * float(tt[-1]))
-        err = lambda s: float(np.max(np.abs(np.array(s["arms"][ARM]["q"]) - qq[-1])))  # noqa: E731
-        t_done = s["t"]
-        s = b.wait(lambda s: err(s) < settle_tol or s["t"] > t_done + settle_timeout, timeout=60 + 20 * settle_timeout)
-        return err(s), time.time() - t0
+        """Play a joint trajectory (t, q) of the right arm on the robot, wait for the end + settling.
+        -> (final joint error, wall s)."""
+        r = self.robot.execute([f"{ARM}_joint{i}" for i in range(1, 7)], np.asarray(ts, float) * slow, qs,
+                               settle_tol=settle_tol, settle_timeout=settle_timeout)
+        return r["final_joint_err"], r["exec_wall_s"]
 
     def traj_tq(self, traj):
         msg = traj.get_robot_trajectory_msg().joint_trajectory
@@ -414,10 +375,10 @@ class Loop:
             return "no path to the pre-grasp"
         moves.append(self.scripted("approach", p["approach"]))
         if PROBE_CAPTURE:
-            capture_via(self.rig.bridge, os.path.join(self.out, f"cap{rec['iter']}_before_close"))
+            self.camera.capture(os.path.join(self.out, f"cap{rec['iter']}_before_close"))
         jaws["closed"] = round(self.close_jaws(obj, pp.OPEN_W[obj]), 4)
         if PROBE_CAPTURE:
-            capture_via(self.rig.bridge, os.path.join(self.out, f"cap{rec['iter']}_after_close"))
+            self.camera.capture(os.path.join(self.out, f"cap{rec['iter']}_after_close"))
             rec["probe_state"] = {k: self.st()["arms"][ARM].get(k) for k in ("q", "grip", "fingers", "tcp")}
         if jaws["closed"] < HOLD_MIN:
             self.say(f"{obj}: jaws closed to {jaws['closed'] * 1000:.1f} mm: nothing grasped, backing off")
@@ -625,14 +586,15 @@ class Loop:
                 json.dump(jsonable(summary), f, indent=1)
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def main(argv, camera, robot):
+    ap = argparse.ArgumentParser(prog="loop")
     ap.add_argument("--out", required=True)
     ap.add_argument("--order", default=os.environ.get("LOOP_ORDER") or "cup,bowl,plate")
     ap.add_argument("--max-iters", type=int, default=10)
-    a = ap.parse_args()
+    ap.add_argument("--no-unpause", action="store_true", help="read by tools/entry.py (sim backend)")
+    a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    loop = Loop(a.out, a.order.split(","), a.max_iters)
+    loop = Loop(a.out, a.order.split(","), a.max_iters, camera, robot)
     try:
         s = loop.run()
     except Exception as e:  # noqa: BLE001 - always release the scorer
@@ -643,8 +605,3 @@ def main():
     print(json.dumps(jsonable(s), indent=1), flush=True)
     return 0 if s["verdict"] == "clean" else 1
 
-
-if __name__ == "__main__":
-    rc = main()
-    sys.stdout.flush()
-    os._exit(rc)            # rclpy / MoveItPy teardown can hang

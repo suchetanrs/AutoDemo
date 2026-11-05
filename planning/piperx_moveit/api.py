@@ -1,10 +1,10 @@
-"""Python API: collision-aware planning (MoveIt 2) + execution in the gz sim (UDP bridge).
+"""Python API: collision-aware planning (MoveIt 2) for the bimanual PiperX; motion goes through a RobotExecutor
+(execution/interfaces.py: sim or real backend, chosen by the caller), which also supplies the joint state.
 
-Runs in the MoveIt image (piperx-moveit-jazzy). The sim side is simulation/bridge/piperx_bridge.py
-in the gz image; both use host networking.
+Runs in the MoveIt image (piperx-moveit-jazzy).
 
     from planning.piperx_moveit.api import PiperXMoveIt, top_down
-    rig = PiperXMoveIt()                                  # MoveItPy + bridge client
+    rig = PiperXMoveIt(robot=robot)                       # MoveItPy; robot = a RobotExecutor
     r = rig.plan_and_execute("left", top_down(0.35, 0.15, 0.20, yaw=0.0))
     r = rig.plan_and_execute("right", joints=[0, 1.0, -0.8, 0, 0.5, 0])
     r = rig.plan_and_execute_both(left=top_down(0.4, 0.2, 0.2), right="home")
@@ -25,22 +25,17 @@ same grasp, see ik()), then OMPL RRTConnect plans in joint space, with the other
 at its current sim state as an obstacle; planner="lin" uses Pilz LIN (straight TCP
 line, e.g. approach/retreat). Each result dict has "ok", "error", plan/exec times and
 the final joint error. Trajectories are time-parameterised by MoveIt (TOTG, joint
-limits in config/joint_limits.yaml) and played against sim time by the bridge.
+limits in config/joint_limits.yaml) and played unchanged by the RobotExecutor.
 """
-import json
 import math
-import socket
-import threading
 import time
 
 import numpy as np
 
 from .config import ARM_JOINTS, ARMS, HOME, moveit_config
 
-STATE_PORT, CMD_PORT = 47101, 47100
 # rig links welded to the world (robot links in the URDF, scenery in practice)
 STATIC_LINKS = ("lightbox", "bench", "left_stand", "right_stand", "cam_335lg_link")
-MAX_DATAGRAM = 60000
 
 
 def quat_from_matrix(R):
@@ -86,61 +81,8 @@ def flip(pose):
     return tuple(pose[:3]) + quat_from_matrix(R)
 
 
-class BridgeClient:
-    """UDP client of simulation/bridge/piperx_bridge.py: latest sim state + commands."""
-
-    def __init__(self, state_port=STATE_PORT, cmd_port=CMD_PORT):
-        self.rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.rx.bind(("127.0.0.1", state_port))
-        self.tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.cmd_addr = ("127.0.0.1", cmd_port)
-        self.cv = threading.Condition()
-        self.state, self.n = None, 0
-        self.listeners = []
-        threading.Thread(target=self._loop, daemon=True).start()
-
-    def _loop(self):
-        while True:
-            data, _ = self.rx.recvfrom(1 << 17)
-            st = json.loads(data)
-            with self.cv:
-                self.state, self.n = st, self.n + 1
-                self.cv.notify_all()
-            for cb in list(self.listeners):
-                try:
-                    cb(st)
-                except Exception as e:  # a bad listener must not stop the state stream
-                    print(f"[bridge client] listener error: {e}", flush=True)
-
-    def send(self, msg):
-        data = json.dumps(msg, separators=(",", ":")).encode()
-        if len(data) > MAX_DATAGRAM:
-            raise ValueError(f"bridge command too large ({len(data)} B)")
-        self.tx.sendto(data, self.cmd_addr)
-
-    def wait(self, pred=lambda st: True, timeout=10.0):
-        """Block until a NEW state satisfies pred; returns it (TimeoutError otherwise)."""
-        end = time.time() + timeout
-        with self.cv:
-            seen = self.n
-            while True:
-                if self.n > seen:
-                    seen = self.n
-                    if pred(self.state):
-                        return self.state
-                left = end - time.time()
-                if left <= 0:
-                    raise TimeoutError("no sim state from the bridge" if self.state is None else "timeout")
-                self.cv.wait(left)
-
-    def wait_sim(self, dt, timeout=None):
-        t0 = self.wait()["t"]
-        return self.wait(lambda st: st["t"] >= t0 + dt, timeout or max(10.0, 20 * dt))
-
-
 class PiperXMoveIt:
-    def __init__(self, node_name="piperx_moveit", bridge=None, publish_joint_states=True, unpause=True):
+    def __init__(self, robot, node_name="piperx_moveit", publish_joint_states=True):
         import rclpy
         from moveit.planning import MoveItPy
         if not rclpy.ok():
@@ -148,18 +90,15 @@ class PiperXMoveIt:
         self.moveit = MoveItPy(node_name=node_name, config_dict=moveit_config())
         self.model = self.moveit.get_robot_model()
         self.psm = self.moveit.get_planning_scene_monitor()
-        self.bridge = bridge or BridgeClient()
-        if unpause:
-            self.bridge.send({"cmd": "unpause"})
-        self.bridge.wait(timeout=60)
-        self._traj_id = int(time.time()) % 100000 * 10
+        self.robot = robot
+        self.robot.state(timeout=60)
         self.js_pub = None
         if publish_joint_states:
             from sensor_msgs.msg import JointState
             self._js_node = rclpy.create_node(node_name + "_joint_states")
             self.js_pub = self._js_node.create_publisher(JointState, "/joint_states", 10)
             self._JointState = JointState
-            self.bridge.listeners.append(self._publish_js)
+            self.robot.add_listener(self._publish_js)
 
     # ---------------------------------------------------------------- state
     def _publish_js(self, st):
@@ -173,16 +112,16 @@ class PiperXMoveIt:
         m.name, m.position = names, pos
         self.js_pub.publish(m)
 
-    def sim_state(self):
-        return self.bridge.wait()
+    def state(self):
+        return self.robot.state()
 
     def q(self, arm, st=None):
-        return np.array((st or self.sim_state())["arms"][arm]["q"])
+        return np.array((st or self.state())["arms"][arm]["q"])
 
     def robot_state(self, st=None, override=None):
         """MoveIt RobotState from a sim state (both arms + grippers); override: {arm: q6}."""
         from moveit.core.robot_state import RobotState
-        st = st or self.sim_state()
+        st = st or self.state()
         rs = RobotState(self.model)
         rs.set_to_default_values()
         for a in ARMS:
@@ -253,7 +192,7 @@ class PiperXMoveIt:
         nearest to the current joints, or None. symmetric: the parallel gripper is the same
         when turned 180 deg about the approach axis, so that pose is accepted too (J6 has
         only +-163 deg, so it often decides whether a grasp yaw is reachable)."""
-        st = st or self.sim_state()
+        st = st or self.state()
         if symmetric:
             sols = [self.ik(arm, p, seeds, timeout, st, pos_tol, rot_tol_deg, False) for p in (pose, flip(pose))]
             sols = [q for q in sols if q is not None]
@@ -334,7 +273,7 @@ class PiperXMoveIt:
 
     def plan(self, arm, goal=None, joints=None, planner="ompl"):
         """Plan one arm to a pose / joints / 'home'. Returns (trajectory | None, info dict)."""
-        st = self.sim_state()
+        st = self.state()
         goal = joints if joints is not None else goal
         t0 = time.time()
         if planner == "lin":
@@ -353,7 +292,7 @@ class PiperXMoveIt:
 
     def plan_both(self, left, right):
         """Plan both arms together (both_arms group) to goals as in plan()."""
-        st = self.sim_state()
+        st = self.state()
         t0 = time.time()
         goals, err = {}, None
         for arm, g in (("left", left), ("right", right)):
@@ -371,52 +310,12 @@ class PiperXMoveIt:
 
     # ---------------------------------------------------------------- execution
     def execute(self, traj, settle_tol=0.01, settle_timeout=3.0, record=True):
-        """Stream a MoveIt trajectory to the sim, wait for the end + settling.
-        Returns {final_q, final_joint_err (max |q - q_end| over moved joints), exec_s, history}."""
+        """Play a MoveIt trajectory on the robot (unchanged), wait for the end + settling.
+        Returns the RobotExecutor result: {final_q, final_joint_err (max |q - q_end| over moved joints), exec_wall_s, history, ...}."""
         msg = traj.get_robot_trajectory_msg().joint_trajectory
-        names = list(msg.joint_names)
-        ts = np.array([p.time_from_start.sec + p.time_from_start.nanosec * 1e-9 for p in msg.points])
-        qs = np.array([list(p.positions) for p in msg.points])
-        arms = {}
-        for a in ARMS:
-            idx = [names.index(f"{a}_{j}") for j in ARM_JOINTS if f"{a}_{j}" in names]
-            if len(idx) == 6:
-                arms[a] = (ts, qs[:, idx])
-        # keep the datagram small: at most ~200 samples per arm (linear interpolation in the bridge)
-        n = max(2, min(200, len(ts)))
-        out = {}
-        for a, (t, q) in arms.items():
-            tt = np.linspace(0, t[-1], n) if len(t) > n else t
-            qq = np.stack([np.interp(tt, t, q[:, k]) for k in range(6)], 1)
-            out[a] = {"t": np.round(tt, 4).tolist(), "q": np.round(qq, 5).tolist()}
-        self._traj_id += 1
-        tid = self._traj_id
-        hist = []
-        if record:
-            cb = lambda st: hist.append({"t": st["t"], **{a: st["arms"][a]["q"] for a in ARMS},  # noqa: E731
-                                         **{"sp_" + a: st["arms"][a]["sp"] for a in ARMS}})
-            self.bridge.listeners.append(cb)
-        t_wall = time.time()
-        try:
-            self.bridge.send({"cmd": "traj", "id": tid, "arms": out})
-            dur = float(ts[-1]) if len(ts) else 0.0
-            self.bridge.wait(lambda st: st.get("traj", {}).get("id") == tid, timeout=10)
-            st = self.bridge.wait(lambda st: st["traj"]["id"] == tid and st["traj"]["done"],
-                                  timeout=60 + 20 * dur)
-            q_end = {a: np.array(v["q"][-1]) for a, v in out.items()}
-            err = lambda s: max(float(np.max(np.abs(np.array(s["arms"][a]["q"]) - q_end[a]))) for a in q_end)  # noqa: E731
-            t_done = st["t"]   # settle: until within settle_tol or settle_timeout sim seconds
-            st = self.bridge.wait(lambda s: err(s) < settle_tol or s["t"] > t_done + settle_timeout,
-                                  timeout=60 + 20 * settle_timeout)
-        finally:
-            if record:
-                self.bridge.listeners.remove(cb)
-        return {"final_q": {a: st["arms"][a]["q"] for a in q_end}, "final_joint_err": err(st),
-                "exec_wall_s": round(time.time() - t_wall, 2), "traj_duration_s": round(dur, 3),
-                "history": hist, "q_end": {a: q.tolist() for a, q in q_end.items()},
-                # servo setpoint vs joint during the move: > 0 because the arms are torque-driven
-                "max_sp_lag": max((float(np.max(np.abs(np.array(h["sp_" + a]) - np.array(h[a]))))
-                                   for h in hist for a in q_end), default=0.0)}
+        t = [p.time_from_start.sec + p.time_from_start.nanosec * 1e-9 for p in msg.points]
+        return self.robot.execute(list(msg.joint_names), t, [list(p.positions) for p in msg.points],
+                                  settle_tol=settle_tol, settle_timeout=settle_timeout, record=record)
 
     def plan_and_execute(self, arm, goal=None, joints=None, planner="ompl"):
         traj, info = self.plan(arm, goal, joints, planner)
@@ -433,22 +332,18 @@ class PiperXMoveIt:
     def gripper(self, arm, width, wait=True, tol=0.003, timeout_sim=2.0):
         """Jaw opening [m] 0..0.1. With wait, returns the opening reached (it stops early on
         an object: then the result is the object's width)."""
-        self.bridge.send({"cmd": "grip", "arm": arm, "w": float(width)})
+        self.robot.gripper(arm, width)
         if not wait:
             return None
-        t0 = self.sim_state()["t"]
-        st = self.bridge.wait(lambda s: abs(s["arms"][arm]["grip"] - width) < tol or s["t"] > t0 + timeout_sim,
-                              timeout=60)
+        t0 = self.state()["t"]
+        st = self.robot.wait(lambda s: abs(s["arms"][arm]["grip"] - width) < tol or s["t"] > t0 + timeout_sim,
+                             timeout=60)
         return st["arms"][arm]["grip"]
-
-    def send_joints_raw(self, arm, q):
-        """Joint target straight to the sim controller, NO planning / collision checking."""
-        self.bridge.send({"cmd": "joint", "arm": arm, "q": list(map(float, q))})
 
     def path_collisions(self, history, stride=1):
         """Executed sim states (execute()['history']) in collision (real, unpadded geometry)."""
         bad = []
-        st = self.sim_state()
+        st = self.state()
         for h in history[::stride]:
             rs = self.robot_state(st, override={a: h[a] for a in ARMS})
             if self.colliding(rs, padded=False):

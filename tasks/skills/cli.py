@@ -1,24 +1,23 @@
 """Skill CLI (`./run.sh skill ...`, runs in the MoveIt image against a running sim + bridge + perception
-service, e.g. `./run.sh skill-sim`):
+service, e.g. `./run.sh skill-sim`; the backend comes from the entry point tools/entry.py):
 
-  python3 -m tasks.skills.cli list                    names, kinds, one-line descriptions
-  python3 -m tasks.skills.cli specs                   full specs (parameters, returns, pre/postconditions) as JSON
-  python3 -m tasks.skills.cli tools                   LLM tool definitions (Anthropic `tools` format) as JSON
-  python3 -m tasks.skills.cli call NAME ['{"max_attempts": 2}'] [--out DIR] [--result FILE] [--no-unpause]
-  python3 -m tasks.skills.cli end [--label TEXT]      tell a waiting scorer that the episode is over
+  python3 -m tools.entry skill list                    names, kinds, one-line descriptions
+  python3 -m tools.entry skill specs                   full specs (parameters, returns, pre/postconditions) as JSON
+  python3 -m tools.entry skill tools                   LLM tool definitions (Anthropic `tools` format) as JSON
+  python3 -m tools.entry skill call NAME ['{"max_attempts": 2}'] [--out DIR] [--result FILE] [--no-unpause]
+  python3 -m tools.entry skill end [--label TEXT]      tell a waiting scorer that the episode is over
                                                 (status line "[loop] LOOP_END {...}", `./run.sh skill-test`)
 call prints the result JSON (last stdout line) and exits 0 on success, 1 on failure.
 """
 import argparse
 import json
 import os
-import sys
 
 from . import registry
 from .context import SkillContext
 
 
-def main(argv=None):
+def main(argv, camera, robot):
     ap = argparse.ArgumentParser(prog="skills")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
@@ -45,13 +44,12 @@ def main(argv=None):
     if a.cmd == "tools":
         print(json.dumps(registry.tools(), indent=1))
         return 0
-    ctx = SkillContext(out_root=getattr(a, "out", None), unpause=not a.no_unpause)
+    ctx = SkillContext(camera, robot, out_root=getattr(a, "out", None))
     if a.cmd == "end":
         ctx.say(f"{a.label}: done")
-        b = ctx.bridge()
         for _ in range(3):          # the status topic is best effort: repeat
-            b.send({"cmd": "status", "text": "[loop] LOOP_END " + json.dumps({"verdict": a.label})})
-            b.wait_sim(0.3)
+            robot.status("[loop] LOOP_END " + json.dumps({"verdict": a.label}))
+            robot.sleep(0.3)
         return 0
     res = registry.call(a.name, json.loads(a.args), ctx)
     js = json.dumps(res)
@@ -62,8 +60,3 @@ def main(argv=None):
     print(js, flush=True)
     return 0 if res.get("success") else 1
 
-
-if __name__ == "__main__":
-    rc = main()
-    sys.stdout.flush()
-    os._exit(rc)        # rclpy / MoveItPy teardown can hang (as table_clean_loop)

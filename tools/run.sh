@@ -335,11 +335,11 @@ fi
 # ---- Task S: skill CLI against a running sim (skill-sim) ----
 if [[ "$MODE" == skill ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_OUT $MOVEIT_IMAGE bash -c \
-    'source /opt/ros/jazzy/setup.bash; exec python3 -m tasks.skills.cli "$@"' skill "${@:2}"
+    'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim skill "$@"' skill "${@:2}"
 fi
 if [[ "$MODE" == planner ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY $MOVEIT_IMAGE bash -c \
-    'source /opt/ros/jazzy/setup.bash; exec python3 -m tasks.planner.run "$@"' planner "${@:2}"
+    'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
 fi
 if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-test || "$MODE" == skill-sim || "$MODE" == planner-test ]]; then
   set +e   # every step's status is collected below
@@ -348,7 +348,7 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-
   PERC=tc_perception_$TAG
   ALLOW='huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
   # GT-free loop code (tools/tests/check_no_gt.py): execution, skills, perception
-  GT_FILES=(execution/{table_clean_loop,pick_planner}.py tasks/skills/{__init__,registry,library,context,cli}.py
+  GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner}.py tasks/skills/{__init__,registry,library,context,cli}.py
     perception/{pose/grasp_pose,service/server,service/client,capture_io,segmentation/segmenter}.py)
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
   PARGS=(); for a in "${SEG_ARGS[@]}"; do [[ "$a" == --rm ]] || PARGS+=("$a"); done
@@ -369,26 +369,26 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-
     local out=$1
     timeout "${TC_TIMEOUT:-2400}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -e LOOP_ORDER -e LOOP_MAX_ATTEMPTS \
       -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX -e LOOP_SWING_DEG -e LOOP_SWING_CLEAR -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
-      "source /opt/ros/jazzy/setup.bash; python3 /demo/execution/table_clean_loop.py --out /demo/$out" > $out/loop.log 2>&1 || true
+      "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim loop --no-unpause --out /demo/$out" > $out/loop.log 2>&1 || true
   }
   skill_driver() {  # task S: one `skills.cli call` process per skill of SKILL_SEQ, then release the scorer
     local out=$1 k=0 name
     for name in ${SKILL_SEQ//,/ }; do
       k=$((k + 1))
       timeout "${SKILL_TIMEOUT:-1500}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX $MOVEIT_IMAGE bash -c \
-        "source /opt/ros/jazzy/setup.bash; python3 -m tasks.skills.cli call $name --no-unpause --out /demo/$out/skills \
+        "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim skill call $name --no-unpause --out /demo/$out/skills \
          --result /demo/$out/skill_${k}_$name.json" > $out/skill_${k}_$name.log 2>&1 || true
       docker rm -f tc_loop_$TAG >/dev/null 2>&1 || true
       tail -n 1 $out/skill_${k}_$name.log | cut -c1-400
     done
     timeout 300 docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX $MOVEIT_IMAGE bash -c \
-      "source /opt/ros/jazzy/setup.bash; python3 -m tasks.skills.cli end --no-unpause" > $out/skill_end.log 2>&1 || true
+      "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim skill end --no-unpause" > $out/skill_end.log 2>&1 || true
   }
   planner_driver() {  # task P: one planner process (one MoveIt, one bridge client) calls every skill, then LOOP_END
     local out=$1
     timeout "${PLANNER_TIMEOUT:-3600}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND \
       -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX $MOVEIT_IMAGE bash -c \
-      "source /opt/ros/jazzy/setup.bash; python3 -m tasks.planner.run --no-unpause --out /demo/$out/planner" > $out/planner.log 2>&1 || true
+      "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim planner --no-unpause --out /demo/$out/planner" > $out/planner.log 2>&1 || true
     tail -n 1 $out/planner.log | cut -c1-300
   }
   episode() {   # episode <out dir under the repo root> [jitter seed] [extra gen_piperx_rig args] [driver]

@@ -26,6 +26,7 @@ import time
 
 import numpy as np
 
+from simulation.backends import make as sim_backends
 from planning.piperx_moveit.api import PiperXMoveIt, flip, matrix_from_quat, tilted, top_down
 from planning.piperx_moveit.config import ARMS
 
@@ -105,11 +106,12 @@ def main():
     ap.add_argument("--video", default="", help="scene-camera MP4 path as seen by the gz container")
     args = ap.parse_args()
     t_wall = time.time()
-    rig = PiperXMoveIt(node_name="piperx_moveit_test")
+    _, sim = sim_backends(unpause=True)
+    rig = PiperXMoveIt(sim, node_name="piperx_moveit_test")
     if args.video:
-        rig.bridge.send({"cmd": "record", "start": True, "path": args.video})
+        sim.bridge.send({"cmd": "record", "start": True, "path": args.video})
     checks, metrics = [], {"moves": []}
-    st = rig.sim_state()
+    st = rig.state()
     checks.append(check("bridge: sim state received", st is not None, f"t={st['t']:.2f} s", "state"))
     lags = []
 
@@ -149,11 +151,11 @@ def main():
 
     # 3) rejections / avoidance
     rej = {}
-    tgt_before = np.array(rig.sim_state()["arms"]["left"]["target"])   # commanded joint target
+    tgt_before = np.array(rig.state()["arms"]["left"]["target"])   # commanded joint target
     _, info = rig.plan("left", top_down(0.30, 0.15, -0.03, 0.0))
     rej["inside_table"] = info
     checks.append(check("reject: goal 3 cm inside the table", not info["ok"], info["error"], "no plan"))
-    right_tcp = rig.sim_state()["arms"]["right"]["tcp"]
+    right_tcp = rig.state()["arms"]["right"]["tcp"]
     _, info = rig.plan("left", top_down(right_tcp[0], right_tcp[1], right_tcp[2], 0.0))
     rej["on_right_arm"] = info
     checks.append(check("reject: left goal at the right arm's TCP", not info["ok"], info["error"], "no plan"))
@@ -165,7 +167,7 @@ def main():
                         q_l is not None and q_r is not None and not info["ok"],
                         f"left alone {'ok' if q_l is not None else 'no IK'}, right alone "
                         f"{'ok' if q_r is not None else 'no IK'}, together: {info['error']}", "no plan"))
-    moved = float(np.max(np.abs(np.array(rig.sim_state()["arms"]["left"]["target"]) - tgt_before)))
+    moved = float(np.max(np.abs(np.array(rig.state()["arms"]["left"]["target"]) - tgt_before)))
     checks.append(check("rejected goals: nothing sent to the arm (joint target unchanged)", moved < 1e-6,
                         f"{moved:.1e} rad", "0"))
 
@@ -204,8 +206,8 @@ def main():
     ok_ik = rs.set_from_ik("left_arm", rig._pose_msg(top_down(0.30, 0.20, -0.06, 0.0)), "left_tcp", 0.1)
     rs.update()
     q_in = np.array(rs.get_joint_group_positions("left_arm"))
-    rig.send_joints_raw("left", q_in)
-    st = rig.bridge.wait_sim(3.0)
+    sim.send_joints_raw("left", q_in)
+    st = sim.bridge.wait_sim(3.0)
     s = st["arms"]["left"]
     jerr = float(np.max(np.abs(np.array(s["q"]) - q_in)))
     sp_err = float(np.max(np.abs(np.array(s["sp"]) - q_in)))
@@ -215,8 +217,8 @@ def main():
                         bool(ok_ik) and s["tcp"][2] > -0.02 and jerr > JOINT_TOL and sp_err < 1e-3,
                         f"TCP z {s['tcp'][2] * 100:.1f} cm (target -6.0), joint err {jerr:.3f} rad, "
                         f"setpoint reached target ({sp_err:.1e})", "TCP z > -2 cm, joint err > 0.05"))
-    rig.send_joints_raw("left", q_pre)
-    rig.bridge.wait_sim(2.0)
+    sim.send_joints_raw("left", q_pre)
+    sim.bridge.wait_sim(2.0)
     run("physics: back home", lambda: rig.plan_and_execute("left", "home"), {"left": "home"})
     metrics["physics"] = phys
     metrics["max_sp_lag_rad"] = max(lags) if lags else 0.0
@@ -224,8 +226,8 @@ def main():
                         metrics["max_sp_lag_rad"] > 1e-3, f"max {metrics['max_sp_lag_rad']:.4f} rad", "> 0.001 rad"))
 
     if args.video:
-        rig.bridge.send({"cmd": "record", "start": False, "path": args.video})
-        rig.bridge.wait_sim(1.0)
+        sim.bridge.send({"cmd": "record", "start": False, "path": args.video})
+        sim.bridge.wait_sim(1.0)
     moves = [m for m in metrics["moves"] if m.get("ok")]
     metrics["summary"] = {
         "moves": len(metrics["moves"]), "planned": len(moves),

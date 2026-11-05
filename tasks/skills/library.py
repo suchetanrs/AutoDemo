@@ -143,15 +143,15 @@ def _make_pick(obj, what, grasp):
 
 # ------------------------------------------------------------------ describe_scene
 def describe_scene(ctx):
-    from execution.table_clean_loop import OBJECTS as PICKABLE, capture_via, jsonable
+    from execution.table_clean_loop import OBJECTS as PICKABLE, jsonable
     from perception.service.client import perceive
     t0 = time.time()
-    b = ctx.bridge()
-    while b.wait()["t"] < 1.5:          # objects settle after the unpause
+    while ctx.robot.state()["t"] < 1.5:          # objects settle after the unpause
         time.sleep(0.05)
     d = ctx.call_dir("describe_scene")
     try:
-        cap, t_cap = capture_via(b, os.path.join(d, "cap"))
+        cap = ctx.camera.capture(os.path.join(d, "cap"))
+        t_cap = time.time() - t0
         t1 = time.time()
         perc = perceive(cap, cap)
     except Exception as e:  # noqa: BLE001

@@ -21,18 +21,17 @@ from planning.piperx_moveit.api import PiperXMoveIt, tilted, top_down
 from planning.piperx_moveit.config import ARMS, DESC, HOME
 
 
-class StaticBridge:
-    """Stands in for the sim: both arms at home, gripper closed."""
-    listeners = []
+class StaticRobot:
+    """Stands in for the robot (no sim): both arms at home, gripper closed."""
 
     def __init__(self):
-        self.state = {"t": 0.0, "arms": {a: {"q": list(HOME), "grip": 0.0, "fingers": [0.0, 0.0]} for a in ARMS}}
+        self.st = {"t": 0.0, "arms": {a: {"q": list(HOME), "grip": 0.0, "fingers": [0.0, 0.0]} for a in ARMS}}
 
-    def wait(self, *a, **k):
-        return self.state
+    def state(self, timeout=10.0):
+        return self.st
 
-    def send(self, msg):
-        pass
+    def wait(self, pred=lambda st: True, timeout=10.0):
+        return self.st
 
 
 ORIENTS = {
@@ -49,7 +48,7 @@ def main():
     ap.add_argument("--step", type=float, default=0.1)
     ap.add_argument("--arm", default="left", choices=["left", "right", "both"])
     args = ap.parse_args()
-    rig = PiperXMoveIt(node_name="piperx_reach", bridge=StaticBridge(), publish_joint_states=False, unpause=False)
+    rig = PiperXMoveIt(StaticRobot(), node_name="piperx_reach", publish_joint_states=False)
     xs = np.round(np.arange(0.15, 0.951, args.step), 3)
     wy = json.loads((DESC / "rig_geometry.json").read_text())["lightbox_inner"]["y"]
     ys = np.array([y for y in np.round(np.arange(-1.05, 1.051, args.step), 3) if wy[0] + 0.02 < y < wy[1] - 0.02])

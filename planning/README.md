@@ -24,15 +24,17 @@ sim (`../run.sh rig`) over a small UDP bridge.
                              # output/moveit_test/summary.{txt,json}; SIM_METRICS_DIR copies them;
                              # MOVEIT_VIDEO=1 also records output/moveit_test.mp4
 ./run.sh moveit-sim [gui]    # sim + bridge only (terminal 1), then
-./run.sh moveit-shell        # terminal 2: shell in the MoveIt image, cwd moveit/
+./run.sh moveit-shell        # terminal 2: shell in the MoveIt image, cwd = repo root (/demo)
 ```
 
-In the shell (or any script run in the image from `moveit/`):
+In the shell (or any script run in the image from the repo root; the robot is a RobotExecutor, execution/interfaces.py):
 
 ```python
 import math
-from piperx_moveit.api import PiperXMoveIt, top_down, tilted
-rig = PiperXMoveIt()                                   # unpauses the sim
+from planning.piperx_moveit.api import PiperXMoveIt, top_down, tilted
+from simulation.backends import make                   # sim backend (UDP bridge); real: real_rig.backends
+camera, robot = make(unpause=True)                     # unpauses the sim on first use
+rig = PiperXMoveIt(robot)
 r = rig.plan_and_execute("left", top_down(0.30, 0.10, 0.15, yaw=0.0))
 r["ok"], r["error"], r["final_joint_err"]
 rig.plan_and_execute("right", tilted(0.50, -0.50, 0.42, 45, -45))   # over the bin
