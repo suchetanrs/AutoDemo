@@ -45,12 +45,12 @@ def synthetic(fast=False):
     d = list(c); d[1] -= 0.08
     T = lambda lab, st, q0, q1, dur, **k: dict(dict(kind="traj", label=lab, stage=st, q_start=q0,
                                                     points=mj_pts(q0, q1, dur), goal_tol=0.03), **k)
-    steps = [T("home -> pre-grasp", "pre_grasp", a, b, 0.6 if fast else 3.0, rebase=True),
+    steps = [T("home -> pre-grasp", "pre_grasp", a, b, 0.6 if fast else 3.0),
              dict(kind="gripper", label="open", stage="open", width=0.07),
              T("approach", "grasp", b, c, 2.0),
              dict(kind="gripper", label="close", stage="close", width=0.0, expect_contact=True),
              dict(kind="check_grip", label="jaws on the bowl wall", stage="close", lo=0.002, hi=0.010, reason="empty_grasp"),
-             T("lift", "lift", c, d, 2.0, rebase=True, goal_tol=0.06),
+             T("lift", "lift", c, d, 2.0, goal_tol=0.06),
              dict(kind="check_grip", label="still holding", stage="lift", lo=0.002, hi=0.010, reason="empty_grasp"),
              dict(kind="gripper", label="dump", stage="dump", width=0.08),
              dict(kind="gripper", label="close", stage="close_after_dump", width=0.0),

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Laptop-side executor: plays a checked bowl -> tub sequence (sequence.py) on the real rig's RIGHT arm over DDS.
+"""Laptop-side executor: plays a checked sequence of trajectory / gripper / grip-check steps on the real rig's RIGHT arm
+over DDS (and backs real_rig/backends.RealRobot, one step at a time).
 DRY-RUN BY DEFAULT: everything except sending goals. --execute sends whole FollowJointTrajectory goals to
 /right/arm_controller/follow_joint_trajectory and GripperCommand goals to the gripper action; nothing else, ever.
 
   python3 executor.py SEQUENCE.json [--execute] [--result OUT.json] [--joint-states T] [--traj-action A]
                       [--gripper-action A] [--replay-joints JSON]   (dry-run only: joints from a file, rig not needed)
-Runs in a ROS 2 Jazzy container on the laptop (run_bowl_to_bin.py starts it; rr.ros_docker()).
+Runs in a ROS 2 Jazzy container on the laptop (rr.ros_docker()).
 
 Before each trajectory goal: joint feedback fresh (<= --stale), the current joints match the step's start within its
-tolerance (0.05 rad; 0.06 for the loaded steps), the (rebased) trajectory stays under --vmax (0.30 rad/s) on every joint
+tolerance (0.05 rad; 0.06 for the loaded steps; the trajectory is sent as planned: no re-timing, no start blending),
+the trajectory stays under --vmax (0.30 rad/s) on every joint
 and inside the URDF limits. While a goal runs: tracking error vs the planned trajectory <= --track-tol (0.15 rad), joint
 feedback never older than --stale, Ctrl-C / STOP file. After it: result SUCCEEDED and |q - goal| <= the step's goal
 tolerance within --settle s. Gripper checks: jaws on the wall after the close (1..10 mm), still holding after the lift,
@@ -93,20 +95,6 @@ def peak_speed(q_start, pts):
     return float(max(fd.max(), np.abs(np.array([p[2] for p in pts])).max()))
 
 
-def rebase(q_now, s):
-    """Start the trajectory at the CURRENT joints: the offset is blended out with a min-jerk decay over the step."""
-    d = q_now - np.asarray(s["q_start"], float)
-    T = s["points"][-1][0]
-    pts = []
-    for t, q, qd in s["points"]:
-        u = t / T
-        w = 1 - (10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5)
-        dw = -(30 * u ** 2 - 60 * u ** 3 + 30 * u ** 4) / T
-        pts.append([t, (np.asarray(q) + w * d).tolist(), (np.asarray(qd) + dw * d).tolist()])
-    pts[-1][2] = [0.0] * 6
-    return pts
-
-
 class Executor:
     def __init__(self, a, seq):
         self.a, self.seq = a, seq
@@ -120,14 +108,15 @@ class Executor:
         self.goals_sent = 0
 
     # ------------------------------------------------------------------ ROS
-    def start_ros(self):
+    def start_ros(self, domain=None):
         import rclpy
         from rclpy.callback_groups import ReentrantCallbackGroup
         from rclpy.executors import MultiThreadedExecutor
         from rclpy.qos import qos_profile_sensor_data
         from rclpy.signals import SignalHandlerOptions
         from sensor_msgs.msg import JointState
-        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)     # our SIGINT handler: the cancel must go out
+        kw = {} if domain is None else dict(domain_id=int(domain))
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO, **kw)   # our SIGINT handler: the cancel must go out
         self.node = rclpy.create_node(f"suchetan_r1_executor_{os.getpid()}")
         self.cbg = ReentrantCallbackGroup()
         self.node.create_subscription(JointState, self.a.joint_states, lambda m: self.feed.update(list(m.name), list(m.position)),
@@ -255,8 +244,8 @@ class Executor:
     def traj(self, s, i):
         q_now, _ = self.q_fresh()
         self.check_start(s, q_now)
-        pts = rebase(q_now, s) if s.get("rebase") else s["points"]
-        q0 = q_now if s.get("rebase") else np.asarray(s["q_start"])
+        pts = s["points"]
+        q0 = np.asarray(s["q_start"])
         v = peak_speed(q0, pts)
         Q = np.array([p[1] for p in pts])
         if v > self.a.vmax + 1e-9:
@@ -450,7 +439,7 @@ class Executor:
               "  [dry-run: not sent]")
 
 
-def main(argv=None):
+def parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sequence")
     ap.add_argument("--execute", action="store_true", help="really send goals (default: dry-run)")
@@ -468,6 +457,11 @@ def main(argv=None):
     ap.add_argument("--grip-timeout", type=float, default=8.0)
     ap.add_argument("--discovery-s", type=float, default=8.0)
     ap.add_argument("--stop-file", default="")
+    return ap
+
+
+def main(argv=None):
+    ap = parser()
     a = ap.parse_args(argv)
     if a.execute and a.replay_joints:
         ap.error("--replay-joints is dry-run only")

@@ -1,8 +1,7 @@
-"""Shared settings and docker helpers for the laptop-driven real-rig pipeline (R1: pink bowl -> tub, right arm).
+"""Shared settings and docker helpers of the real-rig backends (real_rig/backends.py; right arm commanded only).
 
 Everything runs on the LAPTOP. ROS 2 talks to the rig over DDS on the LAN (CycloneDDS, cyclone_lan.xml) from a throwaway
-Jazzy container; perception runs in autodemo-perception:latest (GPU, --net none), the MoveIt checks in
-piperx-moveit-jazzy:latest (--net none); the planning maths (numpy IK) runs on the host python3.
+Jazzy container (ROS_IMAGE).
 
 Domain: 27 (R1b run 1, 2026-11-05: the FOLLOWER_ONLY stack publishes /right/joint_states and the arm actions only on 27,
 77 is empty; user decision "domain is 27, not 77"). Still a setting (--domain / R1_ROS_DOMAIN_ID); link_check.py probes
@@ -15,11 +14,10 @@ Joint states (executor) and trajectory / gripper goals always go laptop <-> rig 
 """
 import os
 import subprocess
-import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEMO = os.path.abspath(os.path.join(HERE, ".."))                      # gz_mujoco_demo/
-DEFAULT_DATA = os.environ.get("REAL_RIG_DATA", os.path.join(DEMO, "output", "real_rig_r1"))
+ROOT = os.path.abspath(os.path.join(HERE, ".."))                      # repo root
+DEFAULT_DATA = os.environ.get("REAL_RIG_DATA", os.path.join(ROOT, "output", "real_rig"))
 
 DOMAIN = int(os.environ.get("R1_ROS_DOMAIN_ID", "27"))
 OTHER_DOMAINS = (27, 77)
@@ -40,11 +38,10 @@ TRAJ_ACTION = "/right/arm_controller/follow_joint_trajectory"
 GRIPPER_ACTION = "/right/arm_controller/gripper_cmd"
 CAM = "cam_335lg"
 
-# Safety numbers (user decisions 2026-11-05)
-VMAX = 0.30                 # rad/s, every joint, every trajectory
-LIMIT_MARGIN = 0.10         # rad from every URDF joint limit (J4 roll-back lift keeps it)
+# Scene camera extrinsic override (R1: fitted to the table per run starting from these; AprilTag calibration later)
 CAM_PITCH, CAM_ROLL = 50.8, 0.3
-CAM_OFFSET = [0.02, -0.02, -0.0025]  # scene cloud minus right-arm FK at the wrist (fk_grid.py, 2026-11-04)
+# scene cloud minus right-arm FK at the wrist (fk_grid.py, 2026-11-04); R1's planner subtracted it, RealCamera does not
+CAM_OFFSET = [0.02, -0.02, -0.0025]
 
 
 class Refuse(Exception):
@@ -80,13 +77,3 @@ def ros_docker(name, work, cmd, domain=None, interactive=False, extra=()):
             + (["-i"] if interactive else []) + list(extra)
             + [ROS_IMAGE, "bash", "-c", f"source /opt/ros/jazzy/setup.bash; exec {cmd}"])
 
-
-def host_py(script, *args, log=None, timeout=3600, env_extra=None):
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", **(env_extra or {}))
-    print(f"  $ python3 {script} {' '.join(map(str, args))}"[:240], flush=True)
-    r = subprocess.run([sys.executable, os.path.join(HERE, script)] + [str(a) for a in args], env=env, timeout=timeout,
-                       text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if log:
-        with open(log, "w") as f:
-            f.write(r.stdout)
-    return r.returncode, r.stdout

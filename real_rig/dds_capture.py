@@ -3,7 +3,7 @@
 grab.py of suchetan/real_rig_pipeline). Subscriptions only: no publishers, services, parameters or actions.
 
 Runs in a ROS 2 Jazzy container on the laptop (host network, CycloneDDS, the rig's ROS_DOMAIN_ID, a Cyclone config that
-names the LAN interface and the rig as a unicast peer: real_rig/cyclone_lan.xml); run_bowl_to_bin.py starts it.
+names the LAN interface and the rig as a unicast peer: real_rig/cyclone_lan.xml); RealCamera (real_rig/backends.py) starts it.
 
   python3 dds_capture.py OUT_DIR [--n 3] [--period 1.0] [--cams cam_335lg] [--wait 20]
 Per capture OUT_DIR/capN/: <cam>_color.jpg (CompressedImage bytes as sent), <cam>_depth.rvl (compressedDepth, RVL,

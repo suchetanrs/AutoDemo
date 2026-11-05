@@ -2,7 +2,7 @@
 """Raw rig grab (dds_capture.py) -> T5/T6 capture dirs: <cap>/<cam>/{color.png, depth.npy, depth_vis.png,
 camera_info.json}, <cap>/meta.json.
 
-Camera poses: rig URDF FK (gz_mujoco_demo/scripts/piperx_kin.py) at the recorded joint states, then
+Camera poses: rig URDF FK (planning/piperx_kin.py) at the recorded joint states, then
 <cam>_depth -> <cam>_color from the driver's /tf_static. camera_info.json gets the real K (colour and
 depth), the distortion, and T_color_depth (maps depth-frame points into the colour optical frame).
 
@@ -20,8 +20,8 @@ import sys
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
-from piperx_kin import Rig, ARM_JOINTS  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from planning.piperx_kin import Rig, ARM_JOINTS  # noqa: E402
 
 R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
 # camera_hal publishes the raw device unit (no scale in the message): 335Lg 1 mm, 305g 0.1 mm
