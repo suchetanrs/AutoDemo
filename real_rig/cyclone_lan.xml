@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Laptop <-> rig DDS over the shared LAN (192.168.20.0/24). The rig's Cyclone uses its default single interface
+     (enp7s0), so discovery works only on the LAN, not over Tailscale (link test 2026-11-05). R1_IFACE = the laptop's LAN
+     interface (wlp63s0 Wi-Fi; Ethernet when plugged), R1_PEER = the rig's LAN address (unicast peer next to multicast). -->
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain Id="any">
+    <General><Interfaces><NetworkInterface name="${R1_IFACE:-wlp63s0}"/></Interfaces></General>
+    <Discovery>
+      <Peers><Peer address="${R1_PEER:-192.168.20.59}"/></Peers>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>40</MaxAutoParticipantIndex>
+    </Discovery>
+  </Domain>
+</CycloneDDS>
