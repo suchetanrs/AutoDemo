@@ -79,7 +79,7 @@ Time parameterisation: TOTG (OMPL) / Pilz, scaled per motion `kind` by the profi
 |---|---|---|
 | joint-limit margin (MoveIt position bounds = URDF limits shrunk) | 0.10 rad | 0.10 rad |
 | joint velocity cap (joint_limits max_velocity) | 1.0 rad/s | 0.30 rad/s (user cap; the executor refuses faster) |
-| scaling transit / carry / approach / lift / retreat (velocity) | 0.8 / 0.35 / 0.16 / 0.2 / 0.4 | 0.95 / 0.95 / 0.16 / 0.2 / 0.4 |
+| scaling transit / carry / approach / lift / retreat (velocity) | 0.8 / 0.35 (accel 0.12) / 0.16 / 0.2 / 0.4 | 0.95 / 0.95 / 0.16 / 0.2 / 0.4 |
 
 The margin is a MoveIt joint-limit setting (`has_position_limits` overrides in `robot_description_planning`, built by
 `config.planning_limits`), so IK, goal sampling, OMPL and Pilz never get closer than 0.10 rad to a URDF limit. The

@@ -118,6 +118,7 @@ class Loop:
         self.geo = pp.TaskGeometry()
         self.trace = []
         self.scene_ids = []
+        self.dropped = []           # xy where this process released objects into the tub (drop candidates spread)
 
     # ------------------------------------------------------------ io
     def say(self, text):
@@ -242,8 +243,8 @@ class Loop:
                 T_g = self.T(q_g)
                 T_to = np.linalg.inv(T_g) @ T_obj                  # object in the TCP frame (rigid carry)
                 rig.set_state(None, {ARM: q_g})
-                rig.attach(obj, ARM)
-                rests_on = [n for n in self.scene_ids if n not in ("bin", obj)]
+                rig.attach(obj, ARM, meshes=[(V, F, pose7(Ts)) for Ts in g.swings(T_to) for V, F in g.models[obj].meshes])
+                rests_on = [n for n in self.scene_ids if n not in ("bin", obj)] + list(STATIC_LINKS)
                 rig.allow(obj, rests_on)                           # it rests on the table (or plate) until lifted
                 try:
                     res = self._plan_carry(obj, T_g, T_to, T_bin, q_g, min(t_grasp, t_end), why, twin, rests_on)
@@ -279,7 +280,7 @@ class Loop:
         rig.allow("table", rig.hand_links(ARM)[:2], False)
         q_l = rig.end_q(lift[0], ARM)
         n_drop = n_carry = 0
-        for T_d0 in g.drop_candidates(obj, T_g, T_to, T_bin):
+        for T_d0 in g.drop_candidates(obj, T_g, T_to, T_bin, avoid=self.dropped):
             if time.time() > t_end or n_carry >= CARRY_TRIES:
                 break
             for T_d in (T_d0, pp.flip(T_d0)):
@@ -293,7 +294,7 @@ class Loop:
                 n_carry += 1
                 carry = rig.plan(ARM, joints=q_d, kind="carry", start="scene", planning_time=SEARCH_PLAN_S)
                 if carry[0] is not None:
-                    return dict(lift=lift, carry=carry, T_d=self.T(q_d), lift_key=key,
+                    return dict(lift=lift, carry=carry, T_d=self.T(q_d), lift_key=key, drop_xy=g.drop_xy(obj, T_d, T_to),
                                 drop_stats=dict(ik_ok=n_drop, carries_tried=n_carry))
                 break
         why.append(f"no carry{twin} ({n_drop} drop poses with IK, {n_carry} OMPL carries failed)")
@@ -365,6 +366,7 @@ class Loop:
             self.go_home(moves, obj)
             return "dropped during carry"
         self.grip(0.07, settle=1.0)            # let it fall before the hand moves
+        self.dropped.append(p["drop_xy"])
         self.rig.remove_object(obj)            # released: in the tub now, not part of the scene any more
         # Pilz LIN back along the approach, else straight up; if neither line is feasible, OMPL home goes from here
         T_now = self.T(self.q())

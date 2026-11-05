@@ -252,14 +252,28 @@ class PiperXMoveIt:
     def hand_links(arm):
         return [f"{arm}_{l}" for l in ("gripper_link1", "gripper_link2", "gripper_base", "tcp")]
 
-    def attach(self, name, arm, touch_links=None):
-        """Attach the world object `name` to <arm>_tcp where it is now (touch_links default: the hand)."""
+    def attach(self, name, arm, touch_links=None, meshes=None):
+        """Attach the world object `name` to <arm>_tcp where it is now (touch_links default: the hand). meshes:
+        [(V, F, pose in the TCP frame)] instead: the world object is removed and this geometry attached under its name
+        (e.g. the object in every pose it may swing to in the jaws)."""
+        from geometry_msgs.msg import Point
         from moveit_msgs.msg import AttachedCollisionObject, CollisionObject
+        from shape_msgs.msg import Mesh, MeshTriangle
         aco = AttachedCollisionObject()
         aco.link_name = f"{arm}_tcp"
         aco.touch_links = touch_links or self.hand_links(arm)
         aco.object.id, aco.object.operation = name, CollisionObject.ADD
         aco.object.header.frame_id = "world"
+        if meshes is not None:
+            self.remove_object(name)
+            aco.object.header.frame_id = f"{arm}_tcp"
+            aco.object.pose = self._pose_msg((0, 0, 0, 1, 0, 0, 0))
+            for V, F, pose in meshes:
+                m = Mesh()
+                m.vertices = [Point(x=float(a), y=float(b), z=float(c)) for a, b, c in V]
+                m.triangles = [MeshTriangle(vertex_indices=[int(i) for i in f]) for f in F]
+                aco.object.meshes.append(m)
+                aco.object.mesh_poses.append(self._pose_msg(pose))
         with self.psm.read_write() as sc:
             sc.process_attached_collision_object(aco)
 

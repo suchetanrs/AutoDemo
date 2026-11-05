@@ -10,7 +10,7 @@ sim:
   max_joint_velocity: 1.0
   scaling:
     transit: [0.8, 0.8]
-    carry: [0.35, 0.35]
+    carry: [0.35, 0.12]           # accel 0.24 rad/s2 = the old stretched carries (a faster stop dropped the plate)
     approach: [0.16, 0.3]
     lift: [0.2, 0.3]
     retreat: [0.4, 0.5]

@@ -36,6 +36,10 @@ RETREAT = 0.06                  # after the release: back along the approach [m]
 # lifts after the grasp (Pilz LIN with the object attached): straight up, then up + away from the tub (an object
 # right beside the tub, task 7b)
 LIFTS = ((0.10, 0.0), (0.06, 0.0), (0.06, 0.05))
+# drop heights of the object's lowest point vs the rim [m] (negative: lowered into the tub, MoveIt checks the walls)
+DROP_UP = (-0.08, -0.04, 0.03, 0.05)
+SWING_DEG = 12.0                # the carried object's collision geometry covers this swing in the jaws
+DROP_SPREAD = 0.12              # m between the centres of objects dropped one after the other
 LIGHTBOX = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}   # inner faces (generated)
 TABLE_Z = pk.GEOMETRY["bowl_table_z"]       # lightbox floor top
 
@@ -201,12 +205,34 @@ class TaskGeometry:
         R = pk.axis_angle(axis / s, math.atan2(s, z @ z_new))[:3, :3] @ T[:3, :3]
         return pose_matrix(T[:3, 3], R)
 
-    def drop_candidates(self, name, T_g, T_to, T_bin):
+    def drop_candidates(self, name, T_g, T_to, T_bin, avoid=()):
         """TCP drop poses, best first: the real rig's carry poses (tilt about the TCP y axis, approach heading -15..-60
-        deg, nearest the shoulder first: since task M the tub is reachable only ~20-35 deg below horizontal), then
-        task 4's tilted poses over the opening. Each keeps the carried object over the opening, 3+ cm above the rim."""
-        return [T for _, T in sorted(self._rig_style(name, T_g, T_to, T_bin) + self._tilted(name, T_g, T_to, T_bin),
-                                     key=lambda c: c[0])]
+        deg; the object lowered up to 8 cm into the tub or held 3-5 cm above the rim, lower and nearer the shoulder
+        first: since task M the tub is reachable only ~20-35 deg below horizontal), then task 4's tilted poses over the
+        opening. The carried object stays inside the opening's footprint. avoid: xy of objects dropped before: poses
+        that would put this one within DROP_SPREAD of them come later (an object landing on another jacked the tub)."""
+        def penalty(T):
+            c = self.models[name].world_pts(T @ T_to).mean(axis=0)[:2]
+            return 1.0 if any(np.hypot(*(c - np.asarray(a))) < DROP_SPREAD for a in avoid) else 0.0
+        cands = self._rig_style(name, T_g, T_to, T_bin) + self._tilted(name, T_g, T_to, T_bin)
+        return [T for _, T in sorted(((sc + penalty(T), T) for sc, T in cands), key=lambda c: c[0])]
+
+    @staticmethod
+    def swings(T_to):
+        """Object-in-TCP poses over a turn of -SWING_DEG..+SWING_DEG about the jaw (x) axis through the fingertips: a
+        pinched object hinges there (task 7: a centre-held plate swung ~20 deg and hit the tub rim)."""
+        out = []
+        for a in (-SWING_DEG, 0.0, SWING_DEG):
+            c, s_ = math.cos(math.radians(a)), math.sin(math.radians(a))
+            R = np.eye(4)
+            R[1:3, 1:3] = [[c, -s_], [s_, c]]
+            P = np.eye(4)
+            P[2, 3] = TIP
+            out.append(P @ R @ np.linalg.inv(P) @ T_to)
+        return out
+
+    def drop_xy(self, name, T_d, T_to):
+        return self.models[name].world_pts(T_d @ T_to).mean(axis=0)[:2]
 
     def _tilted(self, name, T_g, T_to, T_bin):
         mdl = self.models[name]
@@ -258,9 +284,9 @@ class TaskGeometry:
                     continue
                 Q = mdl.world_pts(pose_matrix(np.zeros(3), R) @ T_to)      # object, TCP at the origin
                 c = Q.mean(axis=0)
-                for up, dx, dy in itertools.product((0.03, 0.05), (0.0, -0.04, -0.08, -0.12), (0.0, 0.02, 0.04, 0.06)):
+                for up, dx, dy in itertools.product(DROP_UP, (0.0, -0.04, -0.08, -0.12), (0.0, 0.02, 0.04, 0.06)):
                     T = pose_matrix(np.array([cx + dx - c[0], cy + dy - c[1], rim_z + up - Q[:, 2].min()]), R)
                     if not self.over_opening(Q + T[:3, 3], T_bin).all():
                         continue
-                    out.append((float(np.linalg.norm(T[:3, 3] - self.shoulder)) + 0.001 * phi - 100.0, T))
+                    out.append((float(np.linalg.norm(T[:3, 3] - self.shoulder)) + 0.001 * phi + 0.5 * up - 100.0, T))
         return out
