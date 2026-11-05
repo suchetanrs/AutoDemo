@@ -1,16 +1,12 @@
 """MoveIt 2 configuration for the bimanual PiperX rig, built in Python (no ament package).
 
-Source of truth: ../robot_description/urdf/bimanual_rig.urdf (the rig's calibrated
-URDF, also used to generate the Gazebo world) + ../config/ (SRDF, kinematics, limits,
-planners). robot_urdf() rewrites it for MoveIt:
-  - package://tf_publisher/ mesh URIs -> file:// paths into robot_description/ (no ament
-    package needed);
-  - adds the bench (the arm table the arms stand on: robot_description/rig_geometry.json, as in the
-    sim world, not in the rig URDF) as a fixed "bench" link, so plans avoid it like in the sim;
-  - pads the lightbox walls/back/roof inward by WALL_PAD (the sim collides convex
-    hulls, which are a bit fatter than the meshes MoveIt checks). Floor unpadded so
-    grasps near the table stay possible.
-moveit_config() returns the parameter dict for moveit.planning.MoveItPy.
+Source of truth: ../robot_description/urdf/bimanual_rig.urdf (the rig's calibrated URDF, also used to generate the
+Gazebo world) + ../config/ (SRDF, kinematics, limits, planners, profiles). robot_urdf() rewrites it for MoveIt:
+  - package://tf_publisher/ mesh URIs -> file:// paths into robot_description/ (no ament package needed);
+  - adds the bench (the arm table the arms stand on: robot_description/rig_geometry.json, not in the rig URDF) as a
+    fixed "bench" link.
+moveit_config(profile) returns the parameter dict for moveit.planning.MoveItPy: the profile (config/profiles.yaml)
+sets the joint-limit margin (narrowed position bounds) and the joint velocity cap.
 """
 import json
 import os
@@ -28,28 +24,23 @@ SRDF = CONFIG / "piperx_rig.srdf"
 ARMS = ("left", "right")
 ARM_JOINTS = [f"joint{i}" for i in range(1, 7)]
 HOME = [-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405]   # arms_ll.yaml
-WALL_PAD = 0.01
-# bench (arm table) under the arms: the same box as simulation/rig/gen_piperx_rig.py (world frame, generated)
 BENCH = {k: tuple(v) for k, v in json.loads((DESC / "rig_geometry.json").read_text())["bench"].items() if k != "note"}
+PROFILES = yaml.safe_load((CONFIG / "profiles.yaml").read_text())
+# links padded 0 instead of default_robot_padding: the fingers touch what they grasp right above the table, and the
+# lightbox (a robot link here) is the table under them
+UNPADDED_LINKS = ["lightbox"] + [f"{a}_{l}" for a in ARMS for l in ("gripper_link1", "gripper_link2")]
 
 
-def robot_urdf(urdf=URDF, wall_pad=WALL_PAD):
+def profile_name(profile=None):
+    return profile or os.environ.get("PIPERX_PROFILE", "sim")
+
+
+def robot_urdf(urdf=URDF):
     root = ET.parse(urdf).getroot()
     for m in root.iter("mesh"):
         fn = m.get("filename", "")
         if fn.startswith("package://tf_publisher/"):
             m.set("filename", "file://" + str(DESC / fn[len("package://tf_publisher/"):]))
-    for link in root.findall("link"):
-        if link.get("name") != "lightbox":
-            continue
-        for k, col in enumerate(link.findall("collision")):
-            if k == 0:          # floor
-                continue
-            box = col.find("geometry/box")
-            size = [float(v) for v in box.get("size").split()]
-            i = size.index(min(size))
-            size[i] += 2 * wall_pad
-            box.set("size", " ".join(f"{v:g}" for v in size))
     bench = ET.SubElement(root, "link", name="bench")
     for tag in ("visual", "collision"):
         el = ET.SubElement(bench, tag)
@@ -63,6 +54,16 @@ def robot_urdf(urdf=URDF, wall_pad=WALL_PAD):
     return ET.tostring(root, encoding="unicode")
 
 
+def urdf_limits(urdf=URDF):
+    """{joint: (lower, upper)} of the arm joints."""
+    out = {}
+    for j in ET.parse(urdf).getroot().findall("joint"):
+        lim = j.find("limit")
+        if lim is not None and any(j.get("name") == f"{a}_{n}" for a in ARMS for n in ARM_JOINTS):
+            out[j.get("name")] = (float(lim.get("lower")), float(lim.get("upper")))
+    return out
+
+
 def _yaml(name):
     with open(CONFIG / name) as f:
         return yaml.safe_load(f)
@@ -74,17 +75,34 @@ def write_urdf(path):
     return path
 
 
-def moveit_config(srdf=SRDF):
-    ompl = _yaml("ompl_planning.yaml")
-    pilz = _yaml("pilz_planning.yaml")
+def planning_limits(profile=None):
+    """robot_description_planning: joint_limits.yaml + Pilz Cartesian limits, with the profile's position margin and
+    velocity cap on every arm joint, and the per-link padding."""
+    prof = PROFILES[profile_name(profile)]
+    lim = _yaml("joint_limits.yaml")
+    m = float(prof["joint_limit_margin"])
+    for name, (lo, hi) in urdf_limits().items():
+        jl = lim["joint_limits"][name]
+        jl.update(has_position_limits=True, min_position=lo + m, max_position=hi - m,
+                  max_velocity=min(float(jl["max_velocity"]), float(prof["max_joint_velocity"])))
+    lim["default_robot_link_padding"] = {link: 0.0 for link in UNPADDED_LINKS}
+    return {**lim, **_yaml("pilz_cartesian_limits.yaml")}
+
+
+def moveit_config(srdf=SRDF, profile=None):
+    kin = _yaml("kinematics.yaml")
+    if os.environ.get("PIPERX_IK") == "kdl":
+        kin = {g: {"kinematics_solver": "kdl_kinematics_plugin/KDLKinematicsPlugin",
+                   "kinematics_solver_search_resolution": 0.005,
+                   "kinematics_solver_timeout": kin[g]["kinematics_solver_timeout"]} for g in kin}
     cfg = {
         "robot_description": robot_urdf(),
         "robot_description_semantic": pathlib.Path(srdf).read_text(),
-        "robot_description_kinematics": _yaml("kinematics.yaml"),
-        "robot_description_planning": {**_yaml("joint_limits.yaml"), **_yaml("pilz_cartesian_limits.yaml")},
+        "robot_description_kinematics": kin,
+        "robot_description_planning": planning_limits(profile),
         "planning_pipelines": {"pipeline_names": ["ompl", "pilz_industrial_motion_planner"]},
-        "ompl": ompl,
-        "pilz_industrial_motion_planner": pilz,
+        "ompl": _yaml("ompl_planning.yaml"),
+        "pilz_industrial_motion_planner": _yaml("pilz_planning.yaml"),
         "use_sim_time": False,
     }
     cfg.update(_yaml("moveit_py.yaml"))

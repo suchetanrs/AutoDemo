@@ -51,7 +51,7 @@ reproject with both K's.
 
 Task 7 (closed loop): `POST /perceive` / `client.perceive(capture_dir, out_dir)` (service started from the grasp image,
 `autodemo-perception-grasp`, by `./run.sh table-clean*`) = segment every camera into `<out>/masks/`, then
-`grasp_pose.estimate_all` (poses, grasps, bin drop point; no IK check) and `in_bin` per plate/bowl (median of the
+`grasp_pose.estimate_all` (poses, grasps, bin drop point) and `in_bin` per plate/bowl (median of the
 fused cloud inside the estimated bin footprint: already cleared). Writes `<out>/perception.json` + renders.
 
 ## Test
@@ -81,25 +81,25 @@ Method (model-free + known-mesh registration):
    3-compartment plate is asymmetric; the dividers make the right flip fit best), bin yaw0 / +90, bowl yaw
    fixed (symmetric). Best = lowest truncated mean residual.
 4. Grasps = task 4's grasp definitions in the object frame (`object_grasps`, identical to
-   `table_clean_gt.Planner.rim_grasps`) moved by the estimated pose, in task 4's order: plate = vertical pinch
+   `execution/pick_planner.TaskGeometry.grasps`) moved by the estimated pose, in task 4's order: plate = vertical pinch
    of the long divider 2 cm beside the T-junction (then the other divider offsets, then rim grasps); bowl =
    front wall (facing world -x) 4 cm below the lip, hand along the 25-deg wall (then +-15/30 deg around the
    rim). Bin: drop point = opening centre at rim height, plus the bin pose (opening `inner_top`).
-5. Each grasp is checked for IK (+ 8 cm pre-grasp) with `planning/piperx_ik.py` (right arm, no collisions);
-   `grasp` = the first reachable candidate.
+5. `grasp` = the first candidate. Perception does no reachability check: execution/ checks every candidate with
+   MoveIt (IK, collisions, paths).
 
 ```python
 from perception.pose.grasp_pose import estimate, estimate_all
 r = estimate(capture_dir, "plate", masks=masks_dir)   # masks: dir <cam>/<obj>_mask.png or {cam: {obj: mask}}
 r["grasp"]["T"]          # 4x4 TCP pose (world, <arm>_tcp convention: z approach, x closing); 180 deg about z = same grasp
-r["grasp"]["label"], r["grasp"]["reachable"], r["grasp"]["q"]   # task 4 label, IK result (right arm)
+r["grasp"]["label"]      # task 4 label
 r["grasps"]              # all candidates, task 4 order;  r["T_obj"] object pose (bottom-centre frame, as perception/object_models/)
 r["confidence"]          # 0..1 (fit inliers within 5 mm, cloud size, plate flip margin); r["ok"], r["error"]
 estimate(capture_dir, "bin", masks=masks_dir)["drop_point"]   # [x, y, z]; r["T_obj"] for drop planning
 res, scene = estimate_all(capture_dir, masks_dir)              # all three, one cloud pass
 ```
-The bin's `T_obj` / the plate's and bowl's `T_obj` can replace the sim poses in task 4's planner
-(`table_clean_gt.Planner`), which is how task 7 can reuse the scripted executor.
+The objects' and the bin's `T_obj` are what task 7 (execution/table_clean_loop.py) plans with: planning-scene
+meshes for MoveIt and the grasp / drop candidates of execution/pick_planner.py.
 
 CLI: `./run.sh grasp-estimate CAPTURE [OUT]` (paths under the repo root; segments first, or reuses
 `GRASP_MASKS=dir`) -> `OUT/grasps.json`, `OUT/<cam>_grasp.png` (mesh + grasp drawn into each view),

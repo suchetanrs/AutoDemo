@@ -332,26 +332,26 @@ if [[ "$MODE" == table-clean || "$MODE" == table-clean-test || "$MODE" == skill-
   loop_driver() {   # the task 7 loop: MoveIt image, talks only to the bridge (UDP) and the perception service (HTTP)
     local out=$1
     timeout "${TC_TIMEOUT:-2400}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -e LOOP_ORDER -e LOOP_MAX_ATTEMPTS \
-      -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX -e LOOP_SWING_DEG -e LOOP_SWING_CLEAR -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
+      -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
       "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim loop --no-unpause --out /demo/$out" > $out/loop.log 2>&1 || true
   }
   skill_driver() {  # task S: one `skills.cli call` process per skill of SKILL_SEQ, then release the scorer
     local out=$1 k=0 name
     for name in ${SKILL_SEQ//,/ }; do
       k=$((k + 1))
-      timeout "${SKILL_TIMEOUT:-1500}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX $MOVEIT_IMAGE bash -c \
+      timeout "${SKILL_TIMEOUT:-1500}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
         "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim skill call $name --no-unpause --out /demo/$out/skills \
          --result /demo/$out/skill_${k}_$name.json" > $out/skill_${k}_$name.log 2>&1 || true
       docker rm -f tc_loop_$TAG >/dev/null 2>&1 || true
       tail -n 1 $out/skill_${k}_$name.log | cut -c1-400
     done
-    timeout 300 docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX $MOVEIT_IMAGE bash -c \
+    timeout 300 docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_ARGS -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
       "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim skill end --no-unpause" > $out/skill_end.log 2>&1 || true
   }
   planner_driver() {  # task P: one planner process (one MoveIt, one bridge client) calls every skill, then LOOP_END
     local out=$1
     timeout "${PLANNER_TIMEOUT:-3600}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND \
-      -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e LOOP_CARRY_SLOW -e LOOP_CARRY_VMAX $MOVEIT_IMAGE bash -c \
+      -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
       "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim planner --no-unpause --out /demo/$out/planner" > $out/planner.log 2>&1 || true
     tail -n 1 $out/planner.log | cut -c1-300
   }

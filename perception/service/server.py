@@ -47,7 +47,7 @@ def perceive(req):
     masks = os.path.join(out, "masks")
     seg = segment_capture(SEG, cap, masks, req.get("prompts"), req.get("cams"))
     t1 = time.time()
-    res, sc = estimate_all(cap, masks, check_reach=False)
+    res, sc = estimate_all(cap, masks)
     for obj in PICKABLE:
         res[obj]["in_bin"] = in_bin(sc, res, obj)
     rel = relations(sc, res)          # task S: e.g. cup on_top_of plate

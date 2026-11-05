@@ -5,7 +5,7 @@
   python3 -m tools.entry [--backend sim|real] planner [--backend mock|claude] [--out DIR] ...    (tasks/planner/run.py)
 
 --backend (before the command; default $AUTODEMO_BACKEND or sim): sim = simulation/backends.py (UDP bridge to the
-gz sim), real = real_rig/backends.py (DDS to the rig). --no-unpause anywhere: another process unpauses the sim world
+gz sim), real = real_rig/backends.py (DDS to the rig); it also picks the MoveIt motion profile ($PIPERX_PROFILE). --no-unpause anywhere: another process unpauses the sim world
 (sim_test.py starts the MP4 first). perception/, planning/, execution/ and tasks/ never import a backend themselves.
 """
 import os
@@ -31,6 +31,7 @@ def main(argv):
         print(__doc__)
         return 2
     cmd, rest = argv[0], argv[1:]
+    os.environ.setdefault("PIPERX_PROFILE", backend)        # MoveIt motion profile (planning/config/profiles.yaml)
     camera, robot = backends(backend, unpause="--no-unpause" not in rest)
     if cmd == "loop":
         from execution.table_clean_loop import main as run

@@ -35,16 +35,24 @@ class BridgeClient:
 
     def _loop(self):
         while True:
-            data, _ = self.rx.recvfrom(1 << 17)
-            st = json.loads(data)
-            with self.cv:
-                self.state, self.n = st, self.n + 1
-                self.cv.notify_all()
-            for cb in list(self.listeners):
+            # a backlog (this thread starved while MoveIt planned with the GIL held) is drained first and only its
+            # newest state is published: waiters never see seconds-old states as new ones
+            batch = [self.rx.recvfrom(1 << 17)[0]]
+            while True:
                 try:
-                    cb(st)
-                except Exception as e:  # a bad listener must not stop the state stream
-                    print(f"[bridge client] listener error: {e}", flush=True)
+                    batch.append(self.rx.recvfrom(1 << 17, socket.MSG_DONTWAIT)[0])
+                except BlockingIOError:
+                    break
+            sts = [json.loads(d) for d in batch]
+            for st in sts:
+                for cb in list(self.listeners):
+                    try:
+                        cb(st)
+                    except Exception as e:  # a bad listener must not stop the state stream
+                        print(f"[bridge client] listener error: {e}", flush=True)
+            with self.cv:
+                self.state, self.n = sts[-1], self.n + 1
+                self.cv.notify_all()
 
     def send(self, msg):
         data = json.dumps(msg, separators=(",", ":")).encode()
@@ -148,14 +156,14 @@ class SimRobot(RobotExecutor):
         except Exception:  # noqa: BLE001 - status lines are best effort
             pass
 
-    def gripper(self, arm, width):
-        self.bridge.send({"cmd": "grip", "arm": arm, "w": float(width)})
+    def gripper(self, arm, width, speed=None):
+        self.bridge.send({"cmd": "grip", "arm": arm, "w": float(width), **({"v": float(speed)} if speed else {})})
 
     def send_joints_raw(self, arm, q):
         """Sim only (T3 physics-contact test): joint target straight to the controller, no planning / checks."""
         self.bridge.send({"cmd": "joint", "arm": arm, "q": list(map(float, q))})
 
-    def execute(self, names, t, q, settle_tol=0.01, settle_timeout=3.0, record=False):
+    def execute(self, names, t, q, qd=None, settle_tol=0.01, settle_timeout=3.0, record=False):
         ts, qs = np.asarray(t, float), np.asarray(q, float)
         arms = {}
         for a in ARMS:

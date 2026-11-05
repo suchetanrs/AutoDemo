@@ -144,13 +144,15 @@ class RealRobot(RobotExecutor):
         pass
 
     # ------------------------------------------------------------------ motion
-    def execute(self, names, t, q, settle_tol=0.01, settle_timeout=3.0, record=False):
+    def execute(self, names, t, q, qd=None, settle_tol=0.01, settle_timeout=3.0, record=False):
         names = list(names)
         if any(n.startswith("left_") for n in names) or sorted(set(names) & set(RIGHT)) != sorted(RIGHT):
             raise ValueError(f"real rig: only the right arm is commanded (got joints {names})")
+        if qd is None:
+            raise ValueError("real rig: MoveIt's trajectory velocities are required (qd)")
         ex = self._ex()
-        ts, Q = np.asarray(t, float), np.asarray(q, float)[:, [names.index(j) for j in RIGHT]]
-        qd = np.gradient(Q, ts, axis=0) if len(ts) > 1 else np.zeros_like(Q)
+        idx = [names.index(j) for j in RIGHT]
+        ts, Q, qd = np.asarray(t, float), np.asarray(q, float)[:, idx], np.asarray(qd, float)[:, idx]
         keep = ts > 1e-9                      # the start state is not a goal point
         pts = [[float(tt), qq.tolist(), v.tolist()] for tt, qq, v in zip(ts[keep], Q[keep], qd[keep])]
         pts[-1][2] = [0.0] * 6
@@ -163,7 +165,8 @@ class RealRobot(RobotExecutor):
                 "exec_wall_s": round(time.time() - t_wall, 2), "traj_duration_s": round(float(ts[-1]), 3),
                 "q_end": {"right": Q[-1].tolist()}, "history": []}
 
-    def gripper(self, arm, width):
+    def gripper(self, arm, width, speed=None):
+        """speed: not settable through GripperCommand (the rig's gripper controller moves at its own speed)."""
         if arm != "right":
             raise ValueError("real rig: only the right gripper is commanded")
         ex = self._ex()

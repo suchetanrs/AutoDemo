@@ -16,11 +16,11 @@ Method (model-free + known-mesh refinement, CPU only):
      fit of the rim; then ICP of the mesh (visible-side samples) with x, y, yaw free and the base on
      the table plane, from every yaw hypothesis (plate k*90 deg: the 3-compartment plate is
      asymmetric, the best fit picks the flip; bin 0/90; bowl symmetric, yaw fixed at 0);
-  4. grasps = task 4's grasp definitions (object frame, tools/tests/table_clean_gt.py) mapped by the
+  4. grasps = task 4's grasp definitions (object frame, = execution/pick_planner.TaskGeometry.grasps) mapped by the
      estimated pose: plate divider pinch beside the T-junction (then the other divider / rim
      candidates), bowl front-wall pinch 4 cm below the lip with the hand along the 25-deg wall;
-     bin -> drop point = opening centre at rim height (+ the bin pose for drop planning);
-  5. reachability of each grasp (+ 8 cm pre-grasp) for the right arm with planning/piperx_ik.py.
+     bin -> drop point = opening centre at rim height (+ the bin pose for drop planning).
+  No reachability here: execution/ checks every candidate with MoveIt.
 
   from perception.pose.grasp_pose import estimate
   r = estimate(capture_dir, "plate", masks=masks_dir)
@@ -60,7 +60,6 @@ EDGE_M, EDGE_REL = 0.005, 0.015   # depth edge: 3x3 depth range > EDGE_M + EDGE_
 VOXEL = 0.003
 TIP = 0.018                 # fingertips beyond the TCP (URDF: tcp 0.12, tips 0.138), as task 4
 PLATE_TIP_CLEAR = 0.002     # task 4: fingertips 2 mm above the plate floor
-PRE = 0.08                  # pre-grasp retreat along the approach (task 4)
 RIM_GRASP_DEPTH = {"bowl": 0.04, "cup": 0.035}   # fingertips below the lip (= execution/pick_planner.py)
 
 
@@ -553,36 +552,12 @@ def confidence(obj, best, second, n_pts):
     return round(float(c), 3)
 
 
-# ---------------------------------------------------------------- reachability (task 3/4 numeric IK)
-_KIN = {}
-SEEDS = [[-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405], [0.3, 2.0, -0.9, 0.5, 0.0, -1.3],
-         [0.9, 1.9, -0.5, 0.1, 0.2, -0.7], [1.27, 2.4, -1.8, 0.9, 0.4, -0.3], [-0.3, 1.9, -2.1, 1.45, -0.1, 1.3],
-         [-0.2, 1.75, -1.9, 1.0, -0.1, -0.15], [0, 1.6, -1.4, 1.5, 0, 0]]   # = table_clean_gt.SEEDS
-
-
-def reachable(T_tcp, arm="right"):
-    """IK (no collision check; planning/piperx_ik.py, as task 4) for the grasp and its pre-grasp
-    8 cm back along the approach. -> (bool, q_grasp or None)."""
-    if arm not in _KIN:
-        sys.path.insert(0, ROOT)
-        from planning import piperx_kin as pk
-        from planning.piperx_ik import ArmKin
-        _KIN[arm] = ArmKin(pk.Rig(), arm)
-    kin = _KIN[arm]
-    q = kin.ik_multi(T_tcp, [np.array(s) for s in SEEDS])
-    if q is None:
-        return False, None
-    T_g = kin.fk(q)
-    T_pre = T_g.copy()
-    T_pre[:3, 3] -= T_g[:3, 2] * PRE
-    return kin.ik(T_pre, q) is not None, q
-
-
 # ---------------------------------------------------------------- top level
-def estimate(capture, obj, masks, scene: Scene | None = None, check_reach=True, arm="right"):
+def estimate(capture, obj, masks, scene: Scene | None = None):
     """Grasp pose(s) (plate, bowl) or drop point (bin) of one object, world frame.
     Returns a dict: ok, T_obj (4x4 list), pose {x, y, z, yaw_deg}, confidence, cloud size, views,
-    and grasps [{label, T, reachable}] + grasp (first reachable, task 4 order) or drop_point."""
+    and grasps [{label, T}] + grasp (the first, task 4 order) or drop_point. Reachability is not perception's
+    business: execution/ checks every candidate with MoveIt."""
     t0 = time.time()
     sc = scene or Scene(capture, masks)
     P = sc.cloud(obj)
@@ -608,18 +583,9 @@ def estimate(capture, obj, masks, scene: Scene | None = None, check_reach=True, 
         out["drop_point"] = dp[:3].round(4).tolist()
         out["opening"] = m["inner_top"]
     else:
-        gl = []
-        for lab, Tg, _ in world_grasps(obj, T):
-            g = dict(label=lab, T=Tg.round(6).tolist())
-            if check_reach:
-                ok, q = reachable(Tg, arm)
-                g.update(reachable=bool(ok), q=None if q is None else np.round(q, 4).tolist())
-            gl.append(g)
+        gl = [dict(label=lab, T=Tg.round(6).tolist()) for lab, Tg, _ in world_grasps(obj, T)]
         out["grasps"] = gl
-        pick = [g for g in gl if g.get("reachable", True)]
-        out["grasp"] = pick[0] if pick else gl[0]
-        if not pick:
-            out["warning"] = "no reachable grasp candidate (IK)"
+        out["grasp"] = gl[0]
     out["runtime_s"] = round(time.time() - t0, 3)
     return out
 
@@ -675,11 +641,11 @@ def relations(sc, res):
     return out
 
 
-def estimate_all(capture, masks, objects=OBJECTS, check_reach=True):
+def estimate_all(capture, masks, objects=OBJECTS):
     t0 = time.time()
     sc = Scene(capture, masks)
     t_cloud = time.time() - t0
-    res = {o: estimate(capture, o, masks, scene=sc, check_reach=check_reach) for o in objects}
+    res = {o: estimate(capture, o, masks, scene=sc) for o in objects}
     res["_meta"] = dict(cloud_s=round(t_cloud, 3), total_s=round(time.time() - t0, 3),
                         floor=None if sc.floor is None else dict(normal=sc.floor["normal"].round(5).tolist(),
                                                                  d=round(sc.floor["d"], 5)))
@@ -694,7 +660,6 @@ def main():
     ap.add_argument("--seg-model", default="gdino-base+sam2.1-large+siglip")
     ap.add_argument("--objects", default=",".join(OBJECTS))
     ap.add_argument("--out", default="", help="write grasps.json (+ renders) here")
-    ap.add_argument("--no-reach", action="store_true")
     a = ap.parse_args()
     masks = a.masks
     if not masks:
@@ -702,7 +667,7 @@ def main():
         from perception.segmentation.segmenter import make_segmenter
         masks = os.path.join(a.out or os.path.join(a.capture, "t6"), "masks")
         segment_capture(make_segmenter(a.seg_model), a.capture, masks)
-    res, sc = estimate_all(a.capture, masks, a.objects.split(","), not a.no_reach)
+    res, sc = estimate_all(a.capture, masks, a.objects.split(","))
     js = json.dumps(res, indent=1)
     if a.out:
         os.makedirs(a.out, exist_ok=True)
@@ -716,8 +681,7 @@ def main():
             continue
         p = r["pose"]
         extra = (f"drop point {r['drop_point']}" if o == "bin" else
-                 f"grasp {r['grasp']['label']} at {np.round(np.array(r['grasp']['T'])[:3, 3], 4).tolist()} "
-                 f"reachable {r['grasp'].get('reachable')}")
+                 f"grasp {r['grasp']['label']} at {np.round(np.array(r['grasp']['T'])[:3, 3], 4).tolist()}")
         print(f"{o}: pose x {p['x']} y {p['y']} yaw {p['yaw_deg']} deg, conf {r['confidence']}, "
               f"{r['n_points']} pts from {r['views']}; {extra}")
     return 0

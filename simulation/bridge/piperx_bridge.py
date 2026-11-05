@@ -10,6 +10,7 @@ networking). This process is the only gz-side piece of task 3.
   UDP -> gz  JSON datagrams on 127.0.0.1:CMD_PORT:
     {"cmd": "joint", "arm": "left", "q": [6]}          -> /piperx/left/joint_cmd
     {"cmd": "grip",  "arm": "left", "w": 0.05}         -> /piperx/left/gripper_cmd
+    {"cmd": "grip",  "arm": "left", "w": 0.0, "v": 0.04}  -> /piperx/left/gripper_move (jaws move at v m/s)
     {"cmd": "traj",  "id": 7, "arms": {"left": {"t": [..], "q": [[6], ..]}, ...}}
         time-parameterised trajectory (t relative to its start) -> /piperx/joint_traj,
         played in-loop by the controller against sim time (piperx_rig_system.py).
@@ -49,6 +50,7 @@ class Bridge:
         self.node = Node()
         self.pub_q = {a: self.node.advertise(f"/piperx/{a}/joint_cmd", Double_V) for a in ("left", "right")}
         self.pub_g = {a: self.node.advertise(f"/piperx/{a}/gripper_cmd", Double) for a in ("left", "right")}
+        self.pub_gm = {a: self.node.advertise(f"/piperx/{a}/gripper_move", Double_V) for a in ("left", "right")}
         self.out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.state_addr = ("127.0.0.1", state_port)
         self.inp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -79,6 +81,10 @@ class Bridge:
                 kind = c.get("cmd")
                 if kind == "joint":
                     self.joint(c["arm"], c["q"])
+                elif kind == "grip" and c.get("v"):
+                    m = Double_V()
+                    m.data.extend([float(c["w"]), float(c["v"])])
+                    self.pub_gm[c["arm"]].publish(m)
                 elif kind == "grip":
                     m = Double()
                     m.data = float(c["w"])

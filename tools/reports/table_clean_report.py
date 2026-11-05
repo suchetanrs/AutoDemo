@@ -28,7 +28,7 @@ def main():
         failed = [c["name"] for c in sm.get("checks", []) if not c["pass"]]
         t = ls.get("timings", {})
         ep = dict(episode=f"ep{i}", pass_=ok, verdict=ls.get("verdict"), attempts=ls.get("attempts"),
-                  retries=ls.get("retries_total"), moveit_fallbacks=ls.get("moveit_fallbacks"),
+                  retries=ls.get("retries_total"),
                   loop_wall_s=ls.get("wall_s"), loop_sim_s=ls.get("sim_s"), episode_wall_s=sm.get("wall_s"),
                   failed_checks=failed, captures_with_gt_dir=gt_dirs, scene=[ln for ln in gen.splitlines()
                                                                            if "jitter" in ln or "yaw" in ln][:4],
@@ -36,10 +36,10 @@ def main():
         eps.append(ep)
         tm = lambda k: t.get(k, {}).get("mean", "-")  # noqa: E731
         rows.append(f"{'PASS' if ok else 'FAIL'}  ep{i}: verdict {ep['verdict']}, attempts {ep['attempts']}, "
-                    f"retries {ep['retries']}, MoveIt fallbacks {ep['moveit_fallbacks']}, loop {ep['loop_wall_s']} s wall"
+                    f"retries {ep['retries']}, loop {ep['loop_wall_s']} s wall"
                     f" / {ep['loop_sim_s']} s sim, episode {ep['episode_wall_s']} s; mean capture {tm('capture_s')} s, "
-                    f"perceive {tm('perceive_s')} s (seg {tm('segment_s')}, est {tm('estimate_s')}), grasp+drop plan "
-                    f"{tm('grasp_drop_plan_s')} s, attempt {tm('attempt_wall_s')} s"
+                    f"perceive {tm('perceive_s')} s (seg {tm('segment_s')}, est {tm('estimate_s')}), MoveIt pick plan "
+                    f"{tm('pick_plan_s')} s, attempt {tm('attempt_wall_s')} s"
                     + (f"; FAILED: {failed}" if failed else ""))
     gpu = []
     p = os.path.join(out, "gpu_mem.csv")

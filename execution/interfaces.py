@@ -30,14 +30,15 @@ class RobotExecutor(ABC):
         """Let dt seconds of robot time pass."""
 
     @abstractmethod
-    def execute(self, names, t, q, settle_tol=0.01, settle_timeout=3.0, record=False):
-        """Play one joint trajectory unchanged (names: e.g. right_joint1..6, t: (N,) s from start, q: (N, len(names)))
-        and wait for its end + settling. Returns {final_q, final_joint_err, exec_wall_s, traj_duration_s, q_end,
+    def execute(self, names, t, q, qd=None, settle_tol=0.01, settle_timeout=3.0, record=False):
+        """Play one joint trajectory (MoveIt's, time-parameterised by MoveIt) unchanged (names: e.g. right_joint1..6,
+        t: (N,) s from start, q: (N, len(names)), qd: its velocities) and wait for its end + settling. Returns {final_q, final_joint_err, exec_wall_s, traj_duration_s, q_end,
         history (states during the move if record, else [])}. Raises on a refused / failed trajectory."""
 
     @abstractmethod
-    def gripper(self, arm, width):
-        """Command a jaw opening [m] (returns at once; watch state()["arms"][arm]["grip"])."""
+    def gripper(self, arm, width, speed=None):
+        """Command a jaw opening [m] (returns at once; watch state()["arms"][arm]["grip"]); speed [m/s]: jaw speed
+        where the backend supports it (None = as fast as the gripper goes)."""
 
     def add_listener(self, cb):
         """cb(state) on every new state (optional)."""

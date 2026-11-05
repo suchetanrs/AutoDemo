@@ -24,8 +24,9 @@ def inner(log):
 
     def traj(dq, T, n=30, q0=START):
         t = np.linspace(0, T, n)
-        s = 10 * (t / T) ** 3 - 15 * (t / T) ** 4 + 6 * (t / T) ** 5      # test stimulus only
-        return RIGHT, t, np.array(q0) + s[:, None] * np.array(dq)
+        s = 10 * (t / T) ** 3 - 15 * (t / T) ** 4 + 6 * (t / T) ** 5      # test stimulus only (stands in for MoveIt)
+        ds = (30 * (t / T) ** 2 - 60 * (t / T) ** 3 + 30 * (t / T) ** 4) / T
+        return RIGHT, t, np.array(q0) + s[:, None] * np.array(dq), ds[:, None] * np.array(dq)
 
     dry = RealRobot(execute=False, discovery_s=6)
     st = dry.state()

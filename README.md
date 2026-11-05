@@ -174,7 +174,8 @@ offset are assumed; the plate/bowl/tub positions are one day's layout.
 
 MoveIt 2 (ROS 2 Jazzy) in its own image plans for both arms (collision-aware, arm-arm
 included) and executes in this sim through `simulation/bridge/piperx_bridge.py` (UDP JSON <->
-gz transport). Python API, config, reachability and the test: [`planning/README.md`](planning/README.md).
+gz transport). Python API, config, profiles (sim / real), the IK benchmark and the test: [`planning/README.md`](planning/README.md).
+Arm motion is MoveIt only (`python3 tools/tests/check_moveit_only.py`); the gripper is a direct command.
 
 ```bash
 ./run.sh moveit-build   # once
@@ -250,7 +251,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
  gz image (per episode)                 MoveIt image (per episode)           grasp image (whole run)
  gz sim + piperx_bridge.py   <--UDP-->  execution/table_clean_loop.py  --HTTP-->  perception server POST /perceive
    capture -> <ep>/cap<k>/              MoveItPy (planning scene from           masks, poses, grasps, in_bin
-   table_clean_score.py (GT, scorer)      perception) + pick_planner.py         -> <ep>/cap<k>/perception.json
+   table_clean_score.py (GT, scorer)      perception; candidates: pick_planner) -> <ep>/cap<k>/perception.json
    sim_test.py (MP4, verdict)
 ```
 
@@ -259,10 +260,10 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 | Capture | bridge `{"cmd": "capture"}`: every rig camera (capture_frames.py layout, no `gt/`) |
 | Perceive | `/perceive`: masks, `estimate_all`, `in_bin` (fused cloud inside the estimated bin footprint) |
 | Choose | first of `LOOP_ORDER` (default `cup,bowl,plate`: the task list "pink bowl", "beige plate", plus task S's cup) detected outside the bin, < 3 attempts, nothing standing on it |
-| Plan | task 4 `Planner.plan_object` on the estimated poses (grasp, drop pose, scripted segments; 90 s budget) |
-| Scene | MoveIt: table slab at the RANSAC plane, bin = floor + 4 walls from the bin estimate, other objects as boxes |
-| Execute | open; MoveIt OMPL to the pre-grasp; scripted approach line; close; scripted lift; MoveIt carry with the object attached (swing envelope box) and checked against the bin (rigid + +-10 deg swing in the jaws), joints <= 0.35 rad/s; open; retreat; MoveIt home; close |
-| Failure | jaws < 2.5 mm after closing / lifting / at the drop = nothing held: back off, home, re-perceive, retry (max 2 retries per object); MoveIt failure -> task 4's scripted path (counted) |
+| Scene | MoveIt planning scene: table slab at the RANSAC plane, tub and objects as their model meshes (convex pieces) at the estimated poses |
+| Plan | MoveIt only, before moving (90 s budget): per grasp candidate of `execution/pick_planner.py` (and its 180-deg twin) collision-aware IK of the grasp (ACM: fingers may touch the target and the table) and pre-grasp (8 / 5 cm), OMPL to the pre-grasp, Pilz LIN approach, object attached (touch_links = hand), Pilz LIN lift, IK of drop candidates with the object attached, OMPL carry |
+| Execute | open; the planned trajectories (pre-grasp, approach); close (gripper command, cup at 4 cm/s); lift; carry; open; Pilz LIN retreat; OMPL home; close. MoveIt time parameterisation with the profile's scaling (`planning/config/profiles.yaml`) |
+| Failure | jaws < 2.5 mm after closing / lifting / at the drop = nothing held: MoveIt back-off, home, re-perceive, retry (max 2 retries per object); no MoveIt plan -> `no motion plan` (skill: `no_motion_plan`), no scripted fallback |
 
 Outputs per episode: `trace.json` (per iteration: capture, masks dir, estimates, decision, plan, every move with
 planner / tries / plan + exec time, jaw openings, outcome), `loop_summary.json` (verdict, attempts, retries, timing

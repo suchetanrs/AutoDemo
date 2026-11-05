@@ -11,7 +11,9 @@ Needs the rig sim + simulation/bridge/piperx_bridge.py running (run.sh starts bo
   3) rejections: a goal inside the table, a goal on the other arm, two individually
      valid goals whose combination collides (arms crossing); avoidance: a virtual
      wall between two poses, the straight joint path hits it, the plan does not;
-  4) Pilz LIN straight descent / ascent (TCP stays on the line); physics sanity: a raw (unplanned) joint target that drives the fingers 6 cm into
+  4) Pilz LIN straight descent / ascent (TCP stays on the line); config: MoveIt joint bounds = URDF limits -/+ the
+     profile margin (0.10 rad), the real profile caps joints at 0.30 rad/s, TOTG keeps transit moves under the sim
+     profile's scaling; physics sanity: a raw (unplanned) joint target that drives the fingers 6 cm into
      the lightbox floor must be stopped by contact (arm is torque-driven, not set
      kinematically); plus the setpoint-vs-joint lag during planned moves.
 Writes OUT/summary.json, OUT/summary.txt; exit code 0 = all checks pass.
@@ -27,14 +29,15 @@ import time
 import numpy as np
 
 from simulation.backends import make as sim_backends
-from planning.piperx_moveit.api import PiperXMoveIt, flip, matrix_from_quat, tilted, top_down
-from planning.piperx_moveit.config import ARMS
+from planning.piperx_moveit.api import PiperXMoveIt, flip, matrix_from_quat, tilted, top_down, traj_points
+from planning.piperx_moveit.config import ARMS, PROFILES, planning_limits, urdf_limits
 
 JOINT_TOL, POS_TOL, ROT_TOL = 0.05, 0.01, 3.0
 # Scene (rig/world frame, metres). Arm bases at (0, +-0.355, 0.015) since task M (11.5 cm lower than
 # before). Top-down TCP poses are only reachable in a band x 0.15..0.45 at z 0.05 (x <= 0.35 at z 0.15),
 # |y - y_base| <~ 0.3 toward the centre, never at z >= 0.30 (J4 <= 89 deg limits the wrist; README
-# "Reachability"). Real layout (task M): plate (0.405, -0.085), bowl (0.613, -0.323) beyond the top-down
+# "Reachability"); the 0.10 rad joint-limit margin (task B) lowers the top-down band to z <= ~0.15-0.17 (centre line
+# x 0.25 at z 0.12). Real layout (task M): plate (0.405, -0.085), bowl (0.613, -0.323) beyond the top-down
 # band (grasped by a tilted wall pinch, the real rig's pre-grasp below), tub opening (0.581, -0.7415),
 # rim z 0.323: drop poses over it are reachable only ~30-45 deg below horizontal (posecheck scan).
 LEFT_POSES = [
@@ -43,10 +46,10 @@ LEFT_POSES = [
     ("pregrasp bowl-area low", top_down(0.35, 0.05, 0.08, math.pi / 4)),
     ("pregrasp far, low", top_down(0.40, 0.30, 0.06, 0.0)),
     ("pregrasp left side", top_down(0.20, 0.45, 0.12, math.pi / 2)),
-    ("high over table", top_down(0.25, 0.30, 0.20, 0.0)),
+    ("high over table", top_down(0.25, 0.30, 0.15, 0.0)),
     ("pregrasp far left", top_down(0.45, 0.40, 0.10, -math.pi / 4)),
     ("tilted 45 deg forward", tilted(0.35, 0.50, 0.35, 45)),
-    ("pregrasp centre line", top_down(0.30, 0.00, 0.12, 0.0)),
+    ("pregrasp centre line", top_down(0.25, 0.00, 0.12, 0.0)),
     ("home", "home"),
 ]
 RIGHT_POSES = [
@@ -57,11 +60,11 @@ RIGHT_POSES = [
     ("above tub, steeper", tilted(0.45, -0.60, 0.40, 45, -30)),
     ("pregrasp far, low", top_down(0.40, -0.30, 0.06, 0.0)),
     ("pregrasp right side", top_down(0.20, -0.45, 0.12, math.pi / 2)),
-    ("high over table", top_down(0.25, -0.30, 0.20, 0.0)),
-    ("pregrasp centre line", top_down(0.30, 0.00, 0.12, 0.0)),
+    ("high over table", top_down(0.25, -0.30, 0.15, 0.0)),
+    ("pregrasp centre line", top_down(0.25, 0.00, 0.12, 0.0)),
     ("home", "home"),
 ]
-BOTH = (top_down(0.30, 0.15, 0.18, 0.0), top_down(0.30, -0.15, 0.18, 0.0))
+BOTH = (top_down(0.30, 0.15, 0.15, 0.0), top_down(0.30, -0.15, 0.15, 0.0))
 
 
 def check(name, ok, value, limit):
@@ -77,6 +80,12 @@ def pose_err(rig, arm, q, goal):
     dr = min(math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(Ra.T @ matrix_from_quat(g[3:])) - 1) / 2))))
              for g in (goal, flip(goal)))
     return dp, dr
+
+
+def ik_any(rig, arm, pose):
+    """MoveIt IK of the pose or its 180-deg twin (scene state = robot state)."""
+    q = rig.ik(arm, pose)
+    return q if q is not None else rig.ik(arm, flip(pose))
 
 
 def move_checks(rig, label, res, goals):
@@ -159,8 +168,9 @@ def main():
     _, info = rig.plan("left", top_down(right_tcp[0], right_tcp[1], right_tcp[2], 0.0))
     rej["on_right_arm"] = info
     checks.append(check("reject: left goal at the right arm's TCP", not info["ok"], info["error"], "no plan"))
-    same = top_down(0.30, 0.0, 0.12, 0.0)
-    q_l, q_r = rig.ik("left", same), rig.ik("right", same)
+    same = top_down(0.25, 0.0, 0.12, 0.0)
+    rig.set_state()
+    q_l, q_r = ik_any(rig, "left", same), ik_any(rig, "right", same)
     _, info = rig.plan_both(same, same)
     rej["arms_crossing"] = dict(info, left_alone_ok=q_l is not None, right_alone_ok=q_r is not None)
     checks.append(check("reject: both arms to the same point (each alone is valid)",
@@ -174,7 +184,9 @@ def main():
     a_pose, b_pose = top_down(0.30, 0.45, 0.12, 0.0), top_down(0.30, 0.05, 0.12, 0.0)
     r0, _ = run("avoid: to start A", lambda: rig.plan_and_execute("left", a_pose), {"left": a_pose})
     rig.add_box("virtual_wall", (0.30, 0.25, 0.08), (0.30, 0.04, 0.16))
-    qa, qb = rig.q("left"), rig.ik("left", b_pose)
+    rig.set_state()
+    qa = rig.q("left")
+    qb = ik_any(rig, "left", b_pose)
     straight_hits = sum(rig.colliding(rig.robot_state(override={"left": qa + s * (qb - qa)}), padded=False)
                         for s in np.linspace(0, 1, 50)) if qb is not None else 0
     res, _ = run("avoid: A -> B over a virtual wall", lambda: rig.plan_and_execute("left", b_pose), {"left": b_pose})
@@ -193,14 +205,33 @@ def main():
     pre = top_down(0.30, 0.20, 0.10, 0.0)
     run("physics: to pre-contact pose", lambda: rig.plan_and_execute("left", pre), {"left": pre})
     # Pilz LIN: straight TCP descent and back (approach / retreat for grasps)
-    low = top_down(0.30, 0.20, 0.05, 0.0)
-    for label, goal in (("lin: straight down 5 cm", low), ("lin: straight up 5 cm", pre)):
+    # the reached pose (pre or its 180-deg twin: OMPL took either) moved 5 cm down, then back up
+    up = rig.fk("left", rig.q("left"))
+    low = (up[0], up[1], up[2] - 0.05) + tuple(up[3:])
+    for label, goal in (("lin: straight down 5 cm", low), ("lin: straight up 5 cm", up)):
         res, hist = run(label, lambda: rig.plan_and_execute("left", goal, planner="lin"), {"left": goal})
         if res["ok"]:
             pts = np.array([rig.fk("left", h["left"])[:3] for h in hist])
             dev = float(np.max(np.linalg.norm(pts[:, :2] - np.array(goal[:2]), axis=1)))
             metrics.setdefault("lin", []).append({"label": label, "max_xy_dev_m": dev})
             checks.append(check(f"{label}: TCP stays on the line", dev < 0.01, f"{dev * 1000:.1f} mm", "10 mm"))
+    # profile / limits (MoveIt config, no custom code): margin in the model's bounds, velocity caps
+    prof = PROFILES[rig.profile]
+    worst = 0.0
+    for name, (lo, hi) in urdf_limits().items():
+        arm, j = name.split("_", 1)
+        b = rig.model.get_joint_model_group(f"{arm}_arm").active_joint_model_bounds[int(j[-1]) - 1][0]
+        worst = max(worst, abs(b.min_position - (lo + prof["joint_limit_margin"])), abs(b.max_position - (hi - prof["joint_limit_margin"])))
+    checks.append(check(f"config: MoveIt bounds = URDF limits -/+ {prof['joint_limit_margin']} rad (profile {rig.profile})",
+                        worst < 1e-6, f"max deviation {worst:.1e} rad", "1e-6"))
+    v_real = {n: planning_limits("real")["joint_limits"][n]["max_velocity"] for n in urdf_limits()}
+    checks.append(check("config: real profile joint velocity cap", max(v_real.values()) <= 0.30 + 1e-9,
+                        f"max {max(v_real.values())} rad/s", "0.30 rad/s"))
+    vmax = float(PROFILES[rig.profile]["max_joint_velocity"]) * float(prof["scaling"]["transit"][0])
+    traj, _ = rig.plan("left", "home")
+    _, _, _, qd = traj_points(traj) if traj is not None else (None, None, None, np.zeros((1, 1)))
+    checks.append(check("TOTG: transit move peak joint speed within the profile's scaling", traj is not None and
+                        float(np.abs(qd).max()) <= vmax + 1e-3, f"{float(np.abs(qd).max()):.3f} rad/s", f"{vmax:.3f}"))
     rs = rig.robot_state()
     q_pre = rig.q("left")
     ok_ik = rs.set_from_ik("left_arm", rig._pose_msg(top_down(0.30, 0.20, -0.06, 0.0)), "left_tcp", 0.1)

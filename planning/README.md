@@ -8,9 +8,9 @@ sim (`../run.sh rig`) over a small UDP bridge.
  piperx-moveit-jazzy (ROS 2 Jazzy)           gz-kura-mujoco (no ROS)
  ┌──────────────────────────────┐   UDP     ┌────────────────────────────────────┐
  │ piperx_moveit.api            │ 47100 ──▶ │ simulation/bridge/piperx_bridge.py           │
- │  MoveItPy: OMPL / Pilz, KDL  │           │   -> /piperx/joint_traj, joint_cmd, │
- │  planning scene (URDF+SRDF)  │ ◀── 47101 │      gripper_cmd, record_video      │
- │  /joint_states (from sim)    │  state    │   <- /piperx/state (50 Hz JSON)     │
+ │  MoveItPy: OMPL / Pilz,      │           │   -> /piperx/joint_traj, joint_cmd, │
+ │  pick_ik, planning scene     │ ◀── 47101 │      gripper_cmd, record_video      │
+ │  (URDF+SRDF + objects)       │  state    │   <- /piperx/state (50 Hz JSON)     │
  └──────────────────────────────┘           │ piperx_rig_system.py: plays the    │
         host networking, localhost          │   trajectory in-loop (1 kHz, sim t) │
                                             └────────────────────────────────────┘
@@ -48,15 +48,15 @@ rig.add_box("bin", (0.62, -0.50, 0.15), (0.35, 0.40, 0.30)); rig.remove_object("
 
 | Call | What |
 |---|---|
-| `plan(arm, goal \| joints=, planner="ompl"\|"lin")` | `(trajectory, info)`; nothing moves |
+| `plan(arm, goal \| joints=, planner="ompl"\|"lin", kind=, start=)` | `(trajectory, info)`; nothing moves. Starts from the scene's current state (`start`: None = the robot now, `"scene"`, a robot state, or `{arm: q6}`) |
 | `plan_both(left_goal, right_goal)` | one `both_arms` trajectory |
-| `execute(traj)` | sends it, waits for the end + settling; `final_joint_err`, recorded `history` |
+| `execute(traj)` | sends it unchanged (positions, velocities, times), waits for the end + settling; `final_joint_err`, `history` |
 | `plan_and_execute(...)`, `plan_and_execute_both(...)` | both; result dict (`ok`, `error`, `plan_s`, `traj_duration_s`, `final_q`, `final_joint_err`, ...) |
-| `ik(arm, pose)` | collision-free IK nearest to the current joints, or `None` |
-| `fk(arm, q)`, `sim_state()`, `q(arm)` | TCP pose; latest `/piperx/state` dict |
-| `colliding(robot_state, padded=True)`, `path_collisions(history)` | full-robot collision checks |
-| `add_box`, `remove_object` | extra obstacles (planning scene only, not the sim) |
-| `gripper(arm, width)`, `send_joints_raw(arm, q)` | gripper; raw joint target (no planning) |
+| `ik(arm, pose, seed=)` | MoveIt IK (one kinematics-plugin call) + planning-scene collision check on the scene state, or `None` |
+| `set_state(st, override)`, `valid(override)`, `end_q(traj, arm)` | scene current state (attached objects stay); collision check; a plan's final joints |
+| `add_box`, `add_meshes`, `remove_object`, `allow(name, links)`, `attach(name, arm)`, `detach(name, arm)` | scene objects, ACM entries, attached objects (touch_links = the hand) |
+| `fk(arm, q)`, `state()`, `q(arm)`, `colliding(robot_state, padded=True)`, `path_collisions(history)` | TCP pose, robot state, full-robot collision checks |
+| `gripper(arm, width, speed=None)` | direct gripper command (not a planned motion); returns the reached width |
 
 Goals: a pose `(x, y, z, qw, qx, qy, qz)` of `<arm>_tcp` in the rig/world frame (lightbox
 floor, midway between the bases; x into the lightbox, y to the left arm, z up), six
@@ -65,19 +65,32 @@ finger closing direction. `top_down(x, y, z, yaw)`: approach straight down, fing
 closing along world `(cos yaw, sin yaw, 0)`. `tilted(x, y, z, pitch_deg, heading_deg,
 roll_deg)`: approach along `heading` pitched `pitch_deg` below horizontal.
 
-Pose goals: collision-aware IK first (24 seeds around the current joints, nearest
-solution; the pose turned 180 deg about the approach axis is the same parallel-jaw grasp
-and is accepted too), then OMPL RRTConnect in joint space with the other arm, at its
-current sim state, as an obstacle. `planner="lin"`: Pilz LIN (straight TCP line, for
-approach / retreat). Trajectories: MoveIt time-parameterisation (TOTG; 1 rad/s, 2 rad/s²
-per joint, `config/joint_limits.yaml`). Joint-space goals are planned as given.
+Everything is MoveIt (no custom IK, interpolation or clearance code; `tools/tests/check_moveit_only.py`): pose goals
+are goal constraints (2 mm / 0.01 rad; the pose turned 180 deg about the approach axis is the same parallel-jaw grasp
+and is the alternative goal), so MoveIt's goal sampler solves collision-aware IK; OMPL RRTConnect plans in joint space
+with the other arm, scene objects and attached objects as obstacles; `planner="lin"` = Pilz LIN (straight TCP line).
+Time parameterisation: TOTG (OMPL) / Pilz, scaled per motion `kind` by the profile.
+
+## Profiles (`config/profiles.yaml`)
+
+`$PIPERX_PROFILE` (tools/entry.py sets it from `--backend sim|real`) or `PiperXMoveIt(profile=)`:
+
+| | sim | real |
+|---|---|---|
+| joint-limit margin (MoveIt position bounds = URDF limits shrunk) | 0.10 rad | 0.10 rad |
+| joint velocity cap (joint_limits max_velocity) | 1.0 rad/s | 0.30 rad/s (user cap; the executor refuses faster) |
+| scaling transit / carry / approach / lift / retreat (velocity) | 0.8 / 0.35 / 0.16 / 0.2 / 0.4 | 0.95 / 0.95 / 0.16 / 0.2 / 0.4 |
+
+The margin is a MoveIt joint-limit setting (`has_position_limits` overrides in `robot_description_planning`, built by
+`config.planning_limits`), so IK, goal sampling, OMPL and Pilz never get closer than 0.10 rad to a URDF limit. The
+real rig's J4 carry problem (2026-11-05: a carry goal 0.061 rad from the J4 limit) cannot happen: such goals are outside
+MoveIt's bounds, and the pick search simply takes another lift / drop candidate (no J4 roll-back lift is needed).
 
 ## Configuration (`config/`, `piperx_moveit/config.py`)
 
-- URDF: `../rig_description/urdf/bimanual_rig.urdf` (the rig's calibrated URDF; same file
+- URDF: `robot_description/urdf/bimanual_rig.urdf` (the rig's calibrated URDF; same file
   the sim is generated from), rewritten on load: `package://tf_publisher/` meshes ->
-  `file://` paths, plus the bench under the stands (as in the sim world, guessed in T2),
-  lightbox walls/back/roof padded 1 cm inward (the floor is not).
+  `file://` paths, plus the bench (arm table) under the stands (`rig_geometry.json`).
 - `piperx_rig.srdf` (generated by `python3 -m planning.piperx_moveit.gen_srdf`, 50000 samples):
   groups `left_arm` / `right_arm` (chain `<arm>_base_link` -> `<arm>_tcp`), `both_arms`,
   `left_gripper` / `right_gripper` (joint `<arm>_gripper`, the fingers mimic it), end
@@ -88,9 +101,11 @@ per joint, `config/joint_limits.yaml`). Joint-space goals are planned as given.
   each other, so the planner is the only guard).
 - Collision geometry: the URDF meshes (exact, non-convex) for the arms; boxes for the
   lightbox (floor, side walls, back, roof), stands, bench, cameras. Planning padding 1 cm
-  on every robot link (`default_robot_padding`): the torque servo lags the planned path by
-  up to ~0.05 rad while moving; executed paths are verified with the unpadded geometry.
-- IK: KDL (`kinematics.yaml`). pick_ik is installed and gave the same reachability.
+  on every robot link (`default_robot_padding`) except the fingers and the lightbox (0, `default_robot_link_padding`:
+  fingers grasp right above the table): the torque servo lags the planned path by up to ~0.05 rad while moving;
+  executed paths are verified with the unpadded geometry.
+- IK: pick_ik (`kinematics.yaml`, global mode, 50 ms), chosen over KDL by the benchmark below; `PIPERX_IK=kdl`
+  switches back. TRAC-IK has no Jazzy package (only trac_ik_lib for Kilted / Rolling) and was not built from source.
 - Planners: OMPL (RRTConnect default, RRT*), Pilz (PTP, LIN). Execution is not MoveIt's
   controller manager (the FATAL "moveit_controller_manager not specified" at start-up is
   expected): the API sends trajectories to the sim through the bridge.
@@ -106,15 +121,32 @@ state 47101 (every `/piperx/state` message, forwarded as is), commands 47100 (`t
 at 1 kHz against sim time and reports `traj: {id, done}` in `/piperx/state`. Streaming
 50 Hz `joint_cmd` from outside did not work: commands reached the in-sim Python system
 up to seconds late (GIL held almost every physics step), so moves ended short.
-The API republishes the sim joints on `/joint_states` (ROS_DOMAIN_ID 73, localhost only
-under run.sh) and plans from the sim state it read last.
+The API does not publish `/joint_states`: it writes the robot state into the planning scene's current state itself
+(`set_state`) before every plan / IK / check (a joint-state listener would overwrite the planned-from state).
+Gripper: `{"cmd": "grip", "w", "v"}` (optional jaw speed, `/piperx/<arm>/gripper_move`).
+
+## IK benchmark (task B, 2026-11-06)
+
+Fixture scenes `tools/fixtures/sim/grasp_cap1-3` (GT poses, cup on the plate added), every grasp candidate of plate /
+bowl / cup and its 180-deg twin, the pre-grasp of each IK hit, Pilz LIN pre -> grasp, and 300 drop candidates per
+object with the object attached; `PiperXMoveIt.ik` = one plugin call (50 ms timeout) + planning-scene collision check,
+sim profile (0.10 rad margin). Script and logs: `~/clutterbot/AutoDemo_archive/autodemo/{scripts,metrics}/moveit_only/`.
+
+| | grasp IK (390) | pre-grasp IK | drop IK (2700) | Pilz LIN approach |
+|---|---|---|---|---|
+| KDL | 113 ok, 32.5 ms mean | 75/113, 19.0 ms | 1399 ok, 25.2 ms | 74/75, 35.8 ms |
+| pick_ik | 112 ok, 31.2 ms mean | 73/112, 17.9 ms | 1387 ok, 22.3 ms | 73/73, 3.8 ms |
+
+Same reliability (the reachable set decides, not the solver: <1 % apart); pick_ik is ~10 % faster per IK call (failures
+dominate both means: a miss costs the 50 ms timeout) and ~9x faster inside Pilz LIN.
 
 ## Reachability (5/6-DOF question)
 
 The PiperX is 6-DOF, but the hand-tightened limits (J4 -81..+89 deg, J5 +-89, J6 +-163,
 J3 <= 0) shrink the dexterous workspace a lot: a top-down TCP needs J4 near +90 deg, at
-its limit. Measured with collision-free IK (`python3 -m tools.reachability --arm both`),
-see `metrics/regression/reachability.json` in the session folder (before task M: `metrics/t3/`):
+its limit. Measured with collision-free IK before task B (the tool, tools/reachability.py, was deleted with the custom
+IK; results in `~/clutterbot/AutoDemo_archive/autodemo/metrics/regression/reachability.json`), without the 0.10 rad
+margin (which shrinks the top-down band further):
 
 Grid x 0.15..0.95, y -0.95..0.75 (0.1 m, between the lightbox side walls), per arm (`--arm both`),
 arm bases at (0, +-0.355, 0.015) (task M mounts; the numbers before task M had the bases 11.5 cm higher
@@ -138,9 +170,9 @@ at z 0.13, y +-0.375). Fraction of grid points reachable per height, left / righ
   reachable only with the approach ~30 deg (some 45) below horizontal, heading -60..0 deg, TCP
   x 0.45..0.55, y -0.60..-0.75, z 0.40..0.45, e.g. `tilted(0.50, -0.65, 0.40, 30, -45)` or
   `tilted(0.45, -0.60, 0.40, 45, -30)` (right arm; scan in the regression notes).
-- Points within ~5 cm of the padded side walls are never reachable.
+- Points within ~5 cm of the side walls are never reachable.
 
-## Test (`./run.sh moveit-test`, `piperx_moveit/moveit_test.py`)
+## Test (`./run.sh moveit-test`, `tools/tests/moveit_test.py`)
 
 10 poses per arm (top-down pre-grasps over the plate area, the real rig's tilted bowl pre-grasp
 and two drop poses over the tub for the right arm, a tilted pose, home) + one simultaneous two-arm move: planned and
@@ -149,4 +181,5 @@ collision-free (unpadded). Grippers open/close. Rejections: a goal 3 cm inside t
 table, a left goal on the right arm's TCP, both arms to the same point (each alone
 valid). Avoidance: a virtual wall where the straight joint path collides and the plan
 goes over it. Physics: a raw command 6 cm into the floor is stopped by contact, and the
-joints lag the setpoint while moving (the arms are torque-driven).
+joints lag the setpoint while moving (the arms are torque-driven). Config: MoveIt bounds = URDF limits -/+ the
+margin, the real profile's 0.30 rad/s cap, TOTG within the profile's transit scaling.

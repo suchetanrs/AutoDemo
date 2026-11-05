@@ -22,9 +22,9 @@ OBJECTS = {
 }
 # task 7 loop outcome of the last attempt -> failure code
 OUTCOME_CODES = {
-    "no feasible grasp/drop plan": "no_feasible_grasp",
-    "no path to the pre-grasp": "no_motion_plan",
-    "no carry path": "no_motion_plan",
+    "no motion plan": "no_motion_plan",
+    "no motion plan (after an empty grasp)": "no_motion_plan",
+    "no motion plan (after the release)": "no_motion_plan",
     "grasp failed (empty jaws)": "grasp_failed",
     "dropped during lift": "object_dropped",
     "dropped during carry": "object_dropped",
@@ -90,7 +90,7 @@ def pick_place(ctx, obj, max_attempts=3):
     blocked_by = list(e1.get("supports") or [])
     res = dict(object=obj, attempts=attempts, retries=max(0, attempts - 1), attempt_outcomes=outcomes,
                postcondition=post, initial_pose=e0.get("pose"), blocked_by=blocked_by, trace_dir=d,
-               loop_verdict=verdict, moveit_fallbacks=s.get("moveit_fallbacks"),
+               loop_verdict=verdict,
                timings=dict(wall_s=round(time.time() - t0, 2), sim_s=s.get("sim_s"),
                             phases={k: v["mean"] for k, v in (s.get("timings") or {}).items()}))
     if verdict == "perception error":
@@ -223,12 +223,10 @@ register(Skill(
 # ------------------------------------------------------------------ go_home
 def go_home(ctx):
     import numpy as np
-    from execution import pick_planner as pp
     from planning import piperx_kin as pk
-    from planning.piperx_ik import joint_path
     loop = ctx.loop()
-    m = loop.move("home", pk.HOME, fallback=joint_path(loop.q(), pk.HOME, vmax=pp.JOINT_VMAX))
-    loop.grip(0.0, 0.5)
+    m = loop.move("home", joints=pk.HOME)          # MoveIt (OMPL) only: no fallback
+    loop.grip(0.0)
     err = float(np.max(np.abs(loop.q() - np.array(pk.HOME))))
     ok = bool(m.get("ok")) and err < 0.05
     return dict(success=ok, failure_code=None if ok else "no_motion_plan",

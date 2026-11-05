@@ -1,0 +1,25 @@
+# Motion profiles (piperx_moveit/config.py, api.py). Chosen per process: PiperXMoveIt(profile=...) or $PIPERX_PROFILE
+# (tools/entry.py sets it from --backend: sim | real).
+# joint_limit_margin: MoveIt position bounds = URDF limits shrunk by this much on every arm joint (IK, OMPL and Pilz never
+#   go closer; the real rig's J4 carry problem on 2026-11-05 was a goal 0.061 rad from the J4 limit).
+# max_joint_velocity: caps joint_limits.yaml max_velocity of every arm joint [rad/s] (TOTG and Pilz respect it).
+# scaling: MoveIt max_velocity / max_acceleration scaling factors per motion kind (fractions of the joint limits for
+#   OMPL + TOTG; of pilz_cartesian_limits.yaml for Pilz LIN: 0.16 x 0.25 m/s = 4 cm/s).
+sim:
+  joint_limit_margin: 0.10
+  max_joint_velocity: 1.0
+  scaling:
+    transit: [0.8, 0.8]
+    carry: [0.35, 0.35]
+    approach: [0.16, 0.3]
+    lift: [0.2, 0.3]
+    retreat: [0.4, 0.5]
+real:
+  joint_limit_margin: 0.10
+  max_joint_velocity: 0.30          # user cap 2026-11-05 (the executor refuses anything faster)
+  scaling:
+    transit: [0.95, 0.5]
+    carry: [0.95, 0.5]
+    approach: [0.16, 0.3]
+    lift: [0.2, 0.3]
+    retreat: [0.4, 0.5]

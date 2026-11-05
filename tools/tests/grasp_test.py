@@ -54,8 +54,7 @@ def score(obj, r, T_gt):
         d.update(grasp_label=lab, grasp_gt=Tgt[:3, 3].round(4).tolist(),
                  grasp_pos_err_cm=round(float(np.linalg.norm(Tg[:3, 3] - Tgt[:3, 3])) * 100, 3),
                  grasp_tip_err_cm=round(float(np.linalg.norm(tip - tip_gt)) * 100, 3),
-                 grasp_ang_err_deg=round(grasp_rot_err_deg(Tg[:3, :3], Tgt[:3, :3]), 2),
-                 reachable=r["grasp"].get("reachable"))
+                 grasp_ang_err_deg=round(grasp_rot_err_deg(Tg[:3, :3], Tgt[:3, :3]), 2))
     return d
 
 
@@ -126,7 +125,7 @@ def main():
             else:
                 p = s["grasp_pos_err_cm"] <= a.pos_tol and s["grasp_ang_err_deg"] <= a.ang_tol
                 txt = (f"grasp {s['grasp_label']} {s['grasp_pos_err_cm']:.2f} cm {s['grasp_ang_err_deg']:.2f} deg "
-                       f"(tips {s['grasp_tip_err_cm']:.2f} cm), reachable {s['reachable']}")
+                       f"(tips {s['grasp_tip_err_cm']:.2f} cm)")
             s["pass"] = bool(p)
             ok_all &= p
             rec["objects"][obj] = s

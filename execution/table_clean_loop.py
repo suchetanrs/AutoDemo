@@ -9,18 +9,21 @@ This process never talks to Gazebo: it sees the world only through camera captur
 joint state and the gripper opening (what the real rig has).
 
 Loop: capture -> perceive -> pick the first object of ORDER that is detected outside the bin ->
-planning scene from perception (table plane, bin walls from the bin estimate, the other objects as
-boxes) -> task 4's Planner (execution/pick_planner.py) on the estimated poses picks the grasp, the
-drop pose and the scripted segments -> execute:
-  open, MoveIt (OMPL) to the pre-grasp | scripted line approach | close | scripted line lift |
-  MoveIt carry to the drop pose (checked with the carried object vs the bin) | open | scripted
-  retreat | MoveIt home | close (wrist cameras see the scene as at the start)
--> re-capture. Grasp failure = the jaws close (nearly) fully, i.e. nothing between the fingers
-(after closing, after the lift, before opening over the bin); then back off, go home, re-perceive
-and retry (at most MAX_ATTEMPTS per object). Done when no object of ORDER is detected outside the bin.
-An object something stands on (perception "supports", e.g. the plate under a cup) is skipped until
-that is gone. A MoveIt failure (planning / validation) falls back to task 4's checked scripted path
-(counted). Loop.run(order=[obj]) is also the body of the pick_<obj>_place_in_tub skills (skills/).
+planning scene from perception (table slab at the fitted plane; tub and objects as their model meshes at the
+estimated poses) -> plan the whole pick with MoveIt before moving (execution/pick_planner.py only enumerates the
+task geometry: grasp, lift and drop candidates). Per grasp candidate (and its 180-deg twin): collision-aware IK
+for the grasp (fingers allowed to touch the target, ACM) and the pre-grasp, OMPL to the pre-grasp, Pilz LIN
+approach, object attached (touch_links = the hand), Pilz LIN lift, IK of drop candidates with the object attached,
+OMPL carry -> execute:
+  open | pre-grasp | approach | close (gripper command) | lift | carry | open | Pilz LIN retreat (planned then) |
+  OMPL home | close (wrist cameras see the scene as at the start)
+-> re-capture. Every arm motion is a MoveIt trajectory, time-parameterised by MoveIt with the profile's scaling
+(planning/config/profiles.yaml); there is no scripted fallback: a MoveIt failure ends the attempt ("no motion plan").
+Grasp failure = the jaws close (nearly) fully, i.e. nothing between the fingers (after closing, after the lift,
+before opening over the bin); then MoveIt backs off to the pre-grasp, goes home, re-perceives and retries (at most
+MAX_ATTEMPTS per object). Done when no object of ORDER is detected outside the bin. An object something stands
+on (perception "supports", e.g. the plate under a cup) is skipped until that is gone. Loop.run(order=[obj]) is
+also the body of the pick_<obj>_place_in_tub skills (tasks/skills/).
 
   python3 -m tools.entry --backend sim loop --out /demo/output/table_clean/ep1
 Writes OUT/trace.json (every iteration: masks dir, estimates, plan, moves, jaws, timings, outcome),
@@ -38,29 +41,30 @@ import numpy as np
 from execution import pick_planner as pp
 from perception.service.client import perceive
 from planning import piperx_kin as pk
-from planning.piperx_ik import joint_path
-from planning.piperx_moveit.api import PiperXMoveIt, quat_from_matrix
+from planning.piperx_moveit.api import STATIC_LINKS, PiperXMoveIt, pose7
 
 ARM = pp.ARM
 OBJECTS = ("plate", "bowl", "cup")      # pickable objects the perception service reports
 MAX_ATTEMPTS = int(os.environ.get("LOOP_MAX_ATTEMPTS", 3))      # 1 + 2 retries per object
 HOLD_MIN = 0.0025           # jaw opening [m] above which something is between the fingers
-# jaws closed as a ramp of this many small steps over CLOSE_RAMP_S sim s (task S: a step command to 0 hits a
-# small curved cup wall at up to ~1 m/s and the inner finger tunnels through it; the plate / bowl keep the step)
-CLOSE_RAMP = {"cup": 20}
-CLOSE_RAMP_S = 1.0
-CARRY_SLOW = float(os.environ.get("LOOP_CARRY_SLOW", 2.0))       # min time stretch of MoveIt carry moves
-CARRY_VMAX = float(os.environ.get("LOOP_CARRY_VMAX", 0.35))      # rad/s peak joint speed while carrying
-MOVEIT_TRIES = 4
-SWING_CLEAR = float(os.environ.get("LOOP_SWING_CLEAR", 0.0))   # m, swung object vs the bin wall band
-SWING_DEG = float(os.environ.get("LOOP_SWING_DEG", 10.0))   # carried object may turn this much about the jaw axis (T4 saw ~20 deg after the lift)
-PLAN_BUDGET_S = 90.0         # wall budget of task 4's grasp + drop search (an unreachable object takes minutes)
+# jaw closing speed [m/s] (a gripper-command parameter; task S: a step close to 0 hits a small curved cup wall at up
+# to ~1 m/s and the inner finger tunnels through it; the plate / bowl close at once)
+CLOSE_SPEED = {"cup": 0.04}
+NO_PLAN = "no motion plan"
+PLAN_BUDGET_S = 90.0        # MoveIt search over grasp x lift x drop candidates for one attempt
+GRASP_BUDGET_S = 30.0       # per grasp candidate
+CARRY_TRIES = 6             # OMPL carries tried per grasp (drop candidates with a collision-free IK)
+SEARCH_PLAN_S = 2.0         # OMPL planning time per candidate during the search
 TABLE = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}   # lightbox floor (generated)
 # failure-injection probe (not used by the DoD runs): "plate:0.03,0.02" shifts the plate's estimated
 # pose by (dx, dy) m on its FIRST attempt only, to exercise grasp-failure detection and retries
 INJECT = os.environ.get("LOOP_INJECT", "")
 # diagnosis probe: LOOP_PROBE_CAPTURE=1 also captures every camera right before and after closing the jaws
 PROBE_CAPTURE = os.environ.get("LOOP_PROBE_CAPTURE", "") == "1"
+
+
+class NoPlan(Exception):
+    pass
 
 
 def jsonable(o):
@@ -111,11 +115,9 @@ class Loop:
         self.max_attempts = MAX_ATTEMPTS
         self.camera, self.robot = camera, robot
         self.rig = PiperXMoveIt(robot, node_name=node_name)
-        self.planner = pp.Planner(say=self.say)
-        self.planner.planned_moves = True       # MoveIt plans pre-grasp / carry: a blocked scripted path is no veto
+        self.geo = pp.TaskGeometry()
         self.trace = []
         self.scene_ids = []
-        self.tid = int(time.time()) % 100000 * 10 + 5
 
     # ------------------------------------------------------------ io
     def say(self, text):
@@ -130,217 +132,176 @@ class Loop:
     def jaw(self):
         return float(self.st()["arms"][ARM]["grip"])
 
-    def wait_sim(self, dt):
-        self.robot.sleep(dt)
-
-    def grip(self, w, dt=1.0):
-        self.robot.gripper(ARM, w)
-        self.wait_sim(dt)
-        return self.jaw()
-
-    def close_jaws(self, obj, w_open):
-        """Close the jaws (target 0) and return the opening: one step, or a ramp for CLOSE_RAMP objects."""
-        n = CLOSE_RAMP.get(obj, 0)
-        for i in range(1, n):
-            self.robot.gripper(ARM, w_open * (1 - i / n))
-            self.wait_sim(CLOSE_RAMP_S / n)
-        return self.grip(0.0, 1.0)
+    def grip(self, w, speed=None, settle=0.0):
+        """Gripper command (direct, not a planned motion): waits until the jaws reach w or stop on something (1 s of
+        robot time, plus the travel at speed), then settle s; returns the opening reached."""
+        t = 1.0 + (abs(w - self.jaw()) / speed if speed else 0.0)
+        w_reached = float(self.rig.gripper(ARM, w, speed=speed, timeout=t))
+        if settle:
+            self.robot.sleep(settle)
+        return w_reached
 
     def capture(self, k):
         t0 = time.time()
         return self.camera.capture(os.path.join(self.out, f"cap{k}")), time.time() - t0
 
-    # ------------------------------------------------------------ execution
-    def exec_tq(self, ts, qs, slow=1.0, settle_tol=0.01, settle_timeout=3.0):
-        """Play a joint trajectory (t, q) of the right arm on the robot, wait for the end + settling.
-        -> (final joint error, wall s)."""
-        r = self.robot.execute([f"{ARM}_joint{i}" for i in range(1, 7)], np.asarray(ts, float) * slow, qs,
-                               settle_tol=settle_tol, settle_timeout=settle_timeout)
-        return r["final_joint_err"], r["exec_wall_s"]
+    def T(self, q):
+        """4x4 TCP pose of the right arm at joints q (MoveIt FK)."""
+        p = self.rig.fk(ARM, q)
+        T = pp.pose_matrix(p[:3], pp.q2R(*p[3:]))
+        return T
 
-    def traj_tq(self, traj):
-        msg = traj.get_robot_trajectory_msg().joint_trajectory
-        names = list(msg.joint_names)
-        idx = [names.index(f"{ARM}_joint{i}") for i in range(1, 7)]
-        ts = np.array([p.time_from_start.sec + p.time_from_start.nanosec * 1e-9 for p in msg.points])
-        qs = np.array([list(p.positions) for p in msg.points])[:, idx]
-        return ts, qs
+    # ------------------------------------------------------------ motion (MoveIt only)
+    def run_traj(self, name, traj, info):
+        """Play a planned MoveIt trajectory unchanged; the move record for the trace."""
+        r = self.rig.execute(traj, record=False)
+        return dict(move=name, planner=info.get("planner"), ok=True, plan_s=info.get("plan_s"),
+                    duration_s=round(float(traj.duration), 2), exec_wall_s=r["exec_wall_s"],
+                    final_err=round(float(r["final_joint_err"]), 4))
 
-    def plan_from_current(self, goal_q, tries=3):
-        """OMPL plan of the right arm from the planning scene's current state (set to the sim state
-        here), so an attached (carried) object is part of the collision checks; the api's plan()
-        starts from a fresh RobotState, which drops attached bodies."""
-        from moveit.planning import PlanRequestParameters
-        st = self.st()
-        with self.rig.psm.read_write() as sc:
-            cs = sc.current_state
-            for a in ("left", "right"):
-                cs.set_joint_group_positions(f"{a}_arm", np.array(st["arms"][a]["q"], float))
-                cs.set_joint_group_positions(f"{a}_gripper", np.array([float(np.clip(st["arms"][a]["grip"], 0, 0.1))]))
-            cs.update()
-            sc.current_state = cs
-        pc = self.rig.moveit.get_planning_component(f"{ARM}_arm")
-        pc.set_start_state_to_current_state()
-        pc.set_goal_state(robot_state=self.rig.robot_state(st, override={ARM: goal_q}))
-        params = PlanRequestParameters(self.rig.moveit, "ompl_rrtc")
-        for _ in range(tries):
-            r = pc.plan(single_plan_parameters=params)
-            if r:
-                return r.trajectory, {"error": None}
-        return None, {"error": "planner failed (with the carried object)"}
+    def move(self, name, goal=None, joints=None, planner="ompl", kind="transit"):
+        """Plan from the robot's state now and execute; no fallback."""
+        traj, info = self.rig.plan(ARM, goal, joints, planner=planner, kind=kind)
+        if traj is None:
+            self.say(f"{name}: MoveIt failed ({info['error']})")
+            return dict(move=name, planner=info["planner"], ok=False, plan_s=info["plan_s"], error=info["error"])
+        return self.run_traj(name, traj, info)
 
-    def attach(self, obj, T_to, swing=True):
-        """Carried object as a box attached to the TCP (pose from the planned grasp, T_to = object in
-        the TCP frame), allowed to touch the gripper."""
-        from geometry_msgs.msg import Pose
-        from moveit_msgs.msg import AttachedCollisionObject, CollisionObject
-        from shape_msgs.msg import SolidPrimitive
-        # box = TCP-frame bounds of the object over its swing about the jaw axis, + 1 cm
-        # (swing=False: the rigid object + 5 mm, the second half of the carry tries)
-        P = np.vstack([(Ts @ np.c_[self.planner.models[obj].pts, np.ones(len(self.planner.models[obj].pts))].T).T[:, :3]
-                       for Ts in (self.swings(T_to) if swing else [T_to])])
-        pad = 0.01 if swing else 0.005
-        lo, hi = P.min(0) - pad, P.max(0) + pad
-        c = (lo + hi) / 2
-        aco = AttachedCollisionObject()
-        aco.link_name = f"{ARM}_tcp"
-        aco.touch_links = [f"{ARM}_gripper_link1", f"{ARM}_gripper_link2", f"{ARM}_gripper_base", f"{ARM}_tcp"]
-        co = aco.object
-        co.header.frame_id, co.id, co.operation = f"{ARM}_tcp", "held", CollisionObject.ADD
-        co.primitives.append(SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[float(v) for v in hi - lo]))
-        p = Pose()
-        p.position.x, p.position.y, p.position.z = map(float, c)
-        p.orientation.w = 1.0
-        co.primitive_poses.append(p)
-        with self.rig.psm.read_write() as sc:
-            sc.process_attached_collision_object(aco)
-
-    @staticmethod
-    def swings(T_to):
-        """Object-in-TCP transforms for a turn of -SWING..+SWING about the jaw (x) axis through the fingertips."""
-        out = []
-        for a in (-SWING_DEG, 0.0, SWING_DEG):
-            c, s_ = math.cos(math.radians(a)), math.sin(math.radians(a))
-            R = np.eye(4)
-            R[1:3, 1:3] = [[c, -s_], [s_, c]]
-            P = np.eye(4)
-            P[2, 3] = pp.TIP
-            out.append(P @ R @ np.linalg.inv(P) @ T_to)
-        return out
-
-    def carry_problems(self, qs, obj, T_to, T_bin, others):
-        """Task 4's rigid check of the carried object + the object swung +-SWING_DEG in the jaws must stay
-        out of the bin's wall band (outer footprint + SWING_CLEAR minus the opening) below rim + SWING_CLEAR."""
-        pr = self.planner.path_problems(qs, T_bin, others, (obj, T_to), grip=0.0)
-        if pr:
-            return pr
-        m = self.planner.bin_meta
-        mdl = self.planner.models[obj]
-        rim = m["rim_height"] + SWING_CLEAR
-        n = len(qs)
-        for k in range(0, n, max(1, n // 60)):
-            T = self.planner.kin.fk(qs[k])
-            for Ts in self.swings(T_to):
-                Pl = (mdl.world_pts(T @ Ts) - T_bin[:3, 3]) @ T_bin[:3, :3]
-                outer = (np.abs(Pl[:, 0]) < m["size"][0] / 2 + SWING_CLEAR) & (np.abs(Pl[:, 1]) < m["size"][1] / 2 + SWING_CLEAR)
-                inner = (np.abs(Pl[:, 0]) < m["inner_top"][0] / 2 - 0.005) & (np.abs(Pl[:, 1]) < m["inner_top"][1] / 2 - 0.005)
-                if (outer & ~inner & (Pl[:, 2] < rim)).any():
-                    return [f"{obj} (swung in the jaws) crosses the bin wall at sample {k}"]
-                if (Pl[:, 2] + T_bin[2, 3] < -0.002).any():
-                    return [f"{obj} (swung) drags on the floor at sample {k}"]
-        return []
-
-    def detach(self):
-        from moveit_msgs.msg import AttachedCollisionObject, CollisionObject
-        aco = AttachedCollisionObject()
-        aco.link_name = f"{ARM}_tcp"
-        aco.object.id, aco.object.operation = "held", CollisionObject.REMOVE
-        with self.rig.psm.read_write() as sc:
-            sc.process_attached_collision_object(aco)
-        self.rig.remove_object("held")
-
-    def move(self, name, goal_q, fallback=None, check=None, slow=1.0, carrying=False, vmax=None, on_half=None):
-        """MoveIt (OMPL, collision-aware, current perception scene) to joint goal_q; check(qs) -> list of
-        problems (extra validation, e.g. the carried object vs the bin) triggers a re-plan; after
-        MOVEIT_TRIES failures the scripted fallback (ts, qs) is played (it starts at the planner's
-        assumed start, the current state within a few mrad)."""
-        rec = dict(move=name, planner="moveit", tries=0, problems=[])
-        t0 = time.time()
-        tq = None
-        for k in range(MOVEIT_TRIES * (2 if carrying else 1)):
-            rec["tries"] = k + 1
-            if on_half and k == MOVEIT_TRIES:
-                on_half()
-                rec["problems"].append("-> rigid attached box")
-            if carrying:
-                traj, info = self.plan_from_current(np.asarray(goal_q, float))
-            else:
-                traj, info = self.rig.plan(ARM, joints=list(map(float, goal_q)))
-            if traj is None:
-                rec["problems"].append(info["error"])
-                if info["error"] in ("goal state in collision", "no collision-free IK solution"):
-                    break
-                continue
-            ts, qs = self.traj_tq(traj)
-            pr = check(qs) if check else []
-            if pr:
-                rec["problems"].append(pr[0])
-                continue
-            tq = (ts, qs)
-            if vmax:        # stretch so that no joint exceeds vmax (TOTG plans at 1 rad/s)
-                peak = float(np.max(np.abs(np.diff(qs, axis=0)) / np.maximum(np.diff(ts), 1e-6)[:, None]))
-                slow = max(slow, peak / vmax)
-                rec["slow"] = round(slow, 2)
-            break
-        rec["plan_s"] = round(time.time() - t0, 3)
-        if tq is None:
-            if fallback is None:
-                rec.update(ok=False)
-                self.say(f"{name}: MoveIt failed ({rec['problems'][-3:]}), no fallback")
-                return rec
-            rec["planner"] = "scripted-fallback"
-            tq, slow = fallback, 1.0
-            self.say(f"{name}: MoveIt failed ({rec['problems'][-3:]}), task 4 scripted path instead")
-        err, wall = self.exec_tq(*tq, slow=slow)
-        idx = np.linspace(0, len(tq[1]) - 1, min(12, len(tq[1]))).round().astype(int)
-        rec.update(ok=True, duration_s=round(float(tq[0][-1]) * slow, 2), exec_wall_s=round(wall, 2),
-                   final_err=round(err, 4), path_q=np.asarray(tq[1])[idx].round(3))   # for diagnosis
-        return rec
-
-    def scripted(self, name, tq, slow=1.0):
-        err, wall = self.exec_tq(*tq, slow=slow)
-        return dict(move=name, planner="scripted", ok=True, duration_s=round(float(tq[0][-1]) * slow, 2),
-                    exec_wall_s=round(wall, 2), final_err=round(err, 4))
+    def go_home(self, moves, obj=None):
+        """MoveIt (OMPL) home, then close the gripper. The target may be in the hand / bin / near the hand now:
+        not an obstacle on the way home."""
+        if obj:
+            self.rig.remove_object(obj)
+        m = self.move("home", joints=pk.HOME)
+        moves.append(m)
+        self.grip(0.0)
+        return m["ok"]
 
     # ------------------------------------------------------------ planning scene (perception)
     def set_scene(self, table_z, T_bin, objs):
         for i in self.scene_ids:
             self.rig.remove_object(i)
         self.scene_ids = []
-
-        def box(name, T, centre_l, size):
-            c = T[:3, :3] @ np.asarray(centre_l) + T[:3, 3]
-            self.rig.add_box(name, c, size, quat_from_matrix(T[:3, :3]))
-            self.scene_ids.append(name)
         cx, cy = np.mean(TABLE["x"]), np.mean(TABLE["y"])
-        box("table", np.eye(4), (cx, cy, table_z - 0.01), (TABLE["x"][1] - TABLE["x"][0], TABLE["y"][1] - TABLE["y"][0], 0.02))
-        if T_bin is not None:
-            m = self.planner.bin_meta
-            L, W, H = m["size"]
-            t = 0.01                        # walls modelled 1 cm thick (real 4 mm + lip)
-            box("bin_floor", T_bin, (0, 0, 0.005), (L, W, 0.01))
-            box("bin_wall_xp", T_bin, (L / 2 - t / 2, 0, H / 2), (t, W, H))
-            box("bin_wall_xn", T_bin, (-L / 2 + t / 2, 0, H / 2), (t, W, H))
-            box("bin_wall_yp", T_bin, (0, W / 2 - t / 2, H / 2), (L, t, H))
-            box("bin_wall_yn", T_bin, (0, -W / 2 + t / 2, H / 2), (L, t, H))
-        for n, T in objs.items():
-            meta = self.planner.models[n].meta
-            lo, hi = np.array(meta["bbox_min"]), np.array(meta["bbox_max"])
-            box(n, T, (lo + hi) / 2, hi - lo)
+        self.rig.add_box("table", (cx, cy, table_z - 0.01), (TABLE["x"][1] - TABLE["x"][0], TABLE["y"][1] - TABLE["y"][0], 0.02))
+        self.scene_ids.append("table")
+        for n, T in {**({"bin": T_bin} if T_bin is not None else {}), **objs}.items():
+            self.rig.add_meshes(n, pose7(T), self.geo.models[n].meshes)
+            self.scene_ids.append(n)
+
+    # ------------------------------------------------------------ planning (MoveIt search over task candidates)
+    def plan_pick(self, obj, T_obj, T_bin, exclude=()):
+        """MoveIt plans for one pick: dict(label, T_g, T_to, T_d, trajs {to_pregrasp, approach, lift, carry} with infos,
+        tried) or NoPlan(reason). The planning scene holds the table, tub and objects; the robot state is the start."""
+        rig, g = self.rig, self.geo
+        hand = rig.hand_links(ARM)
+        tips = hand[:2]                     # the fingers: may touch the target and the table under it (ACM)
+
+        def contact(on):
+            rig.allow(obj, hand, on)
+            rig.allow("table", tips, on)
+        t_end = time.time() + PLAN_BUDGET_S
+        st = self.st()
+        tried, n_ik = [], 0
+        for label, T_g0, _ in g.grasps(obj, T_obj):
+            if label in exclude:
+                tried.append(f"{label}: excluded")
+                continue
+            if time.time() > t_end:
+                tried.append("plan budget")
+                break
+            t_grasp = time.time() + GRASP_BUDGET_S
+            why = []
+            for twin, T_g in (("", T_g0), (" flipped", pp.flip(T_g0))):
+                rig.set_state(st)
+                contact(True)
+                q_g = rig.ik(ARM, pose7(T_g))
+                contact(False)
+                n_ik += 1
+                if q_g is None:
+                    why.append(f"no IK{twin}")
+                    continue
+                for d_pre in pp.PRE:
+                    q_pre = rig.ik(ARM, pose7(g.pre_grasp(T_g, d_pre)), seed=q_g)
+                    if q_pre is not None:
+                        break
+                if q_pre is None:
+                    why.append(f"no pre-grasp IK{twin}")
+                    continue
+                to_pre = rig.plan(ARM, joints=q_pre, kind="transit", start=st, planning_time=SEARCH_PLAN_S)
+                if to_pre[0] is None:
+                    why.append(f"no OMPL path to the pre-grasp{twin}")
+                    continue
+                contact(True)
+                approach = rig.plan(ARM, pose7(T_g), planner="lin", kind="approach", start={ARM: q_pre})
+                if approach[0] is None:
+                    contact(False)
+                    why.append(f"no LIN approach{twin}")
+                    continue
+                q_g = rig.end_q(approach[0], ARM)
+                T_g = self.T(q_g)
+                T_to = np.linalg.inv(T_g) @ T_obj                  # object in the TCP frame (rigid carry)
+                rig.set_state(None, {ARM: q_g})
+                rig.attach(obj, ARM)
+                rests_on = [n for n in self.scene_ids if n not in ("bin", obj)]
+                rig.allow(obj, rests_on)                           # it rests on the table (or plate) until lifted
+                try:
+                    res = self._plan_carry(obj, T_g, T_to, T_bin, q_g, min(t_grasp, t_end), why, twin, rests_on)
+                finally:
+                    rig.detach(obj, ARM, remove=True)
+                    rig.allow(obj, rests_on, False)
+                    contact(False)
+                    rig.add_meshes(obj, pose7(T_obj), g.models[obj].meshes)
+                if res is not None:
+                    if tried:
+                        self.say(f"{obj}: skipped " + "; ".join(tried))
+                    return dict(label=label + twin.replace(" ", "_"), T_g=T_g, T_to=T_to, d_pre=d_pre, to_pregrasp=to_pre,
+                                approach=approach, n_ik=n_ik, tried=tried, **res)
+                if time.time() > min(t_grasp, t_end):
+                    why.append("grasp budget")
+                    break
+            tried.append(f"{label}: {', '.join(why)}")
+        raise NoPlan(f"{obj}: " + "; ".join(tried[:10]))
+
+    def _plan_carry(self, obj, T_g, T_to, T_bin, q_g, t_end, why, twin, rests_on):
+        """Lift (Pilz LIN) + drop pose (IK with the object attached) + carry (OMPL) from the grasp state."""
+        rig, g = self.rig, self.geo
+        lift = None
+        for key, T_l in g.lifts(T_g, T_bin):
+            lift = rig.plan(ARM, pose7(T_l), planner="lin", kind="lift", start="scene")
+            if lift[0] is not None:
+                break
+            rig.set_state(None, {ARM: q_g})
+        if lift is None or lift[0] is None:
+            why.append(f"no LIN lift{twin}")
+            return None
+        rig.allow(obj, rests_on + list(STATIC_LINKS), False)      # lifted: the carried object must clear everything
+        rig.allow("table", rig.hand_links(ARM)[:2], False)
+        q_l = rig.end_q(lift[0], ARM)
+        n_drop = n_carry = 0
+        for T_d0 in g.drop_candidates(obj, T_g, T_to, T_bin):
+            if time.time() > t_end or n_carry >= CARRY_TRIES:
+                break
+            for T_d in (T_d0, pp.flip(T_d0)):
+                if T_d is not T_d0 and not g.drop_ok(obj, T_d, T_to, T_bin):
+                    continue
+                rig.set_state(None, {ARM: q_l})
+                q_d = rig.ik(ARM, pose7(T_d), seed=q_l)
+                if q_d is None:
+                    continue
+                n_drop += 1
+                n_carry += 1
+                carry = rig.plan(ARM, joints=q_d, kind="carry", start="scene", planning_time=SEARCH_PLAN_S)
+                if carry[0] is not None:
+                    return dict(lift=lift, carry=carry, T_d=self.T(q_d), lift_key=key,
+                                drop_stats=dict(ik_ok=n_drop, carries_tried=n_carry))
+                break
+        why.append(f"no carry{twin} ({n_drop} drop poses with IK, {n_carry} OMPL carries failed)")
+        return None
 
     # ------------------------------------------------------------ one pick attempt
     def attempt(self, obj, perc, rec, exclude=()):
-        """Plan + execute one pick of obj from the perception result (grasp labels in exclude not used).
+        """Plan (MoveIt) + execute one pick of obj from the perception result (grasp labels in exclude not used).
         Returns an outcome string."""
         res = perc["results"]
         T_obj = np.array(res[obj]["T_obj"])
@@ -353,81 +314,70 @@ class Loop:
         others = {o: np.array(res[o]["T_obj"]) for o in on_table(res) if o != obj}
         table_z = res[obj].get("table_z", 0.0)
         t0 = time.time()
+        self.set_scene(table_z, T_bin, {obj: T_obj, **others})
+        rec["scene_s"] = round(time.time() - t0, 3)
         try:
-            self.planner.deadline = time.time() + PLAN_BUDGET_S
-            p = self.planner.plan_object(obj, T_obj, T_bin, others, self.q(), exclude=exclude)
-        except RuntimeError as e:
-            rec["plan"] = dict(ok=False, error=str(e)[:500], plan_s=round(time.time() - t0, 3))
-            return "no feasible grasp/drop plan"
+            p = self.plan_pick(obj, T_obj, T_bin, exclude=exclude)
+        except NoPlan as e:
+            rec["plan"] = dict(ok=False, error=str(e)[:800], plan_s=round(time.time() - t0, 3))
+            self.say(f"{obj}: {NO_PLAN}: {str(e)[:300]}")
+            return NO_PLAN
         rec["plan"] = dict(ok=True, grasp=p["label"], grasp_tcp=p["T_g"][:3, 3], drop_tcp=p["T_d"][:3, 3],
-                           desc=p["desc"], plan_s=round(time.time() - t0, 3),
-                           scripted_to_pre=p["to_pre"] is not None, scripted_transit=p["transit"] is not None)
+                           lift=p["lift_key"], drop_stats=p["drop_stats"], ik_calls_grasp=p["n_ik"],
+                           plan_s=round(time.time() - t0, 3),
+                           segments_plan_s={k: p[k][1]["plan_s"] for k in ("to_pregrasp", "approach", "lift", "carry")})
+        self.say(f"{obj}: grasp {p['label']} at {np.round(p['T_g'][:3, 3], 3).tolist()}, drop TCP "
+                 f"{np.round(p['T_d'][:3, 3], 3).tolist()} (planned in {rec['plan']['plan_s']} s)")
         moves = rec["moves"] = []
         jaws = rec["jaws"] = {}
-        t1 = time.time()
-        self.set_scene(table_z, T_bin, {obj: T_obj, **others})
-        rec["scene_s"] = round(time.time() - t1, 3)
-        self.grip(pp.OPEN_W[obj], 0.3)
-        q_pre = p["q_pre"]
-        m = self.move("to_pregrasp", q_pre, fallback=p["to_pre"])
-        moves.append(m)
-        if not m["ok"]:
-            return "no path to the pre-grasp"
-        moves.append(self.scripted("approach", p["approach"]))
+        hand = self.rig.hand_links(ARM)
+        self.grip(pp.OPEN_W[obj])
+        moves.append(self.run_traj("to_pregrasp", *p["to_pregrasp"]))
+        moves.append(self.run_traj("approach", *p["approach"]))
         if PROBE_CAPTURE:
             self.camera.capture(os.path.join(self.out, f"cap{rec['iter']}_before_close"))
-        jaws["closed"] = round(self.close_jaws(obj, pp.OPEN_W[obj]), 4)
+        jaws["closed"] = round(self.grip(0.0, speed=CLOSE_SPEED.get(obj)), 4)
         if PROBE_CAPTURE:
             self.camera.capture(os.path.join(self.out, f"cap{rec['iter']}_after_close"))
             rec["probe_state"] = {k: self.st()["arms"][ARM].get(k) for k in ("q", "grip", "fingers", "tcp")}
         if jaws["closed"] < HOLD_MIN:
             self.say(f"{obj}: jaws closed to {jaws['closed'] * 1000:.1f} mm: nothing grasped, backing off")
-            self.grip(pp.OPEN_W[obj], 0.5)
-            ts, qs = p["approach"]
-            moves.append(self.scripted("back_off", (ts, qs[::-1])))
-            self.go_home(moves, obj)
+            self.grip(pp.OPEN_W[obj])
+            self.rig.allow(obj, hand)
+            self.rig.allow("table", hand[:2])
+            m = self.move("back_off", pose7(self.geo.pre_grasp(p["T_g"], p["d_pre"])), planner="lin", kind="retreat")
+            self.rig.allow(obj, hand, False)
+            self.rig.allow("table", hand[:2], False)
+            moves.append(m)
+            if not m["ok"] or not self.go_home(moves, obj):
+                return NO_PLAN + " (after an empty grasp)"
             return "grasp failed (empty jaws)"
-        moves.append(self.scripted("lift", p["lift"]))
+        moves.append(self.run_traj("lift", *p["lift"]))
         jaws["after_lift"] = round(self.jaw(), 4)
         if jaws["after_lift"] < HOLD_MIN:
             self.say(f"{obj}: lost during the lift (jaws {jaws['after_lift'] * 1000:.1f} mm)")
             self.go_home(moves, obj)
             return "dropped during lift"
-        # carry: the target is in the hand now (attached to the TCP instead of a world obstacle)
-        self.rig.remove_object(obj)
-        self.attach(obj, p["T_to"])
-
-        def check(qs):
-            return self.carry_problems(qs, obj, p["T_to"], T_bin, others)
-        if p["transit"] is not None:
-            rec["fallback_carry_problems"] = check(p["transit"][1])
-        q_d = p["q_d"]
-        def rigid():
-            self.detach()
-            self.attach(obj, p["T_to"], swing=False)
-        m = self.move("carry_to_drop", q_d, fallback=p["transit"], check=check, slow=CARRY_SLOW, carrying=True,
-                      vmax=CARRY_VMAX, on_half=rigid)
-        self.detach()
-        moves.append(m)
-        if not m["ok"]:
-            return "no carry path"
+        moves.append(self.run_traj("carry_to_drop", *p["carry"]))
         jaws["at_drop"] = round(self.jaw(), 4)
         if jaws["at_drop"] < HOLD_MIN:
             self.say(f"{obj}: lost during the carry (jaws {jaws['at_drop'] * 1000:.1f} mm)")
             self.go_home(moves, obj)
             return "dropped during carry"
-        self.grip(0.07, 1.5)
-        ts, qs = joint_path(self.q(), p["q_up"], vmax=0.5)
-        moves.append(self.scripted("retreat", (ts, qs)))
-        self.go_home(moves, obj)
+        self.grip(0.07, settle=1.0)            # let it fall before the hand moves
+        self.rig.remove_object(obj)            # released: in the tub now, not part of the scene any more
+        # Pilz LIN back along the approach, else straight up; if neither line is feasible, OMPL home goes from here
+        T_now = self.T(self.q())
+        T_up = T_now.copy()
+        T_up[2, 3] += pp.RETREAT
+        for T_r in (self.geo.retreat(T_now), T_up):
+            m = self.move("retreat", pose7(T_r), planner="lin", kind="retreat")
+            moves.append(m)
+            if m["ok"]:
+                break
+        if not self.go_home(moves):
+            return NO_PLAN + " (after the release)"
         return "released over the bin"
-
-    def go_home(self, moves, obj):
-        # the target may be in the hand / bin / anywhere near the hand now: not an obstacle on the way home
-        self.rig.remove_object(obj)
-        m = self.move("home", pk.HOME, fallback=joint_path(self.q(), pk.HOME, vmax=pp.JOINT_VMAX))
-        moves.append(m)
-        self.grip(0.0, 0.5)
 
     # ------------------------------------------------------------ main loop
     def run(self, order=None, out=None):
@@ -501,8 +451,8 @@ class Loop:
             exclude = {}
             for o in todo:
                 same = [h for h in history[o] if same_scene(h["sig"], scene_sig(res, o))]
-                exclude[o] = sorted({h["grasp"] for h in same if h["grasp"]})
-                if attempts[o] < self.max_attempts and same and same[-1]["outcome"] == "no feasible grasp/drop plan":
+                exclude[o] = sorted({h["grasp"].replace("_flipped", "") for h in same if h["grasp"]})
+                if attempts[o] < self.max_attempts and same and same[-1]["outcome"] == NO_PLAN:
                     attempts[o] = self.max_attempts
                     gave_up[o] = (f"no feasible plan and the scene is unchanged since attempt {same[-1]['attempt']}"
                                   f" (excluded grasps: {exclude[o] or 'none'})")
@@ -554,8 +504,7 @@ class Loop:
                        initial_estimates=first, final_estimates=last, final_relations=relations,
                        attempt_outcomes={o: [h["outcome"] for h in history[o]] for o in OBJECTS if history[o]},
                        wall_s=round(time.time() - t_start, 1), sim_s=round(self.st()["t"] - sim_t0, 1),
-                       timings=self.timing_summary(),
-                       moveit_fallbacks=sum(m["planner"] == "scripted-fallback" for r in self.trace for m in r.get("moves", [])))
+                       timings=self.timing_summary())
         self.dump(summary)
         return summary
 
@@ -571,10 +520,13 @@ class Loop:
             pt = r.get("perception_timings") or {}
             add("segment_s", pt.get("segment_s"))
             add("estimate_s", pt.get("estimate_s"))
-            add("grasp_drop_plan_s", (r.get("plan") or {}).get("plan_s"))
+            add("pick_plan_s", (r.get("plan") or {}).get("plan_s"))
+            for k, v in ((r.get("plan") or {}).get("segments_plan_s") or {}).items():
+                add(f"{k}_plan_s", v)
             add("attempt_wall_s", r.get("attempt_wall_s"))
             for m in r.get("moves", []):
-                add(f"{m['move']}_plan_s", m.get("plan_s"))
+                if m["move"] in ("retreat", "home", "back_off"):       # planned when executed
+                    add(f"{m['move']}_plan_s", m.get("plan_s"))
                 add(f"{m['move']}_exec_wall_s", m.get("exec_wall_s"))
         return {k: dict(n=len(v), mean=round(float(np.mean(v)), 2), max=round(float(np.max(v)), 2)) for k, v in acc.items()}
 

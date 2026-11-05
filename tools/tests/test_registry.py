@@ -61,7 +61,7 @@ def est(ok=True, in_bin=False, supports=()):
 def summary(verdict, obj, attempts, outcomes, first, last):
     return dict(verdict=verdict, attempts={obj: attempts}, outcome={obj: None}, attempt_outcomes={obj: outcomes} if outcomes else {},
                 initial_estimates={obj: first}, final_estimates={obj: last}, timings={"capture_s": {"mean": 0.7}},
-                sim_s=12.0, moveit_fallbacks=0)
+                sim_s=12.0)
 
 
 def main():
@@ -102,7 +102,7 @@ def main():
         ("blocked", summary("blocked", obj, 0, [], est(supports=["cup"]), est(supports=["cup"])), False, "object_blocked"),
         ("grasp failed x3", summary("gave up", obj, 3, ["grasp failed (empty jaws)"] * 3, est(), est()), False, "grasp_failed"),
         ("released but on the table", summary("gave up", obj, 3, ["released over the bin"] * 3, est(), est()), False, "drop_failed"),
-        ("no plan", summary("gave up", obj, 1, ["no feasible grasp/drop plan"], est(), est()), False, "no_feasible_grasp"),
+        ("no plan", summary("gave up", obj, 1, ["no motion plan"], est(), est()), False, "no_motion_plan"),
         ("dropped", summary("gave up", obj, 3, ["dropped during carry"] * 3, est(), est()), False, "object_dropped"),
         ("bin missing", summary("bin not found", obj, 0, [], est(), est()), False, "bin_not_detected"),
     ]
