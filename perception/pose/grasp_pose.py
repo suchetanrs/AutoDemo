@@ -409,7 +409,7 @@ def icp_planar(P, mdl, T0, fix_yaw=False, dists=(0.04, 0.02, 0.01, 0.006, 0.004)
     for dmax in dists:
         for _ in range(iters):
             Pl = (P - T[:3, 3]) @ T[:3, :3]       # cloud in the object frame
-            dd, idx = mdl.tree.query(Pl, distance_upper_bound=dmax)
+            dd, idx = mdl.tree.query(Pl, distance_upper_bound=dmax, workers=-1)
             ok = np.isfinite(dd)
             if ok.sum() < 30:
                 break
@@ -428,7 +428,7 @@ def icp_planar(P, mdl, T0, fix_yaw=False, dists=(0.04, 0.02, 0.01, 0.006, 0.004)
             if abs(a) < 1e-5 and np.linalg.norm(t2) < 1e-5:
                 break
     Pl = (P - T[:3, 3]) @ T[:3, :3]
-    dd, _ = mdl.tree.query(Pl)
+    dd, _ = mdl.tree.query(Pl, workers=-1)
     stats = dict(rmse_inl_mm=float(np.sqrt(np.mean(dd[dd < 0.005] ** 2)) * 1000) if (dd < 0.005).any() else None,
                  inlier_5mm=float((dd < 0.005).mean()), trunc_mean_mm=float(np.minimum(dd, 0.01).mean() * 1000),
                  median_mm=float(np.median(dd) * 1000), n=int(len(P)))
@@ -441,7 +441,7 @@ def fit_z(P, mdl, T, span=0.012, step=0.001):
     for dz in np.arange(-span, span + 1e-9, step):
         T2 = T.copy()
         T2[2, 3] += dz
-        dd, _ = mdl.tree.query((P - T2[:3, 3]) @ T2[:3, :3])
+        dd, _ = mdl.tree.query((P - T2[:3, 3]) @ T2[:3, :3], workers=-1)
         cost = float(np.minimum(dd, 0.01).mean())
         if cost < best[0]:
             best = (cost, T2)
@@ -478,13 +478,12 @@ def grid_hypotheses(P, mdl, c, z0, n=4):
     its PCA axis is arbitrary and planar ICP from the four PCA starts converged 78 deg off on the
     nominal capture although the GT pose is the cost minimum."""
     Ps = P[np.random.default_rng(1).choice(len(P), min(len(P), 1500), replace=False)]
-    cand = []
-    for yd in range(0, 360, 5):
-        for dx in (-0.02, -0.01, 0.0, 0.01, 0.02):
-            for dy in (-0.02, -0.01, 0.0, 0.01, 0.02):
-                T = T_xyz_yaw(c[0] + dx, c[1] + dy, z0, math.radians(yd))
-                dd, _ = mdl.tree.query((Ps - T[:3, 3]) @ T[:3, :3], distance_upper_bound=0.01)
-                cand.append((float(np.minimum(dd, 0.01).mean()), yd, T))
+    Ts = [(yd, T_xyz_yaw(c[0] + dx, c[1] + dy, z0, math.radians(yd))) for yd in range(0, 360, 5)
+          for dx in (-0.02, -0.01, 0.0, 0.01, 0.02) for dy in (-0.02, -0.01, 0.0, 0.01, 0.02)]
+    Pl = np.concatenate([(Ps - T[:3, 3]) @ T[:3, :3] for _, T in Ts])          # one batched query (all cores)
+    dd, _ = mdl.tree.query(Pl, distance_upper_bound=0.01, workers=-1)
+    cost = np.minimum(dd, 0.01).reshape(len(Ts), len(Ps)).mean(1)
+    cand = [(float(cst), yd, T) for cst, (yd, T) in zip(cost, Ts)]
     cand.sort(key=lambda r: r[0])
     out = []
     for cost, yd, T in cand:
