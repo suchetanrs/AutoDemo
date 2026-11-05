@@ -219,6 +219,10 @@ def main():
         q_d = sim.q()
         ts, qs = joint_path(q_d, p["q_up"], vmax=0.5)
         sim.run(ts, qs)
+        # home before the next object (as the task 7 loop): since task M the retreat pose sits right above the
+        # higher tub rim and every scripted move from there to the next pre-grasp swept the arm through the tub
+        ts, qs = joint_path(sim.q(), pk.HOME, vmax=JOINT_VMAX)
+        sim.run(ts, qs)
         events.append(dict(object=name, grasp=p["label"], grasp_tcp=p["T_g"][:3, 3].round(4).tolist(),
                            drop_tcp=p["T_d"][:3, 3].round(4).tolist(), lifted=round(lifted, 4),
                            droop_after_lift_deg=round(droop, 2), slip_at_drop=round(slip, 4), grip_w=round(w, 4)))

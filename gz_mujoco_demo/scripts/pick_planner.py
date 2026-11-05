@@ -408,7 +408,8 @@ class Planner:
                         for d in (0.0, math.pi, math.pi / 6, -math.pi / 6, math.pi + math.pi / 6, math.pi - math.pi / 6)]
         cands = []
         for z, heading in itertools.product((0.40, 0.44, 0.36, 0.48), headings):
-            for pitch in sorted({round(g_pitch), 60, 50, 70}, key=lambda p: abs(p - g_pitch)):
+            # 40 / 30: since task M (arms 11.5 cm lower) the tub drops are reachable only that flat (T3 scan)
+            for pitch in sorted({round(g_pitch), 60, 50, 70, 40, 30}, key=lambda p: abs(p - g_pitch)):
                 for dx in (-0.12, -0.08, -0.04, 0.0):
                     for dy in (0.0, 0.04, -0.04, 0.08):
                         T = self.tilt_tool(T_g, pitch, heading)
@@ -419,6 +420,7 @@ class Planner:
                         c = P.mean(axis=0)
                         score = np.hypot(c[0] - cx, c[1] - cy) + 0.5 * (z - 0.36) + 0.002 * abs(pitch - 60)
                         cands.append((score + 0.01 * headings.index(heading), z, pitch, T))
+        cands += self.rig_style_drops(mdl, T_g, T_to, T_bin, rim_z)
         cands.sort(key=lambda c: c[0])
         why = {}
         carried = (name, T_to)
@@ -456,6 +458,42 @@ class Planner:
             return res
         self.last_why = f"{len(cands)} candidates over the opening; rejected: {why}"
         return None
+
+    def rig_style_drops(self, mdl, T_g, T_to, T_bin, rim_z):
+        """Drop poses as the real rig's bowl carry (real_rig/rig_grasp/carry_plan.py, proven on the arm
+        2026-11-04: tilt 40, yaw -45): the grasp orientation tilted phi about the hand's tangential axis
+        (TCP y, so the jaw axis stays in the tilt plane: hinge-safe for a centre-held plate too; the
+        direction that flattens the approach, both if equal) and turned about world z until the approach
+        heads -15..-60 deg (the rig's bowl: -45, out from the right arm toward the tub), the object
+        centred over the opening (+- a few cm), its lowest point 3-5 cm above the rim. Needed since task M:
+        with the arms 11.5 cm lower, the tub (y -0.74) is reachable only with the approach ~20-35 deg below
+        horizontal. Returned first, nearest the shoulder first (reach proxy: few of them have IK, the
+        centre-held plate only at 60 deg): the other candidates all fail IK there and ate the grasp budget."""
+        cx, cy = T_bin[0, 3], T_bin[1, 3]
+        shoulder = self.kin.chain(np.array(pk.HOME))[1][1]
+        out = []
+        for phi, head in itertools.product((40, 50, 30, 60), (-45, -30, -60, -15)):
+            Rs = []
+            for a in (math.radians(phi), -math.radians(phi)):
+                Ry = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+                R = T_g[:3, :3] @ Ry
+                # yaw about world z so that the approach heads `head` (world, deg): out from the arm toward the tub
+                b = math.radians(head) - math.atan2(R[1, 2], R[0, 2])
+                Rz = np.array([[math.cos(b), -math.sin(b), 0], [math.sin(b), math.cos(b), 0], [0, 0, 1.0]])
+                Rs.append(Rz @ R)
+            flat = min(-R[2, 2] for R in Rs)
+            for R in Rs:
+                if -R[2, 2] > flat + 0.03:
+                    continue
+                Q = mdl.world_pts(pose_matrix(np.zeros(3), R) @ T_to)      # object, TCP at the origin
+                c = Q.mean(axis=0)
+                for up, dx, dy in itertools.product((0.03, 0.05), (0.0, -0.04, -0.08, -0.12), (0.0, 0.02, 0.04, 0.06)):
+                    T = pose_matrix(np.array([cx + dx - c[0], cy + dy - c[1], rim_z + up - Q[:, 2].min()]), R)
+                    if not self.over_opening(Q + T[:3, 3], T_bin).all():
+                        continue
+                    pitch = round(math.degrees(math.asin(-R[2, 2])))
+                    out.append((float(np.linalg.norm(T[:3, 3] - shoulder)) + 0.001 * phi - 100.0, T[2, 3], pitch, T))
+        return out
 
     def _search_drop(self, name, cands, lift_keys, lifts, dirs, q_g, T_g, T_to, T_bin, rim_z, others, carried,
                      bump, mdl):
@@ -505,6 +543,17 @@ class Planner:
                     if q_via is not None:
                         options += [[("joint", q_via), ("line", T_d)], [("line", T_via), ("line", T_d)]]
                 options.append([("line", T_d)])
+                # the real rig's raise-then-carry (carry_plan.py): up to the drop height and into the drop
+                # rotation above the lift end (pulled 0/5 cm toward the arm base), then over to the drop. Since
+                # task M the tub rim (0.323) is above every lift end: a direct move swept the object into the tub wall
+                p_l = self.kin.fk(lift[1][-1])[:3, 3]
+                toward = self.kin.T_base[:2, 3] - p_l[:2]
+                for pull in (0.0, 0.05):
+                    T_r = T_d.copy()
+                    T_r[:2, 3] = p_l[:2] + pull * toward / np.linalg.norm(toward)
+                    q_r = self.kin.ik(T_r, q_d, symmetric=False)
+                    if q_r is not None:
+                        options += [[("joint", q_r), ("joint", q_d)], [("joint", q_r), ("line", T_d)]]
                 for vias in options:
                     q, ts, qs, okp = lift[1][-1], [], [], True
                     for kind, goal in vias:
