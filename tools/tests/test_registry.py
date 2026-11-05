@@ -1,6 +1,6 @@
 """Unit check of the skill registry (no sim, no ROS; runs on the host):
 
-  python3 -m skills.test_registry          (from gz_mujoco_demo/)   -> PASS/FAIL lines, exit 0 = all pass
+  python3 -m tools.tests.test_registry     (from the repo root)   -> PASS/FAIL lines, exit 0 = all pass
 
 Checks: the expected skills are listed; every parameter / result schema is valid (own checker, and the
 jsonschema package's draft-07 meta-schema when installed); LLM tool definitions are well formed; call()
@@ -13,7 +13,7 @@ import re
 import sys
 import tempfile
 
-from . import library, registry
+from tasks.skills import library, registry
 
 EXPECTED = ["describe_scene", "pick_bowl_place_in_tub", "pick_plate_place_in_tub", "pick_cup_place_in_tub", "go_home"]
 RESULTS = []

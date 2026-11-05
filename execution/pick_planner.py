@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Grasp + drop planning for the table-cleaning scene (numpy only; no Gazebo, no sim state).
 
-Task 4's Planner (moved here from scripts/table_clean_gt.py unchanged, except that the
+Task 4's Planner (moved here from tools/tests/table_clean_gt.py unchanged, except that the
 object / bin poses and the current joints are arguments): grasp candidates from the known
-object models, numeric IK (scripts/piperx_ik.py), scripted pre-grasp / approach / lift /
+object models, numeric IK (planning/piperx_ik.py), scripted pre-grasp / approach / lift /
 transit / drop paths with simple clearance checks against the bin, the floor and the other
-objects. Task 4 feeds it sim ground-truth poses; task 7 (scripts/table_clean_loop.py) feeds it
-the perception estimates (perception/autodemo_perception/grasp_pose.py).
+objects. Task 4 feeds it sim ground-truth poses; task 7 (execution/table_clean_loop.py) feeds it
+the perception estimates (perception/pose/grasp_pose.py).
 
     plan = Planner(say=print)
     p = plan.plan_object("plate", T_obj, T_bin, {"bowl": T_bowl}, q_now)
@@ -15,14 +15,12 @@ import itertools
 import json
 import math
 import os
-import sys
 import time
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import piperx_kin as pk  # noqa: E402
-from piperx_ik import ArmKin, approach_R, joint_path, pose_matrix, rot_err  # noqa: E402
+from planning import piperx_kin as pk
+from planning.piperx_ik import ArmKin, approach_R, joint_path, pose_matrix, rot_err
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARM = "right"
@@ -74,7 +72,7 @@ def load_obj_vertices(path):
 
 class ObjModel:
     def __init__(self, name):
-        d = os.path.join(ROOT, "object_models", name)
+        d = os.path.join(ROOT, "perception", "object_models", name)
         with open(os.path.join(d, "model.json")) as f:
             self.meta = json.load(f)
         self.name = name

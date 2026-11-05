@@ -1,5 +1,5 @@
 """gz-sim Python system: joint-position servo for the two PiperX arms of the
-bimanual rig (worlds/piperx_rig.sdf), run in-loop every 1 ms physics step.
+bimanual rig (simulation/worlds/piperx_rig.sdf), run in-loop every 1 ms physics step.
 
 Command interface (gz transport; any process on the same GZ_PARTITION):
   /piperx/<arm>/joint_cmd    gz.msgs.Double_V   6 joint targets [rad] (joint1..joint6)
@@ -27,10 +27,11 @@ Control (see README "Notes on the MuJoCo plugin"): arm torque = Kp (q_sp - q)
 the SDF joint damping. No velocity commands. Fingers: force PD per finger capped at
 10 N (the URDF's effort), plus a common-mode PD that keeps the pair centred.
 Start: each arm at the pose the real arm reads at rest after driving to arms_ll's home
-(pk.START, rig_description/measured.yaml), gripper closed.
+(pk.START, real_rig/description/measured.yaml), gripper closed.
 """
 import json
 import os
+import sys
 import threading
 
 import numpy as np
@@ -40,7 +41,8 @@ from gz.msgs.stringmsg_pb2 import StringMsg
 from gz.sim import Joint, Link, Model, Sensor, World
 from gz.transport import Node
 
-import piperx_kin as pk
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from planning import piperx_kin as pk  # noqa: E402
 
 MODEL = "piperx_rig"
 KP = np.array([80.0, 120.0, 80.0, 20.0, 15.0, 5.0])         # N m / rad

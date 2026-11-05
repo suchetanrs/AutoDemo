@@ -1,4 +1,4 @@
-"""Task S: callable robot skills in a registry (see skills/README.md).
+"""Task S: callable robot skills in a registry (see tasks/skills/README.md).
 
     from skills import registry, SkillContext
     ctx = SkillContext()

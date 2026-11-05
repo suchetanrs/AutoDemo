@@ -1,8 +1,8 @@
 # Task 6 grasp-pose layer on top of the task 5 perception image (autodemo-perception:latest,
-# built by `./run.sh seg-build`): adds Open3D for point clouds / registration. Same container
+# built by `./run.sh seg-build`, context perception/docker): adds Open3D for point clouds / registration. Same container
 # can then segment (GPU) and estimate grasps (CPU). Build: `./run.sh grasp-build`.
 FROM autodemo-perception:latest
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libgomp1 libegl1 \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install open3d==0.19.0
-WORKDIR /demo/perception
+WORKDIR /demo

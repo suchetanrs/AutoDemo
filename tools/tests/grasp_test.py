@@ -1,7 +1,7 @@
 """Task 6 test: segment captures (task 5 segmenter), estimate grasps / the bin drop point from
 perception only (grasp_pose.py), then score against ground truth.
 
-  python -m autodemo_perception.grasp_test --captures DIR [DIR ...] --out OUT [--model M] [--masks-from OUT5]
+  python -m tools.tests.grasp_test --captures DIR [DIR ...] --out OUT [--model M] [--masks-from OUT5]
 
 Scorer only: <capture>/gt/object_poses.json (sim object poses at the capture stamp). Ground truth
 grasp = task 4's grasp (same label as the estimate's chosen grasp) computed from the GT pose; for
@@ -19,9 +19,9 @@ import time
 
 import numpy as np
 
-from .grasp_pose import (OBJECTS, estimate_all, grasp_rot_err_deg, model, pose_matrix, q2R, world_grasps, wrap,
+from perception.pose.grasp_pose import (OBJECTS, estimate_all, grasp_rot_err_deg, model, pose_matrix, q2R, world_grasps, wrap,
                          yaw_of)
-from .grasp_render import render_all
+from perception.pose.grasp_render import render_all
 
 
 def gt_poses(capture):

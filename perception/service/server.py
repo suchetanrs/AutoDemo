@@ -1,13 +1,13 @@
 """HTTP perception service (stdlib only on top of the segmenter). One model, one request at a time.
 
-  python -m autodemo_perception.server [--model gdino-base+sam2.1-large+siglip] [--port 47200]
+  python -m perception.service.server [--model gdino-base+sam2.1-large+siglip] [--port 47200]
 
 GET  /health                -> {"model", "device", "ok"}
 POST /segment               {"rgb_npy_b64" | "rgb_png_b64", "prompts"?: {obj: [phrases]}}
                             -> {"objects": {obj: {"mask_npy_b64" (np.packbits of the HxW mask, see client.py),
                                 "shape", "score", "mask_score", "box", "phrase"}}, "timings", "model"}
 POST /segment_capture       {"capture_dir", "out_dir", "cams"?, "prompts"?} (paths as seen in this container,
-                            /demo = gz_mujoco_demo) -> writes <out>/<cam>/{<obj>_mask.png,detections.json,
+                            /demo = repo root) -> writes <out>/<cam>/{<obj>_mask.png,detections.json,
                             overlay.png} and returns the detections (no masks inline)
 POST /perceive              (task 7; needs the grasp image, autodemo-perception-grasp) {"capture_dir", "out_dir",
                             "render"?: true} -> segments into <out>/masks, estimates poses / grasps / bin drop
@@ -27,8 +27,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 from PIL import Image
 
-from .capture_io import segment_capture
-from .segmenter import make_segmenter
+from perception.capture_io import segment_capture
+from perception.segmentation.segmenter import make_segmenter
 
 LOCK = threading.Lock()
 SEG = None
@@ -41,7 +41,7 @@ def decode_rgb(req):
 
 
 def perceive(req):
-    from .grasp_pose import PICKABLE, estimate_all, in_bin, relations   # Open3D: grasp image only
+    from perception.pose.grasp_pose import PICKABLE, estimate_all, in_bin, relations   # Open3D: grasp image only
     t0 = time.time()
     cap, out = req["capture_dir"], req["out_dir"]
     masks = os.path.join(out, "masks")

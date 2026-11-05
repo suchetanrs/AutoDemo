@@ -1,6 +1,6 @@
 # How to run
 
-All commands are run from `gz_mujoco_demo/`.
+All commands are run from the repo root (AutoDemo/).
 
 ## Prerequisites (one time)
 
@@ -10,11 +10,11 @@ All commands are run from `gz_mujoco_demo/`.
 ## 1. Build (first time ~10 min)
 
 ```bash
-./build_gz.sh
+simulation/gz/build_gz.sh
 ```
 
 This builds the dependency image if it's missing, then compiles Gazebo Kura
-with MuJoCo into `gz_ws/`.
+with MuJoCo into `simulation/gz/gz_ws/`.
 
 ## 2. Run the demo
 
@@ -33,19 +33,19 @@ Kitchen and mobile Panda modes are archived (`../archive/gz_mujoco_demo/README.m
 
 | You changed | Run |
 |---|---|
-| `scripts/`, `worlds/`, `models/` | `./run.sh` (no build needed) |
-| Gazebo source in `gz_ws/src/` | `./build_gz.sh` (only changed files recompile) |
-| One Gazebo package | `./build_gz.sh --packages-select gz-physics` |
-| `docker/Dockerfile` | `./build_gz.sh image` |
+| `simulation/`, `execution/`, ... (Python) | `./run.sh` (no build needed) |
+| Gazebo source in `simulation/gz/gz_ws/src/` | `simulation/gz/build_gz.sh` (only changed files recompile) |
+| One Gazebo package | `simulation/gz/build_gz.sh --packages-select gz-physics` |
+| `simulation/gz/docker/Dockerfile` | `simulation/gz/build_gz.sh image` |
 
 ## Plan the motion without Gazebo
 
 ```bash
-python3 scripts/panda_plan.py
+python3 simulation/panda/panda_plan.py
 ```
 
 ## Physics settings
 
 `run.sh` turns on MuJoCo's noslip solver (`GZ_MUJOCO_NOSLIP_ITERATIONS=10`, via
-the local patch in `docker/patches/`); without it, the can creeps out of the
+the local patch in `simulation/gz/docker/patches/`); without it, the can creeps out of the
 grip. To compare, run `GZ_MUJOCO_NOSLIP_ITERATIONS=0 ./run.sh headless`.

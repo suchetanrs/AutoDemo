@@ -2,7 +2,7 @@
 
 The closed loop of task 7 split into named, callable skills in a registry, so a task planner (later an LLM
 through tool calls) decides the order and calls them one by one. Same rules as task 7: no sim ground truth in
-any skill (the skills run in the MoveIt image, which has no Gazebo bindings; `scripts/check_no_gt.py` checks
+any skill (the skills run in the MoveIt image, which has no Gazebo bindings; `tools/tests/check_no_gt.py` checks
 the code). The task 7 scorer is the only GT reader, at the end of a `skill-test` episode.
 
 | Skill | Kind | Parameters | Does |
@@ -36,7 +36,7 @@ in the tub succeeds without moving ("already in the tub"): calls are idempotent.
 ./run.sh skill-test                    # scored episode(s): fresh sim, SKILL_SEQ called one process per skill,
                                        #   then the task 7 scorer (every object in the bin): output/skill_test/
 SKILL_LAYOUT=cup_only SKILL_SEQ=pick_cup_place_in_tub SKILL_RUNS=2 ./run.sh skill-test
-python3 -m skills.test_registry        # unit check, host, no sim (from gz_mujoco_demo/)
+python3 -m tools.tests.test_registry        # unit check, host, no sim (from )
 ```
 
 From Python (MoveIt image, next to a running sim + bridge + perception service):
@@ -51,7 +51,7 @@ tools = registry.tools()                     # -> Anthropic Messages API `tools=
 
 ## Design
 
-- `skills/registry.py` (stdlib only): `Skill` = name, description, `fn(ctx, **args) -> dict`, JSON-schema
+- `tasks/skills/registry.py` (stdlib only): `Skill` = name, description, `fn(ctx, **args) -> dict`, JSON-schema
   `parameters` and `returns`, `preconditions`, `postconditions`, `failure_codes`, `kind`. `Registry.register`
   (schema-checked, unique names) / `list` / `get` / `call` / `tools`; a module-level default registry and an
   `@skill(...)` decorator. `call` validates the arguments against the schema, fills defaults, times the call and
@@ -59,15 +59,15 @@ tools = registry.tools()                     # -> Anthropic Messages API `tools=
   `Skill.tool()` is the LLM tool definition: `{name, description, input_schema}` (Anthropic format; OpenAI
   function tools take the same three fields). Pre/postconditions, failure codes and the result fields are
   appended to the description because the tool format has no slot for them; `Skill.spec()` keeps them structured.
-- `skills/library.py`: the skills. `pick_<obj>_place_in_tub` = `scripts/table_clean_loop.Loop.run(order=[obj])`,
+- `tasks/skills/library.py`: the skills. `pick_<obj>_place_in_tub` = `execution/table_clean_loop.Loop.run(order=[obj])`,
   the task 7 loop itself (no forked logic): capture -> perceive -> skip if not on the table / blocked ->
   `pick_planner` grasp + drop -> MoveIt + scripted moves -> re-capture until the object is off the table or the
   attempts are used up (task 7b rules: no identical retries on an unchanged scene). The loop summary (verdict,
   attempts, last outcome, first / last perception) is mapped to the result. `./run.sh table-clean` uses the same
   `Loop.run` with the full order (`cup,bowl,plate`).
-- `skills/context.py`: `SkillContext` holds one bridge client (UDP state port: one per process) and, only when an
+- `tasks/skills/context.py`: `SkillContext` holds one bridge client (UDP state port: one per process) and, only when an
   action skill needs it, one `Loop` (MoveItPy). Each call writes to `<out_root>/<NN>_<skill>/`.
-- Perception (task S additions, `perception/autodemo_perception/grasp_pose.py`): cup prompt `red plastic cup`;
+- Perception (task S additions, `perception/pose/grasp_pose.py`): cup prompt `red plastic cup`;
   masks made exclusive (a pixel claimed by two masks goes to the smaller one: the cup in front of the plate);
   cup pose = rim circle fit + base height from the rim (not the table plane) + 1-D height search + planar ICP;
   `relations()`: A `on_top_of` B when A's estimated centre is inside B's estimated footprint, A's lowest cloud

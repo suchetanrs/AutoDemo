@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Task S: PASS/FAIL table over `./run.sh skill-test` episodes (stdlib only, runs on the host).
 
-  skills/report.py OUT N GT_CHECK_RC SKILL_SEQ   -> stdout table, OUT/summary.json; exit 0 = all PASS
+  tools/reports/skills_report.py OUT N GT_CHECK_RC SKILL_SEQ   -> stdout table, OUT/summary.json; exit 0 = all PASS
 An episode passes when every skill call of SKILL_SEQ returned success, the task 7 scorer (sim ground truth,
 scorer only) passed every check and no capture of the skills has a gt/ dir.
 """

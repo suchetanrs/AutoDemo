@@ -1,15 +1,15 @@
 """Offline check of the agent loop + mock planner against a fake skill executor (host, no sim, stdlib only):
-    python3 -m planner.test_mock          (from gz_mujoco_demo/)
+    python3 -m tools.tests.test_mock       (from the repo root)
 The fake executor plays a tiny world (objects with location / supports) and answers in the skills' result
 format; pick outcomes can be scripted per call to exercise retries, give-up and object_blocked.
 """
 import json
 import sys
 
-from skills import registry
+from tasks.skills import registry
 
-from .agent import run_agent
-from .mock_model import MockPlannerModel
+from tasks.planner.agent import run_agent
+from tasks.planner.mock_model import MockPlannerModel
 
 SIZES = {"plate": [0.25, 0.2, 0.022], "bowl": [0.218, 0.218, 0.085], "cup": [0.09, 0.09, 0.095]}
 POSES = {"plate": (0.27, -0.16), "bowl": (0.32, 0.12), "cup": (0.23, -0.19), "bin": (0.55, -0.5)}

@@ -7,7 +7,7 @@ orientations (top-down with the fingers closing along x / along y, tilted 45 deg
 +x, horizontal toward +x): is there a collision-free IK solution (right arm at home,
 180-deg grasp symmetry allowed)? Writes reachability.json and prints a map per height.
 
-  python3 -m piperx_moveit.reachability [--out reachability.json] [--arm left|right|both]
+  python3 -m tools.reachability [--out reachability.json] [--arm left|right|both]
 """
 import argparse
 import json
@@ -17,8 +17,8 @@ import time
 
 import numpy as np
 
-from .api import PiperXMoveIt, tilted, top_down
-from .config import ARMS, DESC, HOME
+from planning.piperx_moveit.api import PiperXMoveIt, tilted, top_down
+from planning.piperx_moveit.config import ARMS, DESC, HOME
 
 
 class StaticBridge:

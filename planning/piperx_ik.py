@@ -1,8 +1,8 @@
 """Numeric IK for one PiperX arm (numpy only, no ROS / MoveIt).
 
-Used by the ground-truth pick-and-place driver (scripts/table_clean_gt.py), which
+Used by the ground-truth pick-and-place driver (tools/tests/table_clean_gt.py), which
 runs in the gz image next to the sim. No collision checking: the caller chooses
-collision-free waypoints. The MoveIt API (moveit/piperx_moveit) is the collision-
+collision-free waypoints. The MoveIt API (planning/piperx_moveit) is the collision-
 aware alternative.
 
   kin = ArmKin(pk.Rig(), "right")
@@ -14,7 +14,7 @@ import math
 
 import numpy as np
 
-import piperx_kin as pk
+from planning import piperx_kin as pk
 
 
 def pose_matrix(xyz, R):

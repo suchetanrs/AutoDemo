@@ -2,11 +2,11 @@
 """Task 7 scorer (scorer ONLY: the one task 7 process that reads sim ground truth).
 
 Runs in the gz image next to the sim. Records the initial object poses once the world runs,
-waits for the loop's "LOOP_END {...}" line on the status topic (scripts/table_clean_loop.py,
+waits for the loop's "LOOP_END {...}" line on the status topic (execution/table_clean_loop.py,
 relayed by the bridge), lets everything settle and checks, like task 4: each object inside the
 bin footprint (all hull points), centre of mass below the rim, settled; nothing fell off the
 lightbox floor; bin not pushed / tipped; arm home. Writes --result (checks, merged by
-scripts/sim_test.py) and says "DONE SUCCESS|FAILED" on the status topic.
+simulation/sim_test.py) and says "DONE SUCCESS|FAILED" on the status topic.
 
   table_clean_score.py --out DIR [--world piperx_table_clean] [--timeout 2400]
 """
@@ -23,9 +23,9 @@ from gz.msgs.pose_v_pb2 import Pose_V
 from gz.msgs.stringmsg_pb2 import StringMsg
 from gz.transport import Node
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import piperx_kin as pk  # noqa: E402
-from pick_planner import LIGHTBOX, ObjModel, q2R  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from planning import piperx_kin as pk  # noqa: E402
+from execution.pick_planner import LIGHTBOX, ObjModel, q2R  # noqa: E402
 
 KNOWN = ("plate", "bowl", "cup", "bin")      # the objects present in the world are scored (task S layouts)
 SETTLE_MAX_S = 20.0

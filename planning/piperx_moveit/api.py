@@ -1,9 +1,9 @@
 """Python API: collision-aware planning (MoveIt 2) + execution in the gz sim (UDP bridge).
 
-Runs in the MoveIt image (piperx-moveit-jazzy). The sim side is scripts/piperx_bridge.py
+Runs in the MoveIt image (piperx-moveit-jazzy). The sim side is simulation/bridge/piperx_bridge.py
 in the gz image; both use host networking.
 
-    from piperx_moveit.api import PiperXMoveIt, top_down
+    from planning.piperx_moveit.api import PiperXMoveIt, top_down
     rig = PiperXMoveIt()                                  # MoveItPy + bridge client
     r = rig.plan_and_execute("left", top_down(0.35, 0.15, 0.20, yaw=0.0))
     r = rig.plan_and_execute("right", joints=[0, 1.0, -0.8, 0, 0.5, 0])
@@ -87,7 +87,7 @@ def flip(pose):
 
 
 class BridgeClient:
-    """UDP client of scripts/piperx_bridge.py: latest sim state + commands."""
+    """UDP client of simulation/bridge/piperx_bridge.py: latest sim state + commands."""
 
     def __init__(self, state_port=STATE_PORT, cmd_port=CMD_PORT):
         self.rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

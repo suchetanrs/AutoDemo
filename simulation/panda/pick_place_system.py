@@ -1,6 +1,6 @@
 """gz-sim Python system: Panda pick-and-place controller.
 
-Loaded by gz-sim-python-system-loader-system (see worlds/can_on_plate.sdf),
+Loaded by gz-sim-python-system-loader-system (see simulation/panda/can_on_plate.sdf),
 so it runs inside the simulation loop, every 1 ms physics step. Control is
 in lockstep with MuJoCo: no transport latency, same result on every run.
 

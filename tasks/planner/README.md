@@ -5,7 +5,7 @@ An LLM-style task planner that clears the table by calling the skills of `skills
 a deterministic mock today and Claude later, with no other change.
 
 ```bash
-python3 -m planner.test_mock                  # offline: agent loop + mock vs a fake world (8 cases), host
+python3 -m tools.tests.test_mock                  # offline: agent loop + mock vs a fake world (8 cases), host
 ./run.sh skill-sim cup_on_plate               # terminal 1: sim + bridge + perception
 ./run.sh planner                              # terminal 2: one episode with the mock -> output/planner/
 ./run.sh planner --backend claude             # real Claude (needs `pip install anthropic` in the MoveIt image

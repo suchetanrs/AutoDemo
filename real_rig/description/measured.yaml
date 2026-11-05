@@ -1,5 +1,5 @@
 # What the rig's robot_description and /tf_static do NOT say, measured on the real rig (metres, degrees).
-# Input of scripts/gen_rig_description.py together with rig_snapshot/ (robot_description + /tf_static) and
+# Input of real_rig/description/gen_rig_description.py together with rig_snapshot/ (robot_description + /tf_static) and
 # real_camera_info.yaml. Every value has its source; "assumed" marks the ones nobody measured.
 # Frames: world = the rig URDF's world. "arm frame" = world as the arms' FK sees it; the scene camera's cloud
 # is offset from it by scene_camera.residual_cam_minus_arm (documented, NOT applied to the sim camera).

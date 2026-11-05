@@ -1,5 +1,5 @@
 {
- "generated_by": "scripts/gen_rig_description.py",
+ "generated_by": "real_rig/description/gen_rig_description.py",
  "sources": {
   "robot_description": "rig_snapshot/robot_description.urdf",
   "tf_static": "capture data/rig_grasp/raw/20261104_222617/cap1/meta_raw.json (/tf_static as recorded by real_rig_grab.py / grab.py)",

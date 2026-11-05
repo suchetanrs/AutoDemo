@@ -1,6 +1,6 @@
 """Planner episode (MoveIt image, next to a running sim + bridge + perception service):
 
-  python3 -m planner.run [--backend mock|claude] [--out DIR] [--max-turns 40] [--no-unpause] [--goal TEXT]
+  python3 -m tasks.planner.run [--backend mock|claude] [--out DIR] [--max-turns 40] [--no-unpause] [--goal TEXT]
 
 One process for the whole episode: one SkillContext (one bridge client, one MoveIt / Loop) serves every skill
 call, so MoveIt starts once. Writes OUT/transcript.json (rewritten every turn), OUT/planner_summary.json and
@@ -13,7 +13,7 @@ import os
 import sys
 import time
 
-from skills import SkillContext, registry
+from tasks.skills import SkillContext, registry
 
 from .agent import run_agent
 from .prompts import GOAL, SYSTEM

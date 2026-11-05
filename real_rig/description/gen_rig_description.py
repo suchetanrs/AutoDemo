@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""Build rig_description/ (the sim's copy of the rig) from the real rig's robot_description + /tf_static.
+"""Build planning/robot_description/ (the sim's and MoveIt's copy of the rig) from the real rig's robot_description + /tf_static.
 
 Inputs
-  rig_description/rig_snapshot/robot_description.urdf  the rig's URDF (tf_publisher bimanual_rig.urdf = what
+  real_rig/description/rig_snapshot/robot_description.urdf  the rig's URDF (tf_publisher bimanual_rig.urdf = what
                                                         arms_ll's robot_state_publisher publishes)
-  rig_description/rig_snapshot/tf_static.json           the rig's /tf_static (+ where it came from)
-  rig_description/measured.yaml                         what neither says: camera height/pitch/roll, tables,
+  real_rig/description/rig_snapshot/tf_static.json           the rig's /tf_static (+ where it came from)
+  real_rig/description/measured.yaml                      what neither says: camera height/pitch/roll, tables,
                                                         lightbox walls, start pose (sources in the file)
-  rig_description/real_camera_info.yaml                 the cameras' own camera_info (or rig_snapshot/real_camera_info.yaml
+  real_rig/description/real_camera_info.yaml              the cameras' own camera_info (or rig_snapshot/real_camera_info.yaml
                                                         when --live wrote one)
 Outputs (deterministic: same inputs -> byte-identical files)
-  rig_description/urdf/bimanual_rig.urdf   robot_description with every fixed joint /tf_static has set to /tf_static's
+  planning/robot_description/urdf/bimanual_rig.urdf   robot_description with every fixed joint /tf_static has set to /tf_static's
                                            value, <cam>_color frames (depth -> colour from /tf_static), the scene camera
                                            at the measured pose, the lightbox at the measured walls / floor height
-  rig_description/cameras.yaml             sim intrinsics = the real camera_info (distortion recorded, not modelled)
-  rig_description/rig_geometry.json        derived numbers for the scripts (tables, lightbox, bench, start pose)
+  planning/robot_description/cameras.yaml           sim intrinsics = the real camera_info (distortion recorded, not modelled)
+  planning/robot_description/rig_geometry.json      derived numbers for the scripts (tables, lightbox, bench, start pose)
 
   gen_rig_description.py                       regenerate from the snapshot
   gen_rig_description.py --check               exit 1 if the files on disk differ from a fresh generation
   gen_rig_description.py --from-capture META   take /tf_static from a capture's meta_raw.json (real_rig_grab / grab.py)
   gen_rig_description.py --live [--rig HOST]   refresh the snapshot from the running rig over ssh (read-only: one
-                                               throwaway --rm container, subscriptions only, scripts/rig_live_dump.py),
+                                               throwaway --rm container, subscriptions only, real_rig/description/rig_live_dump.py),
                                                then generate. --dry-run prints the ssh command only.
 """
 import argparse
@@ -36,12 +36,13 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import yaml
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import piperx_kin as pk  # noqa: E402
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from planning import piperx_kin as pk  # noqa: E402
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-DESC = ROOT / "rig_description"
-SNAP = DESC / "rig_snapshot"
+SRC = ROOT / "real_rig" / "description"          # inputs: snapshot, measured.yaml, real_camera_info.yaml
+DESC = ROOT / "planning" / "robot_description"   # outputs
+SNAP = SRC / "rig_snapshot"
 RIG = "clutterbot@100.103.65.90"
 CAMS = ("cam_335lg", "cam_305g", "cam_305g_b")
 SCENE_CAM = "cam_335lg"
@@ -126,7 +127,7 @@ def live_cmd(rig):
 
 def snapshot_live(rig, snap, dry_run=False):
     cmd = live_cmd(rig)
-    script = ROOT / "scripts" / "rig_live_dump.py"
+    script = SRC / "rig_live_dump.py"
     print("live:", " ".join(cmd[:-1]), repr(cmd[-1]), "<", script)
     if dry_run:
         return False
@@ -171,10 +172,10 @@ def generate(snap=SNAP):
     root = tree.getroot()
     tfj = json.load(open(snap / "tf_static.json"))
     tfs = {(t["parent"], t["child"]): T_of(t["xyz_wxyz"]) for t in tfj["tf_static"]}
-    meas = yaml.safe_load((DESC / "measured.yaml").read_text())
+    meas = yaml.safe_load((SRC / "measured.yaml").read_text())
     ci_path = snap / "real_camera_info.yaml"
     if not ci_path.exists():
-        ci_path = DESC / "real_camera_info.yaml"
+        ci_path = SRC / "real_camera_info.yaml"
     # the notes: section of real_camera_info.yaml is free text that is not valid YAML: parse the cameras only
     real_ci = yaml.safe_load(ci_path.read_text().split("\nnotes:", 1)[0])["cameras"]
     joints = {j.get("name"): j for j in root.findall("joint")}
@@ -258,9 +259,9 @@ def generate(snap=SNAP):
     block(lb, (0, yc, fz + h - t / 2), (d, span, t))                   # roof
 
     root.insert(0, ET.Comment(
-        "\n  GENERATED by scripts/gen_rig_description.py (do not edit): the rig's robot_description "
+        "\n  GENERATED by real_rig/description/gen_rig_description.py (do not edit): the rig's robot_description "
         f"(rig_snapshot/robot_description.urdf)\n  with /tf_static ({tfj['source']}),\n  colour optical frames, "
-        "and rig_description/measured.yaml (scene camera pose, lightbox walls, floor height).\n"))
+        "and real_rig/description/measured.yaml (scene camera pose, lightbox walls, floor height).\n"))
     ET.indent(tree, "  ")
     urdf = '<?xml version="1.0"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
@@ -278,7 +279,7 @@ def generate(snap=SNAP):
             | {"near": s["near"], "far": s["far"], "source": "real camera_info"},
             "depth_to_color": {"xyz": [round(float(v), 6) for v in Tdc[:3, 3]],
                                "source": "tf_static (sim: the colour sensor sits on <cam>_color)"}}
-    cam_yaml = ("# GENERATED by scripts/gen_rig_description.py (do not edit). Sim camera intrinsics = the real rig's\n"
+    cam_yaml = ("# GENERATED by real_rig/description/gen_rig_description.py (do not edit). Sim camera intrinsics = the real rig's\n"
                 f"# camera_info ({ci_path.relative_to(ROOT)}); poses: urdf/bimanual_rig.urdf (<cam>_depth for depth,\n"
                 "# <cam>_color for colour + segmentation). Distortion is recorded but NOT modelled in the sim (gz pinhole).\n"
                 + yaml.safe_dump({"cameras": cams}, sort_keys=False, default_flow_style=None, width=120))
@@ -287,9 +288,9 @@ def generate(snap=SNAP):
     x_front = T_lb[0, 3] - d / 2
     tables_xy = meas["tables"]["arm_table_size"]
     geo = {
-        "generated_by": "scripts/gen_rig_description.py",
+        "generated_by": "real_rig/description/gen_rig_description.py",
         "sources": {"robot_description": "rig_snapshot/robot_description.urdf", "tf_static": tfj["source"],
-                    "measured": "measured.yaml", "camera_info": str(ci_path.relative_to(DESC))},
+                    "measured": "measured.yaml", "camera_info": str(ci_path.relative_to(SRC))},
         "arm_table_z": round(arm_table_z, 6),
         "bowl_table_z": round(floor_z, 6),
         "lightbox_inner": {"x": [round(x_front, 6), round(T_lb[0, 3] + d / 2 - t, 6)],

@@ -24,9 +24,11 @@ No object poses are read or written outside DIR/gt/.
 import argparse
 import json
 import os
+import struct
 import sys
 import threading
 import time
+import zlib
 
 import numpy as np
 from gz.msgs.boolean_pb2 import Boolean
@@ -35,11 +37,47 @@ from gz.msgs.image_pb2 import Image
 from gz.msgs.pose_v_pb2 import Pose_V
 from gz.msgs.stringmsg_pb2 import StringMsg
 from gz.msgs.world_control_pb2 import WorldControl
+import yaml
 from gz.transport import Node
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rig_test import CAMS, R_OPT_GZ, false_colour, write_png  # noqa: E402
-from sim_test import call  # noqa: E402
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+sys.path.insert(0, ROOT)
+from simulation.sim_test import call  # noqa: E402
+
+CAMS = yaml.safe_load(open(os.path.join(ROOT, "planning", "robot_description", "cameras.yaml")))["cameras"]
+R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
+
+
+def write_png(path, a):
+    """Minimal PNG writer (no PIL in the image): uint8 HxW / HxWx3, uint16 HxW."""
+    a = np.ascontiguousarray(a)
+    h, w = a.shape[:2]
+    if a.dtype == np.uint16:
+        depth, ctype, raw = 16, 0, a.astype(">u2").tobytes()
+        row = w * 2
+    else:
+        ctype = 2 if a.ndim == 3 else 0
+        depth, raw = 8, a.astype(np.uint8).tobytes()
+        row = w * (3 if ctype == 2 else 1)
+    data = b"".join(b"\x00" + raw[i * row:(i + 1) * row] for i in range(h))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, depth, ctype, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(data, 6)) + chunk(b"IEND", b""))
+
+
+def false_colour(d, near, far):
+    """Depth [m] -> turbo-like RGB; invalid (0) black."""
+    t = np.clip((d - near) / (far - near), 0, 1)
+    r = np.clip(1.5 - np.abs(4 * t - 3), 0, 1)
+    g = np.clip(1.5 - np.abs(4 * t - 2), 0, 1)
+    b = np.clip(1.5 - np.abs(4 * t - 1), 0, 1)
+    rgb = (np.stack([r, g, b], -1) * 255).astype(np.uint8)
+    rgb[d <= 0] = 0
+    return rgb
+
 
 
 def stamp(m):
@@ -125,7 +163,7 @@ def K_of(m):
 
 def grab(cap, out, cams, gt_topics, world, timeout=180.0):
     """Subscribe to the image streams, keep the first stamp common to all of them, unsubscribe and
-    write the capture dir. -> (rc, message). Also used by scripts/piperx_bridge.py (task 7)."""
+    write the capture dir. -> (rc, message). Also used by simulation/bridge/piperx_bridge.py (task 7)."""
     end = time.time() + timeout
     with cap.lock:
         cap.buf.clear()

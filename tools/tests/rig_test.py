@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""PASS/FAIL test of the bimanual PiperX rig world (worlds/piperx_rig.sdf).
+"""PASS/FAIL test of the bimanual PiperX rig world (simulation/worlds/piperx_rig.sdf).
 
 Drives a paused gz sim from outside over gz transport (the same interface task 3
 uses) and checks:
   a) arm base and camera poses (sim truth from /piperx/state, read off the ECM)
      against the expanded rig URDF (forward kinematics at the sim's joint values),
      <= 2 cm / 2 deg; camera intrinsics (camera_info) against
-     rig_description/cameras.yaml: resolution exact, implied HFOV <= 2 deg,
+     planning/robot_description/cameras.yaml: resolution exact, implied HFOV <= 2 deg,
      principal point <= 2 px;
   b) both arms hold the home pose: tcp drift < 1 cm over 10 s;
   c) joint targets per arm reach < 0.05 rad, gripper open/close < 5 mm;
@@ -21,14 +21,11 @@ import argparse
 import json
 import math
 import os
-import struct
 import sys
 import threading
 import time
-import zlib
 
 import numpy as np
-import yaml
 from gz.msgs.camera_info_pb2 import CameraInfo
 from gz.msgs.double_pb2 import Double
 from gz.msgs.double_v_pb2 import Double_V
@@ -38,13 +35,12 @@ from gz.msgs.boolean_pb2 import Boolean
 from gz.msgs.world_control_pb2 import WorldControl
 from gz.transport import Node
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import piperx_kin as pk  # noqa: E402
-from sim_test import call, log_problems  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from planning import piperx_kin as pk  # noqa: E402
+from simulation.bridge.capture_frames import CAMS, R_OPT_GZ, false_colour, write_png  # noqa: E402,F401
+from simulation.sim_test import call, log_problems  # noqa: E402
 
 WORLD = "piperx_rig"
-CAMS = yaml.safe_load(open(os.path.join(pk.HERE, "..", "rig_description", "cameras.yaml")))["cameras"]
-R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
 POS_TOL, ROT_TOL, FOV_TOL, PP_TOL = 0.02, 2.0, 2.0, 2.0
 DRIFT_TOL, JOINT_TOL, GRIP_TOL = 0.01, 0.05, 0.005
 HOLD_S, SETTLE_S, MOVE_S = 10.0, 1.0, 4.0
@@ -65,37 +61,6 @@ def T_of(p7):
                  [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)]]
     T[:3, 3] = (x, y, z)
     return T
-
-
-def write_png(path, a):
-    """Minimal PNG writer (no PIL in the image): uint8 HxW / HxWx3, uint16 HxW."""
-    a = np.ascontiguousarray(a)
-    h, w = a.shape[:2]
-    if a.dtype == np.uint16:
-        depth, ctype, raw = 16, 0, a.astype(">u2").tobytes()
-        row = w * 2
-    else:
-        ctype = 2 if a.ndim == 3 else 0
-        depth, raw = 8, a.astype(np.uint8).tobytes()
-        row = w * (3 if ctype == 2 else 1)
-    data = b"".join(b"\x00" + raw[i * row:(i + 1) * row] for i in range(h))
-
-    def chunk(t, d):
-        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-    with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, depth, ctype, 0, 0, 0))
-                + chunk(b"IDAT", zlib.compress(data, 6)) + chunk(b"IEND", b""))
-
-
-def false_colour(d, near, far):
-    """Depth [m] -> turbo-like RGB; invalid (0) black."""
-    t = np.clip((d - near) / (far - near), 0, 1)
-    r = np.clip(1.5 - np.abs(4 * t - 3), 0, 1)
-    g = np.clip(1.5 - np.abs(4 * t - 2), 0, 1)
-    b = np.clip(1.5 - np.abs(4 * t - 1), 0, 1)
-    rgb = (np.stack([r, g, b], -1) * 255).astype(np.uint8)
-    rgb[d <= 0] = 0
-    return rgb
 
 
 class Client:

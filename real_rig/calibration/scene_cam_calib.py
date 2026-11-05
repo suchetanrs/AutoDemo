@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Scene-camera (cam_335lg) extrinsic calibration for the real rig from AprilTags at known table positions.
-Read-only on the rig: it only reads captures (or grabs one through scripts/rig_live_dump.py: a throwaway --rm
-container, subscriptions only). It never commands anything and never edits rig_description/: it prints the
-values to put into rig_description/measured.yaml (then run scripts/gen_rig_description.py). See CALIBRATION.md.
+Read-only on the rig: it only reads captures (or grabs one through real_rig/description/rig_live_dump.py: a throwaway --rm
+container, subscriptions only). It never commands anything and never edits planning/robot_description/: it prints the
+values to put into real_rig/description/measured.yaml (then run real_rig/description/gen_rig_description.py). See CALIBRATION.md.
 
 Modes
   extrinsic  static tags (tag36h11) flat on the table at known world positions (TAGS yaml) -> T_world_cam_335lg_link,
@@ -31,10 +31,10 @@ import cv2
 import numpy as np
 import yaml
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-import piperx_kin as pk  # noqa: E402
-from gen_rig_description import T_of, live_cmd, rot_x, rot_y  # noqa: E402
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from planning import piperx_kin as pk  # noqa: E402
+from real_rig.description.gen_rig_description import T_of, live_cmd, rot_x, rot_y  # noqa: E402
 
 CAM = "cam_335lg"
 DICTS = {"tag36h11": cv2.aruco.DICT_APRILTAG_36h11, "tag25h9": cv2.aruco.DICT_APRILTAG_25h9,
@@ -109,7 +109,7 @@ def grab_live(rig, out, cam=CAM):
     """One read-only capture: rig_live_dump.py --color CAM in a throwaway container on the rig."""
     cmd = live_cmd(rig)
     cmd[-1] = cmd[-1].replace("python3 -'", f"python3 - --color {cam}'")
-    script = ROOT / "scripts" / "rig_live_dump.py"
+    script = ROOT / "real_rig" / "description" / "rig_live_dump.py"
     res = subprocess.run(cmd, stdin=open(script), capture_output=True, text=True, timeout=150)
     if "@@RIG_DUMP_BEGIN@@" not in res.stdout:
         raise SystemExit(f"live grab failed (rc {res.returncode}):\n{res.stderr[-2000:]}")

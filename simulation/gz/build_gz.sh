@@ -3,9 +3,9 @@
 # container. Builds are incremental (colcon build/ dirs + ccache persist on the
 # host), so editing a source file or patch only recompiles what changed.
 #
-#   ./build_gz.sh                        build everything that changed
-#   ./build_gz.sh --packages-select gz-physics    (any extra colcon args)
-#   ./build_gz.sh image                  (re)build only the dependency image
+#   simulation/gz/build_gz.sh                        build everything that changed
+#   simulation/gz/build_gz.sh --packages-select gz-physics    (any extra colcon args)
+#   simulation/gz/build_gz.sh image                  (re)build only the dependency image
 set -euo pipefail
 cd "$(dirname "$0")"
 IMAGE=gz-kura-mujoco:latest

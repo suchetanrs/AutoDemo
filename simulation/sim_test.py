@@ -7,7 +7,7 @@ log) and print PASS/FAIL per check.
 The scripted test itself runs inside gz-sim as a Python system. If it writes
 {"checks": [...]} to --result (default $SIM_TEST_OUT, else <out>/result.json),
 those checks are used; otherwise the check is that the status says DONE SUCCESS
-(e.g. scripts/pick_place_system.py).
+(e.g. simulation/panda/pick_place_system.py).
 
   sim_test.py --out DIR [--world can_on_plate] [--camera scene_cam]
               [--video out.mp4] [--log gz_sim.log] [--timeout 300]

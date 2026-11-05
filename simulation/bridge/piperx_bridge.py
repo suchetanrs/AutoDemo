@@ -18,7 +18,7 @@ networking). This process is the only gz-side piece of task 3.
                                          -> /cam_335lg/record_video (scene camera MP4)
     {"cmd": "capture", "out": "/demo/output/..../cap1"}   (task 7)
         one synchronized RGB / depth / camera_info set of every rig camera written to "out"
-        (scripts/capture_frames.py layout, never gt/), then "out"/capture_done.json
+        (simulation/bridge/capture_frames.py layout, never gt/), then "out"/capture_done.json
         {"ok", "message"} as the completion signal (the client waits for that file)
     {"cmd": "status", "text": "..."}                  -> --status topic (task 7 progress lines)
 
@@ -113,9 +113,9 @@ class Bridge:
     def capture(self, out):
         with self.cap_lock:
             try:
-                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-                import capture_frames as cf
-                from rig_test import CAMS
+                sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+                from simulation.bridge import capture_frames as cf
+                CAMS = cf.CAMS
                 if self.cap is None:
                     self.cap = cf.Capture(list(CAMS), gt=False)
                 rc, text = cf.grab(self.cap, out, list(CAMS), [], self.world, timeout=120)

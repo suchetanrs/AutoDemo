@@ -21,7 +21,7 @@ Why this combination (dev frames, logs/t5_dev_*.log in the session folder; bench
 - The bin phrase "dark blue plastic tub" scored highest of navy bin / blue tub / storage bin / black tub.
 
 ## Pipeline input: captures
-`./run.sh seg-capture [DIR]` (scripts/capture_frames.py, gz image) writes one synchronized set (same sim stamp)
+`./run.sh seg-capture [DIR]` (simulation/bridge/capture_frames.py, gz image) writes one synchronized set (same sim stamp)
 per camera: `DIR/<cam>/{color.png, depth.npy (float32 m, 0 = invalid), depth_mm.png, camera_info.json}` and
 `DIR/meta.json` (arm joints). `camera_info.json` has the colour and depth K, sizes and the camera pose in the
 world (gz sensor frame; the sim's FK of the rig = URDF FK). `DIR/gt/<cam>_labels.png` are the segmentation
@@ -31,7 +31,7 @@ object poses. The capture world adds scorer-only segmentation cameras to the wri
 ## Interface for tasks 6/7
 Python (inside this image):
 ```python
-from autodemo_perception.segmenter import make_segmenter, DEFAULT_PROMPTS
+from perception.segmentation.segmenter import make_segmenter, DEFAULT_PROMPTS
 seg = make_segmenter("gdino-base+sam2.1-large+siglip")
 dets = seg.segment(rgb)   # DEFAULT_PROMPTS = {"plate": ["beige plate"], "bowl": ["pink bowl"], "bin": ["dark blue plastic tub"]}
 dets["plate"].mask, .box, .score, .mask_score, .phrase   # mask HxW bool in the colour image
@@ -41,7 +41,7 @@ that method and registers a name in `make_segmenter`.
 
 HTTP (`./run.sh seg-serve`, 127.0.0.1:47200; client `autodemo_perception/client.py` needs only numpy):
 ```python
-from autodemo_perception.client import segment, segment_capture
+from perception.service.client import segment, segment_capture
 dets = segment(rgb)                     # {obj: {"mask": bool HxW, "score", "mask_score", "box", "phrase"}}
 segment_capture("/demo/output/seg_capture", "/demo/output/seg_capture/masks")   # file based
 ```
@@ -56,16 +56,16 @@ fused cloud inside the estimated bin footprint: already cleared). Writes `<out>/
 
 ## Test
 `./run.sh seg-test`: 3 fresh sim captures (run 1 nominal, runs 2-3 with object poses +-2 cm / +-10 deg and
-lights x0.85-1.15), then `autodemo_perception.seg_test` scores IoU per camera/object against the labels
+lights x0.85-1.15), then `tools.tests.seg_test` scores IoU per camera/object against the labels
 (visible objects need IoU >= 0.7; detections of absent objects fail). `SEG_MODELS=a,b,...` benchmarks more
 models (names in `segmenter.DETECTORS` / `SAMS`).
 
 # Grasp poses (task 6): `autodemo_perception/grasp_pose.py`
 
 Grasp poses for the plate and bowl and the bin drop point, from perception only: task 5 masks + depth +
-camera intrinsics/pose (`camera_info.json`) + the known meshes in `object_models/` (they would exist on the
+camera intrinsics/pose (`camera_info.json`) + the known meshes in `perception/object_models/` (they would exist on the
 real rig too). No sim object pose is read (`<capture>/gt/` is for the scorer). CPU only, ~3-5 s per capture.
-Image `autodemo-perception-grasp:latest` = this image + Open3D (`perception/Dockerfile.grasp`,
+Image `autodemo-perception-grasp:latest` = this image + Open3D (`perception/docker/Dockerfile.grasp`,
 `./run.sh grasp-build`), so one container can segment and estimate.
 
 Method (model-free + known-mesh registration):
@@ -85,15 +85,15 @@ Method (model-free + known-mesh registration):
    of the long divider 2 cm beside the T-junction (then the other divider offsets, then rim grasps); bowl =
    front wall (facing world -x) 4 cm below the lip, hand along the 25-deg wall (then +-15/30 deg around the
    rim). Bin: drop point = opening centre at rim height, plus the bin pose (opening `inner_top`).
-5. Each grasp is checked for IK (+ 8 cm pre-grasp) with `scripts/piperx_ik.py` (right arm, no collisions);
+5. Each grasp is checked for IK (+ 8 cm pre-grasp) with `planning/piperx_ik.py` (right arm, no collisions);
    `grasp` = the first reachable candidate.
 
 ```python
-from autodemo_perception.grasp_pose import estimate, estimate_all
+from perception.pose.grasp_pose import estimate, estimate_all
 r = estimate(capture_dir, "plate", masks=masks_dir)   # masks: dir <cam>/<obj>_mask.png or {cam: {obj: mask}}
 r["grasp"]["T"]          # 4x4 TCP pose (world, <arm>_tcp convention: z approach, x closing); 180 deg about z = same grasp
 r["grasp"]["label"], r["grasp"]["reachable"], r["grasp"]["q"]   # task 4 label, IK result (right arm)
-r["grasps"]              # all candidates, task 4 order;  r["T_obj"] object pose (bottom-centre frame, as object_models/)
+r["grasps"]              # all candidates, task 4 order;  r["T_obj"] object pose (bottom-centre frame, as perception/object_models/)
 r["confidence"]          # 0..1 (fit inliers within 5 mm, cloud size, plate flip margin); r["ok"], r["error"]
 estimate(capture_dir, "bin", masks=masks_dir)["drop_point"]   # [x, y, z]; r["T_obj"] for drop planning
 res, scene = estimate_all(capture_dir, masks_dir)              # all three, one cloud pass
@@ -101,9 +101,9 @@ res, scene = estimate_all(capture_dir, masks_dir)              # all three, one 
 The bin's `T_obj` / the plate's and bowl's `T_obj` can replace the sim poses in task 4's planner
 (`table_clean_gt.Planner`), which is how task 7 can reuse the scripted executor.
 
-CLI: `./run.sh grasp-estimate CAPTURE [OUT]` (paths under gz_mujoco_demo; segments first, or reuses
+CLI: `./run.sh grasp-estimate CAPTURE [OUT]` (paths under the repo root; segments first, or reuses
 `GRASP_MASKS=dir`) -> `OUT/grasps.json`, `OUT/<cam>_grasp.png` (mesh + grasp drawn into each view),
-`OUT/topdown_cloud.png`. In-container: `python -m autodemo_perception.grasp_pose --capture DIR [--masks DIR] --out DIR`.
+`OUT/topdown_cloud.png`. In-container: `python -m perception.pose.grasp_pose --capture DIR [--masks DIR] --out DIR`.
 
 Test: `./run.sh grasp-test` (`autodemo_perception/grasp_test.py`): 3 fresh captures (nominal, jittered
 +-2 cm / +-10 deg, jittered + plate yaw +`GRASP_YAW` deg), segmentation, estimation, scoring against the sim

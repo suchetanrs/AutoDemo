@@ -1,6 +1,6 @@
 """Task 5 scorer: segment capture dirs and compare the masks with the sim segmentation camera.
 
-  python -m autodemo_perception.seg_test --captures DIR [DIR ...] --out OUT [--models m1,m2,...]
+  python -m tools.tests.seg_test --captures DIR [DIR ...] --out OUT [--models m1,m2,...]
 
 The segmenter sees only <capture>/<cam>/color.png. The scorer reads <capture>/gt/<cam>_labels.png
 (labels from gen_piperx_rig.LABELS). Per camera with ground truth and per object:
@@ -24,8 +24,8 @@ import numpy as np
 import torch
 from PIL import Image
 
-from .capture_io import capture_cams, load_rgb, overlay, save_result
-from .segmenter import DEFAULT_PROMPTS, make_segmenter
+from perception.capture_io import capture_cams, load_rgb, overlay, save_result
+from perception.segmentation.segmenter import DEFAULT_PROMPTS, make_segmenter
 
 LABELS = {"plate": 30, "bowl": 40, "bin": 50, "cup": 60}
 

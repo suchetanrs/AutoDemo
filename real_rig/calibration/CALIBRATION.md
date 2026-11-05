@@ -2,8 +2,8 @@
 
 `scene_cam_calib.py` measures where the scene camera (`cam_335lg`) is, from AprilTags lying on the table at
 known positions. It is read-only on the rig: it reads a capture, or grabs one through a throwaway container
-that only subscribes. It never moves an arm and never edits `rig_description/`. It prints the values for
-`rig_description/measured.yaml`. Then `scripts/gen_rig_description.py` rebuilds the sim's rig from them.
+that only subscribes. It never moves an arm and never edits `planning/robot_description/`. It prints the values for
+`real_rig/description/measured.yaml`. Then `real_rig/description/gen_rig_description.py` rebuilds the sim's rig from them.
 
 Why: the camera pose in use (pitch 50.8 deg, roll 0.3 deg, height from a tape measurement plus an assumed
 4 mm lens offset) comes from table-plane fits. The scene cloud is still (+2.0, -2.0, -0.25) cm off the right
@@ -26,7 +26,7 @@ arm's FK and about 3 cm off the left arm's. Tags at known positions pin down x, 
    Write the values into a copy of `tags_example.yaml`. Aim for 2 mm; that error goes straight into the result.
 3. Capture and solve, either from the laptop (read-only grab over ssh) or from an existing capture:
    ```bash
-   cd gz_mujoco_demo
+   cd AutoDemo   # repo root
    python3 calibration/scene_cam_calib.py extrinsic --tags my_tags.yaml --live          # grabs one frame
    python3 calibration/scene_cam_calib.py extrinsic --tags my_tags.yaml --capture RAW/cap1 RAW/cap2
    ```
@@ -35,8 +35,8 @@ arm's FK and about 3 cm off the left arm's. Tags at known positions pin down x, 
    - `reproj_rms_px` should be below ~1 px. If it is above 2 px, a tag position is wrong or a tag is not flat.
    - `vs_rig_description` gives the change from the current sim/rig pose.
    - Move one tag, re-measure, re-run: the result should move by less than about 3 mm or 0.2 deg.
-5. Apply: copy `suggested_measured_yaml` (pitch, roll) into `rig_description/measured.yaml` `scene_camera`, then run
-   `python3 scripts/gen_rig_description.py` and `./run.sh rig` (sim poses = new description, 0 cm / 0 deg).
+5. Apply: copy `suggested_measured_yaml` (pitch, roll) into `real_rig/description/measured.yaml` `scene_camera`, then run
+   `python3 real_rig/description/gen_rig_description.py` and `./run.sh rig` (sim poses = new description, 0 cm / 0 deg).
    If x, y or yaw differ from `/tf_static` by more than ~1 cm or 0.5 deg, the rig URDF's camera mount
    (tf_publisher `scene_camera_behind`) is wrong. Report that to the rig owner rather than patching the sim
    silently. The generator takes x, y and yaw from `/tf_static`.

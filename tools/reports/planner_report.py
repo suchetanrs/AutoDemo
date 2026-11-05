@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Task P: PASS/FAIL table over `./run.sh planner-test` episodes (stdlib only, host).
 
-  python3 planner/report.py OUT GT_CHECK_RC NAME[,NAME...]   -> stdout table, OUT/summary.json; exit 0 = all PASS
+  python3 tools/reports/planner_report.py OUT GT_CHECK_RC NAME[,NAME...]   -> stdout table, OUT/summary.json; exit 0 = all PASS
 
 An episode passes when
   - the task 7 scorer (sim ground truth, scorer only, at episode end) passed every check: every object in the tub,
@@ -17,7 +17,7 @@ import json
 import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+MOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tasks", "planner", "mock_model.py")
 
 
 def load(p):
@@ -28,7 +28,7 @@ def load(p):
 
 
 def mock_inputs_ok():
-    tree = ast.parse(open(os.path.join(HERE, "mock_model.py")).read())
+    tree = ast.parse(open(MOCK).read())
     mods = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):

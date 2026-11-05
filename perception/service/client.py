@@ -1,6 +1,6 @@
 """Client for the perception service; needs only numpy + stdlib (works in the gz and MoveIt images).
 
-    from autodemo_perception.client import segment     # or copy this file
+    from perception.service.client import segment     # or copy this file
     dets = segment(rgb, {"plate": ["beige plate", "plate"]})   # {obj: {"mask": HxW bool, "score", "box", ...}}
 """
 import base64
@@ -38,7 +38,7 @@ def segment(rgb, prompts=None, url=URL, timeout=60):
 
 
 def segment_capture(capture_dir, out_dir, cams=None, prompts=None, url=URL, timeout=120):
-    """Paths as the service container sees them (/demo = gz_mujoco_demo)."""
+    """Paths as the service container sees them (/demo = repo root)."""
     req = {"capture_dir": capture_dir, "out_dir": out_dir}
     if cams:
         req["cams"] = cams
@@ -49,7 +49,7 @@ def segment_capture(capture_dir, out_dir, cams=None, prompts=None, url=URL, time
 
 def perceive(capture_dir, out_dir, render=True, url=URL, timeout=300):
     """Task 7: segment + poses / grasps / bin drop point of a capture (service in the grasp image).
-    Paths as the service container sees them (/demo = gz_mujoco_demo)."""
+    Paths as the service container sees them (/demo = repo root)."""
     import urllib.error
     try:
         res = _post("/perceive", {"capture_dir": capture_dir, "out_dir": out_dir, "render": render}, url, timeout)

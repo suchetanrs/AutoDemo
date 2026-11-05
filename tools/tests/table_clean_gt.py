@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Task 4: scripted ground-truth table cleaning on the PiperX rig sim.
 
-Runs in the gz image next to `gz sim worlds/piperx_table_clean.sdf` (scripts/sim_test.py
+Runs in the gz image next to `gz sim simulation/worlds/piperx_table_clean.sdf` (simulation/sim_test.py
 unpauses the world and records the MP4). This is the ONLY pipeline allowed to read sim
 ground truth: object poses come from /world/<w>/dynamic_pose/info (SceneBroadcaster).
 
 Per object (plate, then bowl), with the right arm (the only arm that reaches the bin):
-  1. grasp from the object pose + its known model (object_models/<name>/model.json):
+  1. grasp from the object pose + its known model (perception/object_models/<name>/model.json):
      plate: vertical pinch of the long divider ridge beside the T-junction (fallback: a
      rim, hand parallel to the 13-deg wall); bowl: the rim point facing the robot,
      fingers straddling the wall 4 cm below the lip, hand parallel to the 25-deg wall;
   2. a drop pose over the bin: TCP poses (x, y, z, pitch) where the carried object,
      predicted rigidly from the grasp, lies over the bin opening above the rim;
-  3. scripted motion, no planner: numeric IK (scripts/piperx_ik.py) on waypoints, joint
+  3. scripted motion, no planner: numeric IK (planning/piperx_ik.py) on waypoints, joint
      moves (trapezoid) and straight TCP lines (approach, lift, transit), each sent as ONE
      /piperx/joint_traj; every path is checked against the bin, the floor and the other
      object (simple point-vs-box tests);
@@ -38,10 +38,10 @@ from gz.msgs.pose_v_pb2 import Pose_V
 from gz.msgs.stringmsg_pb2 import StringMsg
 from gz.transport import Node
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import piperx_kin as pk  # noqa: E402
-from piperx_ik import joint_path, rot_err  # noqa: E402
-from pick_planner import ARM, JOINT_VMAX, LIGHTBOX, OPEN_W, ORDER, Planner, q2R  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from planning import piperx_kin as pk  # noqa: E402
+from planning.piperx_ik import joint_path, rot_err  # noqa: E402
+from execution.pick_planner import ARM, JOINT_VMAX, LIGHTBOX, OPEN_W, ORDER, Planner, q2R  # noqa: E402
 
 
 class Sim:

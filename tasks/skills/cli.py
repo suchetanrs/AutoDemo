@@ -1,11 +1,11 @@
 """Skill CLI (`./run.sh skill ...`, runs in the MoveIt image against a running sim + bridge + perception
 service, e.g. `./run.sh skill-sim`):
 
-  python3 -m skills.cli list                    names, kinds, one-line descriptions
-  python3 -m skills.cli specs                   full specs (parameters, returns, pre/postconditions) as JSON
-  python3 -m skills.cli tools                   LLM tool definitions (Anthropic `tools` format) as JSON
-  python3 -m skills.cli call NAME ['{"max_attempts": 2}'] [--out DIR] [--result FILE] [--no-unpause]
-  python3 -m skills.cli end [--label TEXT]      tell a waiting scorer that the episode is over
+  python3 -m tasks.skills.cli list                    names, kinds, one-line descriptions
+  python3 -m tasks.skills.cli specs                   full specs (parameters, returns, pre/postconditions) as JSON
+  python3 -m tasks.skills.cli tools                   LLM tool definitions (Anthropic `tools` format) as JSON
+  python3 -m tasks.skills.cli call NAME ['{"max_attempts": 2}'] [--out DIR] [--result FILE] [--no-unpause]
+  python3 -m tasks.skills.cli end [--label TEXT]      tell a waiting scorer that the episode is over
                                                 (status line "[loop] LOOP_END {...}", `./run.sh skill-test`)
 call prints the result JSON (last stdout line) and exits 0 on success, 1 on failure.
 """

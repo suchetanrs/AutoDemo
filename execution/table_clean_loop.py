@@ -2,7 +2,7 @@
 """Task 7: closed-loop table cleaning from perception only (no sim ground truth in the loop).
 
 Runs in the MoveIt image (piperx-moveit-jazzy, cwd /demo/moveit) next to:
-  - the sim + scripts/piperx_bridge.py (gz image): joint trajectories, gripper, state, camera
+  - the sim + simulation/bridge/piperx_bridge.py (gz image): joint trajectories, gripper, state, camera
     captures ({"cmd": "capture"}) and status lines, all over the UDP bridge;
   - the perception service (grasp image, `./run.sh seg-serve`-like, POST /perceive): masks (task 5),
     object poses / grasps / bin drop point (task 6) and "in_bin" per object.
@@ -11,7 +11,7 @@ joint state and the gripper opening (what the real rig has).
 
 Loop: capture -> perceive -> pick the first object of ORDER that is detected outside the bin ->
 planning scene from perception (table plane, bin walls from the bin estimate, the other objects as
-boxes) -> task 4's Planner (scripts/pick_planner.py) on the estimated poses picks the grasp, the
+boxes) -> task 4's Planner (execution/pick_planner.py) on the estimated poses picks the grasp, the
 drop pose and the scripted segments -> execute:
   open, MoveIt (OMPL) to the pre-grasp | scripted line approach | close | scripted line lift |
   MoveIt carry to the drop pose (checked with the carried object vs the bin) | open | scripted
@@ -23,10 +23,10 @@ An object something stands on (perception "supports", e.g. the plate under a cup
 that is gone. A MoveIt failure (planning / validation) falls back to task 4's checked scripted path
 (counted). Loop.run(order=[obj]) is also the body of the pick_<obj>_place_in_tub skills (skills/).
 
-  python3 /demo/scripts/table_clean_loop.py --out /demo/output/table_clean/ep1
+  python3 /demo/execution/table_clean_loop.py --out /demo/output/table_clean/ep1
 Writes OUT/trace.json (every iteration: masks dir, estimates, plan, moves, jaws, timings, outcome),
 OUT/loop_summary.json and OUT/cap<k>/ (capture + perception masks / renders); sends
-"LOOP_END {json}" on the status topic (the scorer, scripts/table_clean_score.py, waits for it).
+"LOOP_END {json}" on the status topic (the scorer, tools/table_clean_score.py, waits for it).
 """
 import argparse
 import json
@@ -37,15 +37,12 @@ import time
 
 import numpy as np
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-for p in (HERE, os.path.join(ROOT, "moveit"), os.path.join(ROOT, "perception")):
-    sys.path.insert(0, p)
-import piperx_kin as pk  # noqa: E402
-import pick_planner as pp  # noqa: E402
-from autodemo_perception.client import perceive  # noqa: E402
-from piperx_ik import joint_path  # noqa: E402
-from piperx_moveit.api import BridgeClient, PiperXMoveIt, quat_from_matrix  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from execution import pick_planner as pp  # noqa: E402
+from perception.service.client import perceive  # noqa: E402
+from planning import piperx_kin as pk  # noqa: E402
+from planning.piperx_ik import joint_path  # noqa: E402
+from planning.piperx_moveit.api import BridgeClient, PiperXMoveIt, quat_from_matrix  # noqa: E402
 
 ARM = pp.ARM
 OBJECTS = ("plate", "bowl", "cup")      # pickable objects the perception service reports

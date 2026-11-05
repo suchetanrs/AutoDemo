@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PASS/FAIL test of task 3: MoveIt plans + the gz sim executes (./run.sh moveit-test).
 
-Needs the rig sim + scripts/piperx_bridge.py running (run.sh starts both).
+Needs the rig sim + simulation/bridge/piperx_bridge.py running (run.sh starts both).
   1) per arm, 10 scene poses (top-down pre-grasps over the plate/bowl area, a pose
      over the bin at the back right for the right arm, a tilted pose, home):
      planned (collision-aware IK + OMPL), executed in the sim; final joint error
@@ -16,7 +16,7 @@ Needs the rig sim + scripts/piperx_bridge.py running (run.sh starts both).
      kinematically); plus the setpoint-vs-joint lag during planned moves.
 Writes OUT/summary.json, OUT/summary.txt; exit code 0 = all checks pass.
 
-  python3 -m piperx_moveit.moveit_test --out /metrics/t3/run1
+  python3 -m tools.tests.moveit_test --out /metrics/t3/run1
 """
 import argparse
 import json
@@ -26,8 +26,8 @@ import time
 
 import numpy as np
 
-from .api import PiperXMoveIt, flip, matrix_from_quat, tilted, top_down
-from .config import ARMS
+from planning.piperx_moveit.api import PiperXMoveIt, flip, matrix_from_quat, tilted, top_down
+from planning.piperx_moveit.config import ARMS
 
 JOINT_TOL, POS_TOL, ROT_TOL = 0.05, 0.01, 3.0
 # Scene (rig/world frame, metres). Arm bases at (0, +-0.355, 0.015) since task M (11.5 cm lower than

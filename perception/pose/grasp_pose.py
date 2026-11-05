@@ -1,10 +1,10 @@
 """Task 6: grasp poses (plate, bowl) and the bin drop point from perception only.
 
 Inputs, all available on the real rig too:
-  - a capture dir (scripts/capture_frames.py): <cam>/{color.png, depth.npy, camera_info.json}
+  - a capture dir (simulation/bridge/capture_frames.py): <cam>/{color.png, depth.npy, camera_info.json}
     (colour + depth intrinsics, camera pose in the world from the rig FK);
   - masks in the colour image (task 5 segmenter): <masks>/<cam>/<obj>_mask.png, or a dict;
-  - the known object meshes object_models/<obj>/ (visual OBJ + model.json).
+  - the known object meshes perception/object_models/<obj>/ (visual OBJ + model.json).
 Never reads <capture>/gt/ (scorer only) or any sim object pose.
 
 Method (model-free + known-mesh refinement, CPU only):
@@ -16,18 +16,18 @@ Method (model-free + known-mesh refinement, CPU only):
      fit of the rim; then ICP of the mesh (visible-side samples) with x, y, yaw free and the base on
      the table plane, from every yaw hypothesis (plate k*90 deg: the 3-compartment plate is
      asymmetric, the best fit picks the flip; bin 0/90; bowl symmetric, yaw fixed at 0);
-  4. grasps = task 4's grasp definitions (object frame, scripts/table_clean_gt.py) mapped by the
+  4. grasps = task 4's grasp definitions (object frame, tools/tests/table_clean_gt.py) mapped by the
      estimated pose: plate divider pinch beside the T-junction (then the other divider / rim
      candidates), bowl front-wall pinch 4 cm below the lip with the hand along the 25-deg wall;
      bin -> drop point = opening centre at rim height (+ the bin pose for drop planning);
-  5. reachability of each grasp (+ 8 cm pre-grasp) for the right arm with scripts/piperx_ik.py.
+  5. reachability of each grasp (+ 8 cm pre-grasp) for the right arm with planning/piperx_ik.py.
 
-  from autodemo_perception.grasp_pose import estimate
+  from perception.pose.grasp_pose import estimate
   r = estimate(capture_dir, "plate", masks=masks_dir)
   r["grasp"]["T"]       # 4x4 TCP pose in the world (the 180-deg turn about its z is the same grasp)
   r["confidence"]       # 0..1;  r["T_obj"] the estimated object pose (bottom-centre frame)
   estimate(capture_dir, "bin", masks=masks_dir)["drop_point"]   # [x, y, z] world
-CLI: python -m autodemo_perception.grasp_pose --capture DIR [--masks DIR] [--objects plate,bowl,bin] [--out DIR]
+CLI: python -m perception.pose.grasp_pose --capture DIR [--masks DIR] [--objects plate,bowl,bin] [--out DIR]
      (no --masks: segments the capture first; `./run.sh grasp-estimate CAPTURE [OUT]`)
 """
 from __future__ import annotations
@@ -46,12 +46,12 @@ from scipy.spatial import cKDTree
 
 ROOT = os.environ.get("AUTODEMO_ROOT",
                       os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-MODELS = os.path.join(ROOT, "object_models")
+MODELS = os.path.join(ROOT, "perception", "object_models")
 OBJECTS = ("plate", "bowl", "bin", "cup")
 PICKABLE = ("plate", "bowl", "cup")
 R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
-# floor area used for the table plane: the lightbox's inner faces (rig_description/rig_geometry.json, generated)
-_GEO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rig_description", "rig_geometry.json")
+# floor area used for the table plane: the lightbox's inner faces (planning/robot_description/rig_geometry.json, generated)
+_GEO = os.path.join(ROOT, "planning", "robot_description", "rig_geometry.json")
 LIGHTBOX = ({k: tuple(v) for k, v in json.load(open(_GEO))["lightbox_inner"].items() if k in "xy"}
             if os.path.exists(_GEO) else dict(x=(0.10, 1.00), y=(-0.69, 0.69)))
 MIN_MASK_PX = 1500          # views with fewer mask pixels are ignored (image-edge slivers)
@@ -61,7 +61,7 @@ VOXEL = 0.003
 TIP = 0.018                 # fingertips beyond the TCP (URDF: tcp 0.12, tips 0.138), as task 4
 PLATE_TIP_CLEAR = 0.002     # task 4: fingertips 2 mm above the plate floor
 PRE = 0.08                  # pre-grasp retreat along the approach (task 4)
-RIM_GRASP_DEPTH = {"bowl": 0.04, "cup": 0.035}   # fingertips below the lip (= scripts/pick_planner.py)
+RIM_GRASP_DEPTH = {"bowl": 0.04, "cup": 0.035}   # fingertips below the lip (= execution/pick_planner.py)
 
 
 # ---------------------------------------------------------------- small math
@@ -115,7 +115,7 @@ def grasp_rot_err_deg(Ra, Rb):
 
 # ---------------------------------------------------------------- object models
 class ObjectModel:
-    """Known mesh (object_models/<name>/): metadata + area-weighted surface samples that a camera
+    """Known mesh (perception/object_models/<name>/): metadata + area-weighted surface samples that a camera
     above the table can see (faces not pointing down)."""
 
     def __init__(self, name, spacing=0.002, seed=0):
@@ -158,7 +158,7 @@ def model(name):
 
 # ---------------------------------------------------------------- grasps (object frame, = task 4)
 def object_grasps(name):
-    """Task 4's grasp candidates in the object frame (scripts/pick_planner.py Planner.rim_grasps),
+    """Task 4's grasp candidates in the object frame (execution/pick_planner.py Planner.rim_grasps),
     in its preference order: [(label, T_obj_tcp 4x4, outward normal n (obj frame))].
     The bowl is symmetric: its candidates are given at azimuths 0..345 (15 deg); bowl_front_grasp()
     gives the one facing the robot exactly."""
@@ -553,12 +553,12 @@ SEEDS = [[-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405], [0.3, 2.0
 
 
 def reachable(T_tcp, arm="right"):
-    """IK (no collision check; scripts/piperx_ik.py, as task 4) for the grasp and its pre-grasp
+    """IK (no collision check; planning/piperx_ik.py, as task 4) for the grasp and its pre-grasp
     8 cm back along the approach. -> (bool, q_grasp or None)."""
     if arm not in _KIN:
-        sys.path.insert(0, os.path.join(ROOT, "scripts"))
-        import piperx_kin as pk
-        from piperx_ik import ArmKin
+        sys.path.insert(0, ROOT)
+        from planning import piperx_kin as pk
+        from planning.piperx_ik import ArmKin
         _KIN[arm] = ArmKin(pk.Rig(), arm)
     kin = _KIN[arm]
     q = kin.ik_multi(T_tcp, [np.array(s) for s in SEEDS])

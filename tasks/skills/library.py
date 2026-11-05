@@ -2,7 +2,7 @@
 
   pick_<object>_place_in_tub   (bowl, plate, cup) action: perceive -> plan -> pick -> dump into the tub ->
                                home -> verify by perception, with retries. Body = task 7's closed loop
-                               (scripts/table_clean_loop.Loop.run with order [object]); no sim ground truth.
+                               (execution/table_clean_loop.Loop.run with order [object]); no sim ground truth.
   describe_scene               perception only: objects, poses, sizes, confidences, on_top_of relations.
   go_home                      action: right arm to the home pose (MoveIt), gripper closed.
 """
@@ -14,7 +14,7 @@ import time
 
 from .registry import RESULT_BASE, Skill, register
 
-# what a planner needs to know about each pickable object (sizes from object_models/<name>/model.json)
+# what a planner needs to know about each pickable object (sizes from perception/object_models/<name>/model.json)
 OBJECTS = {
     "bowl": ("the pink bowl (21.8 cm across, 8.5 cm deep)", "pinching its front wall"),
     "plate": ("the beige 3-compartment plate (25 x 20 x 2.2 cm)", "pinching its long divider"),
@@ -143,8 +143,8 @@ def _make_pick(obj, what, grasp):
 
 # ------------------------------------------------------------------ describe_scene
 def describe_scene(ctx):
-    from autodemo_perception.client import perceive
-    from table_clean_loop import OBJECTS as PICKABLE, capture_via, jsonable
+    from execution.table_clean_loop import OBJECTS as PICKABLE, capture_via, jsonable
+    from perception.service.client import perceive
     t0 = time.time()
     b = ctx.bridge()
     while b.wait()["t"] < 1.5:          # objects settle after the unpause
@@ -223,9 +223,9 @@ register(Skill(
 # ------------------------------------------------------------------ go_home
 def go_home(ctx):
     import numpy as np
-    import piperx_kin as pk
-    import pick_planner as pp
-    from piperx_ik import joint_path
+    from execution import pick_planner as pp
+    from planning import piperx_kin as pk
+    from planning.piperx_ik import joint_path
     loop = ctx.loop()
     m = loop.move("home", pk.HOME, fallback=joint_path(loop.q(), pk.HOME, vmax=pp.JOINT_VMAX))
     loop.grip(0.0, 0.5)

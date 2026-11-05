@@ -1,11 +1,11 @@
 """MoveIt 2 configuration for the bimanual PiperX rig, built in Python (no ament package).
 
-Source of truth: ../../rig_description/urdf/bimanual_rig.urdf (the rig's calibrated
+Source of truth: ../robot_description/urdf/bimanual_rig.urdf (the rig's calibrated
 URDF, also used to generate the Gazebo world) + ../config/ (SRDF, kinematics, limits,
 planners). robot_urdf() rewrites it for MoveIt:
-  - package://tf_publisher/ mesh URIs -> file:// paths into rig_description/ (no ament
+  - package://tf_publisher/ mesh URIs -> file:// paths into robot_description/ (no ament
     package needed);
-  - adds the bench (the arm table the arms stand on: rig_description/rig_geometry.json, as in the
+  - adds the bench (the arm table the arms stand on: robot_description/rig_geometry.json, as in the
     sim world, not in the rig URDF) as a fixed "bench" link, so plans avoid it like in the sim;
   - pads the lightbox walls/back/roof inward by WALL_PAD (the sim collides convex
     hulls, which are a bit fatter than the meshes MoveIt checks). Floor unpadded so
@@ -19,9 +19,8 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
-MOVEIT_DIR = pathlib.Path(__file__).resolve().parent.parent
-DEMO_DIR = MOVEIT_DIR.parent
-DESC = DEMO_DIR / "rig_description"
+MOVEIT_DIR = pathlib.Path(__file__).resolve().parent.parent     # planning/
+DESC = MOVEIT_DIR / "robot_description"
 URDF = pathlib.Path(os.environ.get("PIPERX_URDF", DESC / "urdf" / "bimanual_rig.urdf"))
 CONFIG = MOVEIT_DIR / "config"
 SRDF = CONFIG / "piperx_rig.srdf"
@@ -30,7 +29,7 @@ ARMS = ("left", "right")
 ARM_JOINTS = [f"joint{i}" for i in range(1, 7)]
 HOME = [-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405]   # arms_ll.yaml
 WALL_PAD = 0.01
-# bench (arm table) under the arms: the same box as gen_piperx_rig.py (world frame, generated)
+# bench (arm table) under the arms: the same box as simulation/rig/gen_piperx_rig.py (world frame, generated)
 BENCH = {k: tuple(v) for k, v in json.loads((DESC / "rig_geometry.json").read_text())["bench"].items() if k != "note"}
 
 

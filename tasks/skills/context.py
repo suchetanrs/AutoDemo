@@ -1,5 +1,5 @@
 """What a skill runs against: the UDP bridge to the sim (or, later, the rig), the perception service and
-one MoveIt-backed executor (scripts/table_clean_loop.Loop), all created lazily so a read-only skill
+one MoveIt-backed executor (execution/table_clean_loop.Loop), all created lazily so a read-only skill
 (describe_scene) never starts MoveIt. One context per process (the bridge client binds the state port).
 
 Needs the MoveIt image (piperx-moveit-jazzy) for the action skills; describe_scene needs only the bridge
@@ -8,12 +8,8 @@ and the perception service (numpy + stdlib).
 from __future__ import annotations
 
 import os
-import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # gz_mujoco_demo
-for _p in (os.path.join(ROOT, "scripts"), os.path.join(ROOT, "moveit"), os.path.join(ROOT, "perception")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # repo root
 
 
 class SkillContext:
@@ -30,7 +26,7 @@ class SkillContext:
 
     def bridge(self):
         if self._bridge is None:
-            from piperx_moveit.api import BridgeClient
+            from planning.piperx_moveit.api import BridgeClient
             b = BridgeClient()
             try:
                 b.wait(timeout=5.0)
@@ -47,7 +43,7 @@ class SkillContext:
     def loop(self):
         """The closed-loop executor of task 7 (MoveIt + planner + perception client)."""
         if self._loop is None:
-            from table_clean_loop import Loop
+            from execution.table_clean_loop import Loop
             self._loop = Loop(self.out_root, [], max_iters=10, bridge=self.bridge(), node_name="skills")
         return self._loop
 

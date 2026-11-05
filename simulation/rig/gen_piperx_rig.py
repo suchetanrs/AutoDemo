@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate the bimanual PiperX rig for Gazebo + MuJoCo from the rig's own URDF.
 
-Source of truth: rig_description/, built by scripts/gen_rig_description.py from the rig's
+Source of truth: planning/robot_description/, built by real_rig/description/gen_rig_description.py from the rig's
 robot_description + /tf_static + measured.yaml: urdf/bimanual_rig.urdf, cameras.yaml (the real
 camera_info), rig_geometry.json (tables, lightbox, bench); meshes/ (AgileX agx_arm_urdf, MIT).
 
 Writes (both git-ignored, regenerated on every run):
-  models/piperx_rig/   model.sdf (both arms, wrist cameras), meshes/, model.config
-  worlds/piperx_rig.sdf  lightbox + stands + bench, scene camera (colour, depth,
+  simulation/models/piperx_rig/   model.sdf (both arms, wrist cameras), meshes/, model.config
+  simulation/worlds/piperx_rig.sdf  lightbox + stands + bench, scene camera (colour, depth,
                          segmentation), the arms, controller system
 
 What the conversion does:
@@ -31,13 +31,13 @@ top at the arm mounts' z, 5 mm above the lightbox floor; its x/y size is a guess
 rail (visual only); materials/colours; light placement.
 
 Scenes (--scene):
-  rig          worlds/piperx_rig.sdf, no objects (task 2)
-  table_clean  worlds/piperx_table_clean.sdf (world "piperx_table_clean"): the same rig plus
-               the plate, bowl and bin from object_models/ (scripts/gen_table_assets.py),
-               copied to models/table_<name>/ (git-ignored); poses in TABLE_CLEAN_POSES below
+  rig          simulation/worlds/piperx_rig.sdf, no objects (task 2)
+  table_clean  simulation/worlds/piperx_table_clean.sdf (world "piperx_table_clean"): the same rig plus
+               the plate, bowl and bin from perception/object_models/ (simulation/assets/gen_table_assets.py),
+               copied to simulation/models/table_<name>/ (git-ignored); poses in TABLE_CLEAN_POSES below
                (--poses real = measured on the rig, legacy = the T4 sim placements).
 
-Usage: gen_piperx_rig.py [--scene rig|table_clean] [--poses real|legacy] [--layout L] [--out models/piperx_rig] [--world W]
+Usage: gen_piperx_rig.py [--scene rig|table_clean] [--poses real|legacy] [--layout L] [--out simulation/models/piperx_rig] [--world W]
 """
 import json
 import argparse
@@ -51,11 +51,13 @@ import sys
 import numpy as np
 import yaml
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import piperx_kin as pk  # noqa: E402
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from planning import piperx_kin as pk  # noqa: E402
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-DESC = ROOT / "rig_description"
+DESC = ROOT / "planning" / "robot_description"
+OBJ_MODELS = ROOT / "perception" / "object_models"
+SIM = ROOT / "simulation"
 NAME = "piperx_rig"
 WORLD = "piperx_rig"
 
@@ -80,10 +82,10 @@ LIGHTBOX = [("floor", (0.86, 0.83, 0.76)), ("wall_left", (0.95, 0.95, 0.95)),
 # Semantic labels for the segmentation camera (scorers only)
 LABELS = {"lightbox": 1, "bench": 2, "left": 10, "right": 20, "plate": 30, "bowl": 40, "bin": 50, "cup": 60}
 
-GEO = pk.GEOMETRY                      # rig_description/rig_geometry.json (gen_rig_description.py)
+GEO = pk.GEOMETRY                      # planning/robot_description/rig_geometry.json (gen_rig_description.py)
 TABLE_Z = GEO["bowl_table_z"]          # lightbox floor (bowl table) top
 INNER = GEO["lightbox_inner"]          # lightbox inner faces: x front/back, y right/left
-MEASURED = yaml.safe_load((DESC / "measured.yaml").read_text())["objects"]
+MEASURED = yaml.safe_load((ROOT / "real_rig" / "description" / "measured.yaml").read_text())["objects"]
 # Object poses in the world frame (x, y, z above the floor, yaw_deg), origin = bottom centre.
 # --poses real (default): where the real plate, bowl and tub stood on 2026-11-04 (measured.yaml, arm frame).
 #   The bowl and the tub are far out (x ~0.6) for the T3/T4 top-down reach band: grasps there are tilted.
@@ -110,7 +112,7 @@ def keep_inside_lightbox(name, x, y, yaw, clear=0.003):
     lightbox side / back walls (inner faces from rig_geometry.json). The bin stood 7 mm from the
     right wall nominally; +-10 deg of yaw put its lip 2-3 cm INTO the wall, wedged until something popped
     it out (task 7 ep2: bin jumped 5.7 cm mid-episode)."""
-    meta = json.load(open(ROOT / "object_models" / name / "model.json"))
+    meta = json.load(open(OBJ_MODELS / name / "model.json"))
     hx, hy = meta["size"][0] / 2, meta["size"][1] / 2
     c, s = abs(math.cos(math.radians(yaw))), abs(math.sin(math.radians(yaw)))
     ex, ey = hx * c + hy * s, hx * s + hy * c          # half extents of the rotated box
@@ -123,7 +125,7 @@ def keep_inside_lightbox(name, x, y, yaw, clear=0.003):
 
 def footprint(name, x, y, yaw):
     """Corners (4x2) of an object's top footprint (model.json size) at a world pose."""
-    meta = json.load(open(ROOT / "object_models" / name / "model.json"))
+    meta = json.load(open(OBJ_MODELS / name / "model.json"))
     hx, hy = meta["size"][0] / 2, meta["size"][1] / 2
     c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
     return np.array([(x + c * u - s * v, y + s * u + c * v) for u, v in ((hx, hy), (-hx, hy), (-hx, -hy), (hx, -hy))])
@@ -388,7 +390,7 @@ class Gen:
     <plugin filename="gz-sim-joint-state-publisher-system"
             name="gz::sim::systems::JointStatePublisher"/>""")
         sdf = f"""<?xml version="1.0"?>
-<!-- Generated by scripts/gen_piperx_rig.py from rig_description/ (do not edit). -->
+<!-- Generated by simulation/rig/gen_piperx_rig.py from planning/robot_description/ (do not edit). -->
 <sdf version="1.11">
   <model name="{NAME}">
 {''.join(parts)}
@@ -445,7 +447,7 @@ class Gen:
       <direction>1 0 -0.35</direction>
     </light>"""
         return f"""<?xml version="1.0"?>
-<!-- Generated by scripts/gen_piperx_rig.py from rig_description/ (do not edit).
+<!-- Generated by simulation/rig/gen_piperx_rig.py from planning/robot_description/ (do not edit).
      The BiManualRig: two PiperX arms at the open front of the lightbox, scene camera
      behind them. World frame = the rig URDF's world: on the lightbox floor, midway
      between the arm bases, x into the lightbox, y toward the left arm. -->
@@ -526,8 +528,8 @@ class Gen:
 
 
 def object_model(name, models_dir):
-    """models/table_<name>/ (model.sdf + meshes) from object_models/<name>/ (gen_table_assets.py)."""
-    src = ROOT / "object_models" / name
+    """simulation/models/table_<name>/ (model.sdf + meshes) from perception/object_models/<name>/ (gen_table_assets.py)."""
+    src = OBJ_MODELS / name
     meta = json.loads((src / "model.json").read_text())
     d = models_dir / f"table_{name}"
     if d.exists():
@@ -542,7 +544,7 @@ def object_model(name, models_dir):
         <surface><friction><ode><mu>{mu}</mu><mu2>{mu}</mu2></ode></friction></surface>
       </collision>""" for i, c in enumerate(meta["collision"]))
     (d / "model.sdf").write_text(f"""<?xml version="1.0"?>
-<!-- Generated by scripts/gen_piperx_rig.py from object_models/{name}/ (do not edit). -->
+<!-- Generated by simulation/rig/gen_piperx_rig.py from perception/object_models/{name}/ (do not edit). -->
 <sdf version="1.11">
   <model name="{name}">
     <link name="link">
@@ -559,7 +561,7 @@ def object_model(name, models_dir):
 """)
     (d / "model.config").write_text(f"""<?xml version="1.0"?>
 <model><name>table_{name}</name><version>1.0</version><sdf version="1.11">model.sdf</sdf>
-  <description>{name} for the table-cleaning scene (task 4), from object_models/{name}/.</description>
+  <description>{name} for the table-cleaning scene (task 4), from perception/object_models/{name}/.</description>
 </model>
 """)
 
@@ -567,7 +569,7 @@ def object_model(name, models_dir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", choices=("rig", "table_clean"), default="rig")
-    ap.add_argument("--out", default=str(ROOT / "models" / NAME))
+    ap.add_argument("--out", default=str(SIM / "models" / NAME))
     ap.add_argument("--world", default="")
     ap.add_argument("--wrist-seg", action="store_true",
                     help="scorer-only segmentation cameras on the wrist cameras too (task 5 scoring)")
@@ -586,7 +588,7 @@ def main():
     a = ap.parse_args()
     yaw_off = {k: float(v) for k, v in (s.split("=") for s in a.yaw_offset)}
     world_name = WORLD if a.scene == "rig" else f"{WORLD.split('_')[0]}_{a.scene}"
-    world_path = a.world or str(ROOT / "worlds" / f"{world_name}.sdf")
+    world_path = a.world or str(SIM / "worlds" / f"{world_name}.sdf")
     out = pathlib.Path(a.out)
     if (out / "meshes").exists():
         shutil.rmtree(out / "meshes")
@@ -620,7 +622,7 @@ def main():
             px, py, pz, pyaw = poses["plate"]
             c, s_ = math.cos(math.radians(pyaw)), math.sin(math.radians(pyaw))
             u, v = CUP_ON_PLATE
-            floor = json.load(open(ROOT / "object_models" / "plate" / "model.json"))["floor"]
+            floor = json.load(open(OBJ_MODELS / "plate" / "model.json"))["floor"]
             poses["cup"] = (px + c * u - s_ * v, py + s_ * u + c * v, pz + floor + 0.0005, pyaw)
             print(f"cup on the plate: x {poses['cup'][0]:.4f} y {poses['cup'][1]:.4f} z {poses['cup'][2]:.4f}")
         for n, (x, y, z, yaw) in poses.items():

@@ -7,7 +7,7 @@ capsules franka_description defines for self-collision, and its finger boxes.
 Primitive collisions map 1:1 onto native MuJoCo geoms, and avoid gz-physics
 issue #1162 (shared mesh files crash the MuJoCo compile).
 
-The joints are commanded by scripts/pick_place_system.py: velocity commands
+The joints are commanded by simulation/panda/pick_place_system.py: velocity commands
 for the arm (a very stiff velocity servo in the MuJoCo plugin) and force
 commands for the fingers. Arm effort limits are left unset: with the pinned
 plugin, a velocity servo saturating at an <effort> limit (MuJoCo actfrcrange)
@@ -31,7 +31,7 @@ from panda_plan import ARM_DAMPING
 CONTACTS = "--contacts" in sys.argv[1:]
 ARGS = [a for a in sys.argv[1:] if a != "--contacts"]
 FD = pathlib.Path(ARGS[0] if len(ARGS) > 0 else "/opt/franka_description")
-OUT = pathlib.Path(ARGS[1] if len(ARGS) > 1 else "models/panda")
+OUT = pathlib.Path(ARGS[1] if len(ARGS) > 1 else "simulation/models/panda")
 NAME = "panda"
 
 kin = yaml.safe_load((FD / "robots/fer/kinematics.yaml").read_text())
