@@ -31,7 +31,8 @@
 #   ./run.sh seg-test   task 5 test: SEG_RUNS (3) fresh sim captures (run 1 nominal, the others
 #                       jittered) -> Grounded-SAM2 masks scored against the segmentation
 #                       cameras: PASS/FAIL in output/seg_test/summary.txt; SEG_MODELS=a,b,..
-#                       benchmarks more models (first = under test); SIM_METRICS_DIR /
+#                       benchmarks more models (first = under test); SEG_CAPTURES="DIR ..." scores saved
+#                       captures (with gt/) offline instead of capturing; SIM_METRICS_DIR /
 #                       SIM_DATA_DIR copy metrics / overlays
 #   ./run.sh grasp-build  build the task 6 image (perception/docker/Dockerfile.grasp: + Open3D)
 #   ./run.sh grasp-estimate CAPTURE [OUT]  task 6 CLI on a capture dir (seg-capture output):
@@ -41,7 +42,8 @@
 #                       cap3 jittered + plate yaw + GRASP_YAW deg, default 180), segmentation,
 #                       estimation, scoring vs sim GT poses (scorer only): output/grasp_test/
 #                       summary.txt; SIM_METRICS_DIR / SIM_DATA_DIR copy metrics / renders;
-#                       GRASP_DEPTH_NOISE=0.002 adds depth noise (m at 0.8 m, ~z^2) as a probe
+#                       GRASP_DEPTH_NOISE=0.002 adds depth noise (m at 0.8 m, ~z^2) as a probe;
+#                       GRASP_CAPTURES="DIR ..." = offline on saved captures (with gt/), no sim
 #   ./run.sh table-clean  task 7: closed loop from perception only (no sim GT in the loop): sim +
 #                       bridge + scorer (gz image), perception service (grasp image), loop
 #                       (execution/table_clean_loop.py, MoveIt image). One episode in output/table_clean/ep1:
@@ -234,6 +236,10 @@ SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+siglip
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
   -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo)
+saved_captures() {   # saved_captures "DIR DIR ..." -> CAPS + read-only mounts RO (offline seg-test / grasp-test, no sim)
+  local k=0 c; CAPS=(); RO=()
+  for c in $1; do k=$((k + 1)); RO+=(-v "$(realpath "$c")":/captures/cap$k:ro); CAPS+=(/captures/cap$k); done
+}
 seg_capture() {   # seg_capture <out dir under the repo root> [jitter seed] [extra gen_piperx_rig args]
   local out=$1 jit=${2:-} gen=${3:-}
   docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
@@ -263,8 +269,10 @@ if [[ "$MODE" == seg-test ]]; then
   SCENE=piperx_table_clean
   OUT=output/seg_test
   rm -rf $OUT && mkdir -p $OUT
-  CAPS=()
+  CAPS=(); RO=()
+  [[ -n "${SEG_CAPTURES:-}" ]] && saved_captures "$SEG_CAPTURES"   # offline on saved captures (with gt/)
   for i in $(seq 1 "${SEG_RUNS:-3}"); do
+    [[ -n "${SEG_CAPTURES:-}" ]] && break
     J=""; [[ $i -gt 1 ]] && J=$((i + ${SEG_SEED:-0}))
     echo "== capture cap$i (jitter seed: ${J:-none})"
     seg_capture $OUT/captures/cap$i "$J" > $OUT/capture_cap$i.log 2>&1 || { cat $OUT/capture_cap$i.log; echo "FAIL capture cap$i"; exit 1; }
@@ -272,7 +280,7 @@ if [[ "$MODE" == seg-test ]]; then
     CAPS+=(/demo/$OUT/captures/cap$i)
   done
   RC=0
-  timeout "${SEG_TEST_TIMEOUT:-3600}" docker run "${SEG_ARGS[@]}" $SEG_IMAGE \
+  timeout "${SEG_TEST_TIMEOUT:-3600}" docker run "${SEG_ARGS[@]}" "${RO[@]}" $SEG_IMAGE \
     python -m tools.tests.seg_test --captures "${CAPS[@]}" --out /demo/$OUT/eval \
     --models "${SEG_MODELS:-$SEG_MODEL_DEFAULT}" || RC=$?
   cp $OUT/eval/summary.txt $OUT/eval/results.json $OUT/ 2>/dev/null || true
@@ -304,8 +312,10 @@ if [[ "$MODE" == grasp-test ]]; then
   SCENE=piperx_table_clean
   OUT=output/grasp_test
   rm -rf $OUT && mkdir -p $OUT
-  CAPS=()
+  CAPS=(); RO=()
+  [[ -n "${GRASP_CAPTURES:-}" ]] && saved_captures "$GRASP_CAPTURES"   # offline on saved captures (with gt/)
   for i in $(seq 1 "${GRASP_RUNS:-3}"); do
+    [[ -n "${GRASP_CAPTURES:-}" ]] && break
     J=""; G=""
     [[ $i -gt 1 ]] && J=$((i + ${GRASP_SEED:-100}))
     [[ $i -eq 3 ]] && G="--yaw-offset plate=${GRASP_YAW:-180}"
@@ -315,7 +325,7 @@ if [[ "$MODE" == grasp-test ]]; then
     CAPS+=(/demo/$OUT/captures/cap$i)
   done
   RC=0
-  timeout "${GRASP_TEST_TIMEOUT:-1800}" docker run "${SEG_ARGS[@]}" $GRASP_IMAGE \
+  timeout "${GRASP_TEST_TIMEOUT:-1800}" docker run "${SEG_ARGS[@]}" "${RO[@]}" $GRASP_IMAGE \
     python -m tools.tests.grasp_test --captures "${CAPS[@]}" --out /demo/$OUT/eval \
     --depth-noise "${GRASP_DEPTH_NOISE:-0}" || RC=$?
   cp $OUT/eval/summary.txt $OUT/eval/results.json $OUT/ 2>/dev/null || true

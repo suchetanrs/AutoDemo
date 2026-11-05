@@ -72,7 +72,7 @@ def main():
                     help="robustness probe: Gaussian depth noise [m] at 0.8 m, growing with z^2 (Orbbec-like)")
     a = ap.parse_args()
     if a.depth_noise > 0:
-        from . import grasp_pose
+        from perception.pose import grasp_pose
         load, rng = grasp_pose.load_cam, np.random.default_rng(0)
 
         def noisy(capture, cam):
@@ -85,8 +85,8 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     seg = None
     if not a.masks_from:
-        from .capture_io import segment_capture
-        from .segmenter import make_segmenter
+        from perception.capture_io import segment_capture
+        from perception.segmentation.segmenter import make_segmenter
         t0 = time.time()
         seg = make_segmenter(a.model)
         print(f"segmenter {a.model} loaded in {time.time() - t0:.1f} s", flush=True)

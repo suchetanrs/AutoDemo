@@ -690,8 +690,8 @@ def main():
     a = ap.parse_args()
     masks = a.masks
     if not masks:
-        from .capture_io import segment_capture
-        from .segmenter import make_segmenter
+        from perception.capture_io import segment_capture
+        from perception.segmentation.segmenter import make_segmenter
         masks = os.path.join(a.out or os.path.join(a.capture, "t6"), "masks")
         segment_capture(make_segmenter(a.seg_model), a.capture, masks)
     res, sc = estimate_all(a.capture, masks, a.objects.split(","), not a.no_reach)
@@ -699,7 +699,7 @@ def main():
     if a.out:
         os.makedirs(a.out, exist_ok=True)
         open(os.path.join(a.out, "grasps.json"), "w").write(js)
-        from .grasp_render import render_all
+        from perception.pose.grasp_render import render_all
         render_all(sc, res, a.out)
     for o in a.objects.split(","):
         r = res[o]

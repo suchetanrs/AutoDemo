@@ -56,7 +56,7 @@ def perceive(req):
         res[obj]["supports"] = [r["subject"] for r in rel if r["object"] == obj]
     t2 = time.time()
     if req.get("render", True):
-        from .grasp_render import render_all
+        from perception.pose.grasp_render import render_all
         render_all(sc, res, out)
     dets = {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()}
             for cam, r in seg.items()}
