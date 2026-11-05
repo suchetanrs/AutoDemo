@@ -1,10 +1,15 @@
-# IK per arm (6-DOF PiperX, tip = <arm>_tcp). KDL with random restarts handles the
-# hand-tightened joint limits fine for poses over the lightbox (see README reachability).
-left_arm:
-  kinematics_solver: kdl_kinematics_plugin/KDLKinematicsPlugin
-  kinematics_solver_search_resolution: 0.005
+# IK per arm (6-DOF PiperX, tip = <arm>_tcp), used by RobotState.set_from_ik and MoveIt's goal samplers.
+# pick_ik (global mode: its own random restarts within the timeout) beat KDL on the grasp / drop candidate sets
+# (benchmark in planning/README.md). $PIPERX_IK=kdl switches back (config.py).
+left_arm: &ik
+  kinematics_solver: pick_ik/PickIkPlugin
   kinematics_solver_timeout: 0.05
-right_arm:
-  kinematics_solver: kdl_kinematics_plugin/KDLKinematicsPlugin
-  kinematics_solver_search_resolution: 0.005
-  kinematics_solver_timeout: 0.05
+  mode: global
+  position_scale: 1.0
+  rotation_scale: 0.5
+  position_threshold: 0.001
+  orientation_threshold: 0.01
+  cost_threshold: 0.001
+  minimal_displacement_weight: 0.0
+  gd_step_size: 0.0001
+right_arm: *ik
