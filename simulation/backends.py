@@ -163,7 +163,7 @@ class SimRobot(RobotExecutor):
         """Sim only (T3 physics-contact test): joint target straight to the controller, no planning / checks."""
         self.bridge.send({"cmd": "joint", "arm": arm, "q": list(map(float, q))})
 
-    def execute(self, names, t, q, qd=None, settle_tol=0.01, settle_timeout=3.0, record=False):
+    def execute(self, names, t, q, qd=None, settle_tol=0.005, settle_timeout=3.0, record=False):
         ts, qs = np.asarray(t, float), np.asarray(q, float)
         arms = {}
         for a in ARMS:

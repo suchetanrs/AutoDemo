@@ -404,7 +404,7 @@ class PiperXMoveIt:
         return np.array([q[-1, names.index(f"{arm}_{j}")] for j in ARM_JOINTS])
 
     # ---------------------------------------------------------------- execution
-    def execute(self, traj, settle_tol=0.01, settle_timeout=3.0, record=True):
+    def execute(self, traj, settle_tol=0.005, settle_timeout=3.0, record=True):
         """Play a MoveIt trajectory on the robot (unchanged: positions, velocities, times), wait for the end +
         settling. Returns the RobotExecutor result: {final_q, final_joint_err, exec_wall_s, history, ...}."""
         names, t, q, qd = traj_points(traj)
