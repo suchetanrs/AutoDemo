@@ -5,8 +5,8 @@ URDF, also used to generate the Gazebo world) + ../config/ (SRDF, kinematics, li
 planners). robot_urdf() rewrites it for MoveIt:
   - package://tf_publisher/ mesh URIs -> file:// paths into rig_description/ (no ament
     package needed);
-  - adds the bench the arm stands sit on (guessed in T2, in the sim world, not in the
-    rig URDF) as a fixed "bench" link, so plans avoid it like in the sim;
+  - adds the bench (the arm table the arms stand on: rig_description/rig_geometry.json, as in the
+    sim world, not in the rig URDF) as a fixed "bench" link, so plans avoid it like in the sim;
   - pads the lightbox walls/back/roof inward by WALL_PAD (the sim collides convex
     hulls, which are a bit fatter than the meshes MoveIt checks). Floor unpadded so
     grasps near the table stay possible.
@@ -30,8 +30,8 @@ ARMS = ("left", "right")
 ARM_JOINTS = [f"joint{i}" for i in range(1, 7)]
 HOME = [-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405]   # arms_ll.yaml
 WALL_PAD = 0.01
-# bench under the stands: same box as gen_piperx_rig.py (world frame)
-BENCH = {"xyz": (-0.13, 0.0, -0.015), "size": (0.46, 1.50, 0.03)}
+# bench (arm table) under the arms: the same box as gen_piperx_rig.py (world frame, generated)
+BENCH = {k: tuple(v) for k, v in json.loads((DESC / "rig_geometry.json").read_text())["bench"].items() if k != "note"}
 
 
 def robot_urdf(urdf=URDF, wall_pad=WALL_PAD):

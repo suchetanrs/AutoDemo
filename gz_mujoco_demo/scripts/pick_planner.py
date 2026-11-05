@@ -50,7 +50,8 @@ SLIDE_RISE = 0.01
 # touch its (untapered, lip-sized) bin walls there (seed 304: start state in collision, plate 7 mm above the rim)
 PLANNED_START_CLEAR = 0.02
 GRASP_BUDGET_S = float(os.environ.get("T4_GRASP_BUDGET_S", 30.0))   # drop search per grasp candidate (a failing one took 105 s)
-LIGHTBOX = dict(x=(0.10, 1.00), y=(-0.69, 0.69))
+LIGHTBOX = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}   # inner faces (generated)
+TABLE_Z = pk.GEOMETRY["bowl_table_z"]       # lightbox floor top: floor clearances below are above it
 SEEDS = [pk.HOME, [0.3, 2.0, -0.9, 0.5, 0.0, -1.3], [0.9, 1.9, -0.5, 0.1, 0.2, -0.7],
          [1.27, 2.4, -1.8, 0.9, 0.4, -0.3], [-0.3, 1.9, -2.1, 1.45, -0.1, 1.3],
          [-0.2, 1.75, -1.9, 1.0, -0.1, -0.15], [0, 1.6, -1.4, 1.5, 0, 0]]
@@ -160,7 +161,7 @@ class Planner:
             pts, tips = self.arm_points(qs[k], grip)
             if self.in_bin_box(pts, T_bin, 0.02).any():
                 probs.append(f"arm in bin at sample {k}")
-            if (pts[:, 2] < floor).any():
+            if (pts[:, 2] < TABLE_Z + floor).any():
                 probs.append(f"arm below floor clearance at sample {k}")
             for nm, T in others.items():
                 lo, hi = self.obj_box(nm, T)
@@ -179,7 +180,7 @@ class Planner:
                 if c < CARRY_BIN_CLEAR and not (escaping and c >= c_best - 0.0005):
                     probs.append(f"{carried[0]} hits the bin at sample {k}")
                 c_best = max(c_best, c)
-                if (P[:, 2] < -0.002).any():
+                if (P[:, 2] < TABLE_Z - 0.002).any():
                     probs.append(f"{carried[0]} drags on the floor at sample {k}")
             if probs:
                 break

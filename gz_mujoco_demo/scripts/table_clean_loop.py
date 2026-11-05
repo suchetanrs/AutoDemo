@@ -61,7 +61,7 @@ MOVEIT_TRIES = 4
 SWING_CLEAR = float(os.environ.get("LOOP_SWING_CLEAR", 0.0))   # m, swung object vs the bin wall band
 SWING_DEG = float(os.environ.get("LOOP_SWING_DEG", 10.0))   # carried object may turn this much about the jaw axis (T4 saw ~20 deg after the lift)
 PLAN_BUDGET_S = 90.0         # wall budget of task 4's grasp + drop search (an unreachable object takes minutes)
-TABLE = dict(x=(0.10, 1.00), y=(-0.69, 0.69))                    # lightbox floor (rig URDF)
+TABLE = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}   # lightbox floor (generated)
 # failure-injection probe (not used by the DoD runs): "plate:0.03,0.02" shifts the plate's estimated
 # pose by (dx, dy) m on its FIRST attempt only, to exercise grasp-failure detection and retries
 INJECT = os.environ.get("LOOP_INJECT", "")

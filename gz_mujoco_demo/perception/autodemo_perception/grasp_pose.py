@@ -50,7 +50,10 @@ MODELS = os.path.join(ROOT, "object_models")
 OBJECTS = ("plate", "bowl", "bin", "cup")
 PICKABLE = ("plate", "bowl", "cup")
 R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
-LIGHTBOX = dict(x=(0.10, 1.00), y=(-0.69, 0.69))   # floor area used for the table plane
+# floor area used for the table plane: the lightbox's inner faces (rig_description/rig_geometry.json, generated)
+_GEO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rig_description", "rig_geometry.json")
+LIGHTBOX = ({k: tuple(v) for k, v in json.load(open(_GEO))["lightbox_inner"].items() if k in "xy"}
+            if os.path.exists(_GEO) else dict(x=(0.10, 1.00), y=(-0.69, 0.69)))
 MIN_MASK_PX = 1500          # views with fewer mask pixels are ignored (image-edge slivers)
 ERODE_PX = 3                # mask erosion in the colour image (mixed / flying pixels at edges)
 EDGE_M, EDGE_REL = 0.005, 0.015   # depth edge: 3x3 depth range > EDGE_M + EDGE_REL * z (noise grows with z)
@@ -328,7 +331,7 @@ class Scene:
                     self.used[obj].append(f"{c}:{int(sel.sum())}")
             if c == scene_cam:
                 fl = (~any_mask & (Pw[:, 0] > LIGHTBOX["x"][0]) & (Pw[:, 0] < LIGHTBOX["x"][1]) &
-                      (np.abs(Pw[:, 1]) < LIGHTBOX["y"][1]) & (np.abs(Pw[:, 2]) < 0.05))
+                      (Pw[:, 1] > LIGHTBOX["y"][0]) & (Pw[:, 1] < LIGHTBOX["y"][1]) & (np.abs(Pw[:, 2]) < 0.05))
                 floor_pts = Pw[fl]
             self.views[c] = cam
         self.floor = fit_plane(floor_pts) if floor_pts is not None and len(floor_pts) > 500 else None

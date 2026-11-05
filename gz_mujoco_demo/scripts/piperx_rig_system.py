@@ -26,7 +26,8 @@ Control (see README "Notes on the MuJoCo plugin"): arm torque = Kp (q_sp - q)
 + damping feed-forward + gravity compensation (rig URDF inertials); the D term is
 the SDF joint damping. No velocity commands. Fingers: force PD per finger capped at
 10 N (the URDF's effort), plus a common-mode PD that keeps the pair centred.
-Start: both arms at the rig's home pose (arms_ll.yaml), gripper closed.
+Start: each arm at the pose the real arm reads at rest after driving to arms_ll's home
+(pk.START, rig_description/measured.yaml), gripper closed.
 """
 import json
 import os
@@ -66,7 +67,7 @@ class Arm:
         self.lo = np.array([rig.joints[f"{name}_{j}"]["lower"] for j in pk.ARM_JOINTS])
         self.hi = np.array([rig.joints[f"{name}_{j}"]["upper"] for j in pk.ARM_JOINTS])
         self.grav = pk.ArmGravity(rig, name)
-        self.target = np.clip(np.array(pk.HOME), self.lo, self.hi)
+        self.target = np.clip(np.array(pk.START[name]), self.lo, self.hi)
         self.sp = self.target.copy()
         self.grip_target = HOME_GRIP
         self.tau_g = np.zeros(8)

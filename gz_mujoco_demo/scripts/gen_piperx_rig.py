@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Generate the bimanual PiperX rig for Gazebo + MuJoCo from the rig's own URDF.
 
-Source of truth: rig_description/ (copied read-only from the rig repo
-cbot-autonomy-dev, tf_publisher @ 1d755a0): urdf/bimanual_rig.urdf (the calibrated
-xacro, expanded), meshes/ (AgileX agx_arm_urdf, MIT) and cameras.yaml (intrinsics).
+Source of truth: rig_description/, built by scripts/gen_rig_description.py from the rig's
+robot_description + /tf_static + measured.yaml: urdf/bimanual_rig.urdf, cameras.yaml (the real
+camera_info), rig_geometry.json (tables, lightbox, bench); meshes/ (AgileX agx_arm_urdf, MIT).
 
 Writes (both git-ignored, regenerated on every run):
   models/piperx_rig/   model.sdf (both arms, wrist cameras), meshes/, model.config
@@ -21,22 +21,23 @@ What the conversion does:
   each piece in its own .obj, per arm (gz-physics#1162); arm links do not collide
   with each other (category 2, collide with 1), only with the world;
 - revolute <effort> unset (-1): a saturating servo limit-cycles in the plugin;
-- cameras: gz sensors on the URDF's <camera>_depth optical frames, intrinsics
-  from cameras.yaml (fx, fy, cx, cy via <lens><intrinsics>, matching
-  horizontal_fov); colour and depth are separate sensors (different resolutions on
-  the 335Lg). Depth range = the camera's min/max depth.
+- cameras: gz sensors on the URDF's optical frames: depth on <camera>_depth, colour and the
+  scorer-only segmentation on <camera>_color (the rig's depth -> colour extrinsic, 23.7 mm on the
+  335Lg); intrinsics from cameras.yaml (fx, fy, cx, cy via <lens><intrinsics>, matching
+  horizontal_fov). Depth range = the camera's min/max depth. Distortion is not modelled.
 
-Assumptions not in the URDF (guessed from the screenshots, see PROGRESS.md):
-the bench the arm stands sit on (top at the lightbox floor, z = 0) and the front
+Not in the URDF: the arm table (bench) the arms and the scene camera stand on (rig_geometry.json:
+top at the arm mounts' z, 5 mm above the lightbox floor; its x/y size is a guess) and the front
 rail (visual only); materials/colours; light placement.
 
 Scenes (--scene):
   rig          worlds/piperx_rig.sdf, no objects (task 2)
   table_clean  worlds/piperx_table_clean.sdf (world "piperx_table_clean"): the same rig plus
                the plate, bowl and bin from object_models/ (scripts/gen_table_assets.py),
-               copied to models/table_<name>/ (git-ignored); poses in TABLE_CLEAN below.
+               copied to models/table_<name>/ (git-ignored); poses in TABLE_CLEAN_POSES below
+               (--poses real = measured on the rig, legacy = the T4 sim placements).
 
-Usage: gen_piperx_rig.py [--scene rig|table_clean] [--out models/piperx_rig] [--world W]
+Usage: gen_piperx_rig.py [--scene rig|table_clean] [--poses real|legacy] [--layout L] [--out models/piperx_rig] [--world W]
 """
 import json
 import argparse
@@ -79,15 +80,20 @@ LIGHTBOX = [("floor", (0.86, 0.83, 0.76)), ("wall_left", (0.95, 0.95, 0.95)),
 # Semantic labels for the segmentation camera (scorers only)
 LABELS = {"lightbox": 1, "bench": 2, "left": 10, "right": 20, "plate": 30, "bowl": 40, "bin": 50, "cup": 60}
 
-# Task 4 scene: object poses in the world frame (x, y, z, yaw_deg), origin = bottom centre.
-# Real scene (screenshot 22-24-46): bowl back-left, plate centre, bin back-right beside the
-# right arm. Sim: bowl and plate pulled forward into the reachable band (T3: top-down
-# x 0.15..0.45 m), keeping their left/right order; bin against the right wall, beside the
-# right arm, its front edge at x ~0.32 (level with the right wrist at home, as in the
-# screenshot; reachable for a tilted drop). See PROGRESS.md (T4).
-TABLE_CLEAN = {"plate": (0.27, -0.16, 0.0005, -90.0),
-               "bowl": (0.32, 0.12, 0.0005, 0.0),
-               "bin": (0.55, -0.50, 0.0005, 0.0)}
+GEO = pk.GEOMETRY                      # rig_description/rig_geometry.json (gen_rig_description.py)
+TABLE_Z = GEO["bowl_table_z"]          # lightbox floor (bowl table) top
+INNER = GEO["lightbox_inner"]          # lightbox inner faces: x front/back, y right/left
+MEASURED = yaml.safe_load((DESC / "measured.yaml").read_text())["objects"]
+# Object poses in the world frame (x, y, z above the floor, yaw_deg), origin = bottom centre.
+# --poses real (default): where the real plate, bowl and tub stood on 2026-11-04 (measured.yaml, arm frame).
+#   The bowl and the tub are far out (x ~0.6) for the T3/T4 top-down reach band: grasps there are tilted.
+# --poses legacy: the T4 placements tuned for the sim reach (bowl/plate pulled forward into x 0.15..0.45,
+#   bin beside the right arm), unchanged except that they now stand on the measured floor.
+TABLE_CLEAN_POSES = {
+    "real": {n: (*MEASURED[n]["opening_xy" if n == "bin" else "xy"], 0.0005, MEASURED[n]["yaw_deg"])
+             for n in ("plate", "bowl", "bin")},
+    "legacy": {"plate": (0.27, -0.16, 0.0005, -90.0), "bowl": (0.32, 0.12, 0.0005, 0.0),
+               "bin": (0.55, -0.50, 0.0005, 0.0)}}
 # Task S layouts (--layout): which objects the table_clean world holds. The cup stands alone at CUP_POSE
 # (cup_only) or in the plate's big compartment at CUP_ON_PLATE (plate frame x, y; moves with the plate).
 LAYOUTS = {"nominal": ("plate", "bowl", "bin"), "cup_only": ("cup", "bin"),
@@ -101,15 +107,15 @@ OBJECT_MU = {"plate": 0.6, "bowl": 0.5, "bin": 0.5, "cup": 0.5}
 
 def keep_inside_lightbox(name, x, y, yaw, clear=0.003):
     """Jittered poses: shift an object so its rotated top footprint (model.json size) stays clear of the
-    lightbox side / back walls (inner faces y = +-0.69, x = 0.99, rig URDF). The bin stands 7 mm from the
+    lightbox side / back walls (inner faces from rig_geometry.json). The bin stood 7 mm from the
     right wall nominally; +-10 deg of yaw put its lip 2-3 cm INTO the wall, wedged until something popped
     it out (task 7 ep2: bin jumped 5.7 cm mid-episode)."""
     meta = json.load(open(ROOT / "object_models" / name / "model.json"))
     hx, hy = meta["size"][0] / 2, meta["size"][1] / 2
     c, s = abs(math.cos(math.radians(yaw))), abs(math.sin(math.radians(yaw)))
     ex, ey = hx * c + hy * s, hx * s + hy * c          # half extents of the rotated box
-    x2 = min(x, 0.99 - clear - ex)
-    y2 = min(max(y, -0.69 + clear + ey), 0.69 - clear - ey)
+    x2 = min(x, INNER["x"][1] - clear - ex)
+    y2 = min(max(y, INNER["y"][0] + clear + ey), INNER["y"][1] - clear - ey)
     if (x2, y2) != (x, y):
         print(f"inside lightbox {name}: x {x:.4f} -> {x2:.4f}, y {y:.4f} -> {y2:.4f}")
     return x2, y2
@@ -283,10 +289,10 @@ class Gen:
           <iyy>{I[1, 1]:.9g}</iyy><iyz>{I[1, 2]:.9g}</iyz><izz>{I[2, 2]:.9g}</izz></inertia>
       </inertial>"""
 
-    def camera_sensors(self, cam, T_parent_depth, scene=False, seg=None):
-        """colour + depth (+ segmentation) sensors on a camera's optical frame."""
+    def camera_sensors(self, cam, T_parent_depth, T_parent_color, scene=False, seg=None):
+        """depth sensor on the camera's depth optical frame, colour (+ segmentation) on its colour frame."""
         c = self.cams[cam]
-        P = pose(T_parent_depth @ R_OPT_GZ)
+        P, Pc = pose(T_parent_depth @ R_OPT_GZ), pose(T_parent_color @ R_OPT_GZ)
         out = []
 
         def cam_el(s, fmt, extra=""):
@@ -304,7 +310,7 @@ class Gen:
             <fps>30</fps><bitrate>8000000</bitrate>
           </plugin>""" if scene else ""
         out.append(f"""
-        <sensor name="{cam}_color" type="camera"><pose>{P}</pose>
+        <sensor name="{cam}_color" type="camera"><pose>{Pc}</pose>
           <update_rate>{c['rate']}</update_rate><always_on>true</always_on>
           <topic>/cam_hal/{cam}/color/image</topic>
           {cam_el(col, 'R8G8B8')}{rec}
@@ -317,7 +323,7 @@ class Gen:
         </sensor>""")
         if scene if seg is None else seg:   # ground-truth labels, co-located with the colour camera; SCORERS only
             out.append(f"""
-        <sensor name="{cam}_segmentation" type="segmentation"><pose>{P}</pose>
+        <sensor name="{cam}_segmentation" type="segmentation"><pose>{Pc}</pose>
           <update_rate>{c['rate']}</update_rate><always_on>true</always_on>
           <topic>/cam_hal/{cam}/segmentation</topic>
           <camera name="{cam}_seg">
@@ -363,7 +369,8 @@ class Gen:
                         frames.append(f"""
     <frame name="{n}" attached_to="{b}"><pose relative_to="{b}">{pose(Tb)}</pose></frame>""")
                     if n.endswith("_depth") and n[:-6] in self.cams:
-                        sensors += self.camera_sensors(n[:-6], Tb, seg=self.wrist_seg)
+                        Tc = dict(d["members"])[f"{n[:-6]}_color"]
+                        sensors += self.camera_sensors(n[:-6], Tb, Tc, seg=self.wrist_seg)
                 parts.append(f"""
     <joint name="{j['name']}" type="{j['type']}">
       <pose relative_to="{parent}">{pose(Tj)}</pose>
@@ -418,6 +425,11 @@ class Gen:
       <link name="{a}_stand"><pose>{pose(T0[f'{a}_stand'])}</pose>{self.static_blocks(f'{a}_stand', [('stand', (0.12, 0.12, 0.13))], LABELS['bench'])}
       </link>""" for a in pk.ARMS)
         lb = T0["lightbox"]
+        b = GEO["bench"]
+        bench_p, bench_s = f(*b["xyz"], 0, 0, 0), f(*b["size"])
+        # front rail under the lightbox's open front, as long as the lightbox is wide (visual only)
+        rail_p = f(INNER["x"][0] - 0.02, sum(INNER["y"]) / 2, GEO["arm_table_z"] - 0.035, 0, 0, 0)
+        rail_s = f(0.04, INNER["y"][1] - INNER["y"][0], 0.04)
         cam = "cam_335lg"
         cam_link = self.rig.links[f"{cam}_link"]
         Tcl = np.linalg.inv(T0[f"{cam}_depth"]) @ T0[f"{cam}_link"]
@@ -481,15 +493,15 @@ class Gen:
     </model>
 
     <!-- From the URDF: the lightbox (floor, side walls, back, roof; open at the front) and
-         the arm stands. Bench and rail: guessed from the screenshots, not in the URDF. -->
+         the arm stands. Bench (the arm table, rig_geometry.json) and rail: not in the URDF. -->
     <model name="lightbox">
       <static>true</static>
       <link name="lightbox"><pose>{pose(lb)}</pose>{self.static_blocks('lightbox', LIGHTBOX, LABELS['lightbox'], 0.2)}
       </link>{stands}
       <link name="bench">
-        <visual name="top"><pose>-0.13 0 -0.015 0 0 0</pose><geometry><box><size>0.46 1.50 0.03</size></box></geometry>{mat((0.80, 0.74, 0.62), 0.05)}{label(LABELS['bench'])}</visual>
-        <collision name="top"><pose>-0.13 0 -0.015 0 0 0</pose><geometry><box><size>0.46 1.50 0.03</size></box></geometry></collision>
-        <visual name="rail"><pose>0.08 0 -0.02 0 0 0</pose><geometry><box><size>0.04 1.40 0.04</size></box></geometry>{mat((0.70, 0.71, 0.73), 0.4)}{label(LABELS['bench'])}</visual>
+        <visual name="top"><pose>{bench_p}</pose><geometry><box><size>{bench_s}</size></box></geometry>{mat((0.80, 0.74, 0.62), 0.05)}{label(LABELS['bench'])}</visual>
+        <collision name="top"><pose>{bench_p}</pose><geometry><box><size>{bench_s}</size></box></geometry></collision>
+        <visual name="rail"><pose>{rail_p}</pose><geometry><box><size>{rail_s}</size></box></geometry>{mat((0.70, 0.71, 0.73), 0.4)}{label(LABELS['bench'])}</visual>
       </link>
     </model>
 
@@ -500,7 +512,7 @@ class Gen:
       <pose>{pose(T0[f'{cam}_depth'])}</pose>
       <link name="link">
         <visual name="body"><pose>{pose(Tcl)}</pose><geometry><box><size>{f(*box_size(cam_link.find('visual')))}</size></box></geometry>{mat((0.15, 0.15, 0.16))}</visual>
-        {self.camera_sensors(cam, np.eye(4), scene=True)}
+        {self.camera_sensors(cam, np.eye(4), np.linalg.inv(T0[f'{cam}_depth']) @ T0[f'{cam}_color'], scene=True)}
       </link>
     </model>
 
@@ -566,6 +578,8 @@ def main():
     ap.add_argument("--bin-gap", type=float, default=0.01,
                     help="table_clean, jittered: min gap [m] between the bin's and the other objects' footprints "
                          "(0 = off, the pre-task-7b scenes)")
+    ap.add_argument("--poses", choices=tuple(TABLE_CLEAN_POSES), default=os.environ.get("TC_POSES", "real"),
+                    help="table_clean: object placements: real (measured on the rig, default; env TC_POSES) or legacy (T4 sim reach)")
     ap.add_argument("--layout", choices=tuple(LAYOUTS), default="nominal",
                     help="table_clean: nominal (plate, bowl, bin), cup_only (cup, bin), cup_on_plate (nominal + the "
                          "cup standing on the plate)")
@@ -585,7 +599,7 @@ def main():
     if a.scene == "table_clean":
         poses = {}
         layout = LAYOUTS[a.layout]
-        base = {**TABLE_CLEAN, "cup": CUP_POSE}
+        base = {**TABLE_CLEAN_POSES[a.poses], "cup": CUP_POSE}
         for n in layout:
             if n == "cup" and "plate" in layout:
                 continue                    # placed on the plate below
@@ -599,7 +613,7 @@ def main():
                 print(f"yaw offset {n}: {yaw_off[n]:+.1f} -> yaw {yaw:.1f} deg")
             if rng is not None or n in yaw_off:
                 x, y = keep_inside_lightbox(n, x, y, yaw)
-            poses[n] = (x, y, z, yaw)
+            poses[n] = (x, y, TABLE_Z + z, yaw)
         if (rng is not None or yaw_off) and a.bin_gap > 0:
             keep_gap_to_bin(poses, a.bin_gap)
         if "cup" in layout and "plate" in layout:

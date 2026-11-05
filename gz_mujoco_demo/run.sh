@@ -107,6 +107,8 @@ DOCKER_ARGS=(
   # MP4 on the GPU encoder: software x264 ("slow" preset) runs in the render thread
   # and cuts the RTF. NONE = software. NVENC has no fallback if a session can't open.
   -e GZ_VIDEO_ALLOWED_ENCODERS="${GZ_VIDEO_ALLOWED_ENCODERS:-NVENC}"
+  # table_clean object placements: real (measured on the rig) | legacy (T4 sim-reach placements)
+  -e TC_POSES="${TC_POSES:-real}"
   -v "$PWD/gz_ws":/opt/gz_ws
   -v "$PWD":/demo
   -w /demo

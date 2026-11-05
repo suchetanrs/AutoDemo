@@ -181,9 +181,10 @@ def pose_checks(st, rig):
         tcp = np.linalg.norm(np.array(s["tcp"]) - T[f"{arm}_tcp"][:3, 3])
         rows.append((f"{arm}_tcp (position only)", None, tcp))
     for sensor, p7 in st["cameras"].items():
-        cam = sensor.rsplit("_", 1)[0]
+        cam, kind = sensor.rsplit("_", 1)
+        frame = f"{cam}_depth" if kind == "depth" else f"{cam}_color"    # colour + segmentation on the colour frame
         Ts = T_of(p7) @ np.linalg.inv(R_OPT_GZ)        # gz camera frame -> optical frame
-        rows.append((f"{sensor} optical frame vs {cam}_depth", Ts, T[f"{cam}_depth"]))
+        rows.append((f"{sensor} optical frame vs {frame}", Ts, T[frame]))
     out, metrics = [], {}
     for name, Ts, Tu in rows:
         if Ts is None:
@@ -290,7 +291,7 @@ def main():
         for arm in pk.ARMS:
             p = np.array([h["arms"][arm]["tcp"] for h in hist])
             drift = float(np.max(np.linalg.norm(p - p[0], axis=1)))
-            jerr = float(np.max(np.abs(np.array([h["arms"][arm]["q"] for h in hist]) - np.array(pk.HOME))))
+            jerr = float(np.max(np.abs(np.array([h["arms"][arm]["q"] for h in hist]) - np.array(pk.START[arm]))))
             metrics["hold"][arm] = {"tcp_drift_m": drift, "max_joint_err_rad": jerr, "tcp_start": p[0].tolist()}
             checks.append(check(f"hold home {arm}: tcp drift over {metrics['hold']['duration_s']:.1f} s",
                                 drift < DRIFT_TOL, f"{drift * 1000:.3f} mm (max joint err {jerr:.2e} rad)",

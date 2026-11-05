@@ -38,7 +38,7 @@ from gz.msgs.world_control_pb2 import WorldControl
 from gz.transport import Node
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rig_test import CAMS, false_colour, write_png  # noqa: E402
+from rig_test import CAMS, R_OPT_GZ, false_colour, write_png  # noqa: E402
 from sim_test import call  # noqa: E402
 
 
@@ -108,6 +108,17 @@ class Capture:
             return min(common) if common else None
 
 
+def pose_T(p7):
+    """gz sensor pose [x, y, z, qw, qx, qy, qz] -> 4x4 world transform of its OPTICAL frame (z fwd, x right)."""
+    w, x, y, z = p7[3:7]
+    T = np.eye(4)
+    T[:3, :3] = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                 [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                 [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+    T[:3, 3] = p7[:3]
+    return T @ np.linalg.inv(R_OPT_GZ)
+
+
 def K_of(m):
     return [list(m.intrinsics.k[0:3]), list(m.intrinsics.k[3:6]), list(m.intrinsics.k[6:9])]
 
@@ -165,6 +176,10 @@ def grab(cap, out, cams, gt_topics, world, timeout=180.0):
         pose = (st or {}).get("cameras", {}).get(f"{cam}_color")
         ci["T_world_optical"] = {"pose7_xyz_wxyz": pose,
                                  "note": "gz sensor frame (x forward, y left, z up); optical = R_OPT_GZ"} if pose else None
+        pd = (st or {}).get("cameras", {}).get(f"{cam}_depth")
+        if pose and pd:     # depth and colour are separate optical frames (the rig's depth -> colour extrinsic):
+            # grasp_pose maps depth points into the colour frame with it (P_color = T_color_depth @ P_depth)
+            ci["T_color_depth"] = (np.linalg.inv(pose_T(pose)) @ pose_T(pd)).tolist()
         with open(os.path.join(d_out, "camera_info.json"), "w") as fh:
             json.dump(ci, fh, indent=1)
     if cap.gt:
