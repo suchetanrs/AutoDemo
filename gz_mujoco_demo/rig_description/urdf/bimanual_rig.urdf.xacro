@@ -17,14 +17,14 @@
   <xacro:include filename="piper_x/piper_x_follower.xacro"/>
 
   <!-- The rig as measured, metres; the lightbox's panel thickness is nominal. -->
-  <xacro:property name="arm_spacing" value="0.75"/>          <!-- base to base -->
-  <xacro:property name="arm_above_lightbox" value="0.13"/>   <!-- the arm bases above the lightbox's floor, on their stands -->
-  <xacro:property name="lightbox_width" value="1.40"/>
+  <xacro:property name="arm_spacing" value="0.71"/>          <!-- base to base -->
+  <xacro:property name="arm_above_lightbox" value="0.015"/>  <!-- the arm bases above the lightbox's floor, on their stands -->
+  <xacro:property name="lightbox_width" value="1.76"/>
   <xacro:property name="lightbox_depth" value="0.90"/>
   <xacro:property name="lightbox_height" value="0.80"/>
   <xacro:property name="lightbox_gap" value="0.10"/>         <!-- from the arm bases to the lightbox's open front -->
   <xacro:property name="lightbox_panel" value="0.01"/>       <!-- the thickness of its floor, walls and roof -->
-  <xacro:property name="scene_camera_behind" value="0.30"/>  <!-- midway between the arms, behind their bases -->
+  <xacro:property name="scene_camera_behind" value="0.23"/>  <!-- midway between the arms, behind their bases -->
   <xacro:property name="scene_camera_height" value="0.90"/>  <!-- above the lightbox's floor -->
   <xacro:property name="scene_camera_pitch_deg" value="41"/> <!-- down from level -->
   <!-- camera_hal's names for the wrist cameras, which go by serial. cam_305g sees what the scene camera shows

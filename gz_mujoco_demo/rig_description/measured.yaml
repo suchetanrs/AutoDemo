@@ -1,0 +1,63 @@
+# What the rig's robot_description and /tf_static do NOT say, measured on the real rig (metres, degrees).
+# Input of scripts/gen_rig_description.py together with rig_snapshot/ (robot_description + /tf_static) and
+# real_camera_info.yaml. Every value has its source; "assumed" marks the ones nobody measured.
+# Frames: world = the rig URDF's world. "arm frame" = world as the arms' FK sees it; the scene camera's cloud
+# is offset from it by scene_camera.residual_cam_minus_arm (documented, NOT applied to the sim camera).
+
+tables:
+  # The arms (and the scene camera's stand) stand on the arm table: its top = <arm>_world z from /tf_static.
+  bowl_table_below_arm_table: 0.005   # user, 2026-11-04: the right-arm table is ~5 mm higher than the bowl table
+  arm_table_x_front: 0.10             # front edge of the arm table = lightbox open front (URDF lightbox_gap 0.10;
+                                      # depth fit 2026-11-03: front edge x 0.09-0.10)
+  arm_table_size: [0.46, 1.50]        # assumed (T2 guess from the screenshots): x depth behind the front edge, y width
+
+scene_camera:                         # cam_335lg (Gemini 335Lg)
+  lens_height_above_arm_table: 0.905  # user, 2026-11-04: front-lens centre above the table it stands on (the arm table)
+  lens_to_optical: 0.004              # assumed 4 +- 2 mm behind the glass (335Lg datasheet value not found)
+  pitch_deg: 50.8                     # depth-plane fit 2026-11-04 (data/rig_grasp/pitch_fit.log; 11-03: 50.3-50.4)
+  roll_deg: 0.3                       # depth-plane fit 2026-11-04 (table tilt 0.3 -> 0.0 deg), about world x after the pitch
+  # x, y and yaw: /tf_static (world -> cam_335lg_link). Height: lens height above the arm table.
+  residual_cam_minus_arm: [0.020, -0.020, -0.0025]   # scene cloud minus right-arm FK at the wrist, grid search
+                                      # (fk_grid.py, 5 mm step, 2026-11-04). Documented correction: subtract it from
+                                      # perceived points for right-arm plans on the REAL rig. Not baked into the sim.
+                                      # Left arm differs by ~3 cm (unexplained; see CALIBRATION.md hand-eye mode).
+
+lightbox:
+  wall_left_inner_y: 0.79             # depth fit 2026-11-03 (logs/real_rig_walls.log; URDF then +0.69)
+  wall_right_inner_y: -0.975          # assumed: outside the tub (tub outer y0 -0.952 in the camera frame); the rig
+                                      # URDF's symmetric 1.76 m box puts it at -0.87, inside the tub
+  # x extents (front 0.10, back 1.00), height 0.80, panel 0.01: robot_description (not re-measured)
+
+# Start pose of the sim arms = what the real arms read at rest after command mode drove them to arms_ll `home:`.
+start_pose:
+  right: [-0.0221, 0.6776, -0.4293, -0.0413, -0.0491, 0.0070]   # data/rig_motion/cmdmode/joints_cmd_{a,b,c}.json mean
+  left:  [-0.0211, 0.6842, -0.4287, -0.0413, -0.0514, 0.0073]   # rig_motion follow-up 2026-11-04 (ptp 0)
+  arms_ll_home: [-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405]   # arms_ll.yaml (the commanded home)
+
+gripper:
+  real_max_effort: 2.0                # arms_ll arm.urdf.xacro gripper_max_effort, "N*m" = firmware controlGripper
+                                      # effort in 0.001 N*m (2000), range 0..5; GripperCommand.max_effort ignored.
+                                      # A motor-side setting: the jaw force it gives is not documented.
+  sim_squeeze_N: 1.5                  # sim: FINGER_KP x half wall thickness (piperx_rig_system.py), not changed
+
+# Object sizes (gen_table_assets.py) and where the real objects stood (gen_piperx_rig.py --layout nominal).
+# Positions in the ARM frame (camera-frame fit minus residual_cam_minus_arm in x, y). z = on the bowl table.
+objects:
+  bowl:
+    rim_radius_outer: 0.111           # bowl_pose.py 2026-11-04 (rim fit incl. the lip, 0.1107)
+    height: 0.073                     # bowl_pose.py (0.0729)
+    wall_from_vertical_deg: 18.0      # bowl_pose.py (18.4 +- 1.5)
+    xy: [0.6126, -0.3233]             # bowl_pose_final.json (arm frame), 19:46 captures
+    yaw_deg: 0.0
+  plate:
+    size: [0.21, 0.21]                # 11-03 visible-cloud extents ~0.21 square; 11-04 box 0.207 x 0.209
+    height: 0.021                     # 11-04 box (0.0210; 11-03: 1.8 cm)
+    xy: [0.4045, -0.0849]             # bowl_pose_final.json plate box centre (0.4245, -0.1049) minus residual
+    yaw_deg: 180.0                    # 11-03 fit 166-176 deg; 11-04 image: long divider along x, big compartment at +y
+  bin:                                # the navy tub
+    outer: [0.57, 0.40]               # outer size at the lip (11-03 estimate; 11-04 bin_fit outer 0.582 x 0.389)
+    inner_opening: [0.55, 0.354]      # bin_fit.json inner (0.5502 x 0.3537)
+    height: 0.313                     # bin_fit rim top p99.5 0.3266 minus the table under it 0.0141 (both camera frame);
+                                      # the nominal "0.30 m" is the body under the lip
+    opening_xy: [0.581, -0.7415]      # bin_fit centre (0.601, -0.7615) minus residual
+    yaw_deg: 0.0

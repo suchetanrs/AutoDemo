@@ -1,0 +1,422 @@
+{
+ "source": "capture data/rig_grasp/raw/20261104_222617/cap1/meta_raw.json (/tf_static as recorded by real_rig_grab.py / grab.py)",
+ "recorded_wall": 1793811377.656286,
+ "tf_static": [
+  {
+   "parent": "cam_305g_b_depth",
+   "child": "cam_305g_b_color",
+   "xyz_wxyz": [
+    0.0,
+    -0.0,
+    0.0,
+    0.9999997094273145,
+    -0.00016645095927660057,
+    0.0004053872121552271,
+    0.0006276384597394875
+   ]
+  },
+  {
+   "parent": "cam_305g_b_depth",
+   "child": "cam_305g_b_ir_left",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "cam_305g_b_depth",
+   "child": "cam_305g_b_ir_right",
+   "xyz_wxyz": [
+    0.01785860061645508,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "cam_305g_b_link",
+   "child": "cam_305g_b_depth",
+   "xyz_wxyz": [
+    0.02,
+    0.0,
+    0.0,
+    -0.5000000000000001,
+    0.5,
+    -0.4999999999999999,
+    0.5
+   ]
+  },
+  {
+   "parent": "cam_305g_depth",
+   "child": "cam_305g_color",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    0.9999972581825816,
+    0.0007092936087057429,
+    0.0018420998106238218,
+    0.001254685345384032
+   ]
+  },
+  {
+   "parent": "cam_305g_depth",
+   "child": "cam_305g_ir_left",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "cam_305g_depth",
+   "child": "cam_305g_ir_right",
+   "xyz_wxyz": [
+    0.018068300247192384,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "cam_305g_link",
+   "child": "cam_305g_depth",
+   "xyz_wxyz": [
+    0.02,
+    0.0,
+    0.0,
+    -0.5000000000000001,
+    0.5,
+    -0.4999999999999999,
+    0.5
+   ]
+  },
+  {
+   "parent": "cam_335lg_depth",
+   "child": "cam_335lg_accel",
+   "xyz_wxyz": [
+    0.007886000156402588,
+    0.0010859999656677246,
+    -0.014248000144958497,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "cam_335lg_depth",
+   "child": "cam_335lg_color",
+   "xyz_wxyz": [
+    0.0237486515045166,
+    -7.748015224933625e-05,
+    -0.0001261848509311676,
+    0.9999982789144011,
+    -0.00011689293496853645,
+    0.0001249739548210681,
+    -0.0018486771535671498
+   ]
+  },
+  {
+   "parent": "cam_335lg_depth",
+   "child": "cam_335lg_imu",
+   "xyz_wxyz": [
+    0.007886000156402588,
+    0.0010859999656677246,
+    -0.014248000144958497,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "cam_335lg_depth",
+   "child": "cam_335lg_ir_left",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "cam_335lg_depth",
+   "child": "cam_335lg_ir_right",
+   "xyz_wxyz": [
+    0.09571510314941406,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "cam_335lg_link",
+   "child": "cam_335lg_depth",
+   "xyz_wxyz": [
+    0.02,
+    0.0,
+    0.0,
+    -0.5000000000000001,
+    0.5,
+    -0.4999999999999999,
+    0.5
+   ]
+  },
+  {
+   "parent": "left_flange_link",
+   "child": "left_gripper_base",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0045,
+    0.707106790659974,
+    0.0,
+    0.0,
+    0.707106771713121
+   ]
+  },
+  {
+   "parent": "left_gripper_base",
+   "child": "left_tcp",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.12,
+    0.707106790659974,
+    0.0,
+    0.0,
+    -0.707106771713121
+   ]
+  },
+  {
+   "parent": "left_gripper_base",
+   "child": "left_wrist_camera_mount",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.046,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "left_link6",
+   "child": "left_flange_link",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "left_world",
+   "child": "left_base_link",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "left_world",
+   "child": "left_stand",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "left_wrist_camera_mount",
+   "child": "cam_305g_link",
+   "xyz_wxyz": [
+    -0.09317,
+    -0.00532,
+    -0.00275,
+    0.9040035342869436,
+    -0.000807590283723717,
+    -0.42752078701891977,
+    0.0017130269617696813
+   ]
+  },
+  {
+   "parent": "right_flange_link",
+   "child": "right_gripper_base",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0045,
+    0.707106790659974,
+    0.0,
+    0.0,
+    0.707106771713121
+   ]
+  },
+  {
+   "parent": "right_gripper_base",
+   "child": "right_tcp",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.12,
+    0.707106790659974,
+    0.0,
+    0.0,
+    -0.707106771713121
+   ]
+  },
+  {
+   "parent": "right_gripper_base",
+   "child": "right_wrist_camera_mount",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.046,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "right_link6",
+   "child": "right_flange_link",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "right_world",
+   "child": "right_base_link",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "right_world",
+   "child": "right_stand",
+   "xyz_wxyz": [
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "right_wrist_camera_mount",
+   "child": "cam_305g_b_link",
+   "xyz_wxyz": [
+    -0.09317,
+    -0.00532,
+    -0.00275,
+    0.9040035342869436,
+    -0.000807590283723717,
+    -0.42752078701891977,
+    0.0017130269617696813
+   ]
+  },
+  {
+   "parent": "world",
+   "child": "cam_335lg_link",
+   "xyz_wxyz": [
+    -0.23,
+    0.0,
+    0.9,
+    0.9366721892483976,
+    0.0,
+    0.35020738125946754,
+    0.0
+   ]
+  },
+  {
+   "parent": "world",
+   "child": "left_world",
+   "xyz_wxyz": [
+    0.0,
+    0.355,
+    0.015,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "world",
+   "child": "lightbox",
+   "xyz_wxyz": [
+    0.55,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "parent": "world",
+   "child": "right_world",
+   "xyz_wxyz": [
+    0.0,
+    -0.355,
+    0.015,
+    1.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ ]
+}

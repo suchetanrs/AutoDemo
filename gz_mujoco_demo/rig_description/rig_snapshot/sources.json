@@ -1,0 +1,5 @@
+{
+ "robot_description.urdf": "rig clutterbot@100.103.65.90:/home/clutterbot/Bi-Manual-Rig-PiperX/cbot-autonomy-dev/src/tf_publisher/src/tf_publisher/urdf/bimanual_rig.urdf (tf_publisher @ 5603376 'The BiManualRig's lightbox 1.76 m wide', file dated 2026-11-03 14:56, identical to install/), read with `cat` over ssh on 2026-11-05 (the arms were off; robot_description was never recorded as a topic). Its fixed joints equal the recorded /tf_static (0 of 21 differ).",
+ "tf_static.json": "recorded /tf_static of capture data/rig_grasp/raw/20261104_222617/cap1 (session folder, not in git); identical in all 25 captures of 2026-11-04. The 2026-11-03 captures still had the old mounts (0, +-0.375, 0.13) and camera x -0.30 (rig URDF before 75f7f19).",
+ "refresh": "python3 scripts/gen_rig_description.py --live   (read-only; overwrites these files)"
+}

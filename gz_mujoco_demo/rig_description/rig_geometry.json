@@ -1,0 +1,99 @@
+{
+ "generated_by": "scripts/gen_rig_description.py",
+ "sources": {
+  "robot_description": "rig_snapshot/robot_description.urdf",
+  "tf_static": "capture data/rig_grasp/raw/20261104_222617/cap1/meta_raw.json (/tf_static as recorded by real_rig_grab.py / grab.py)",
+  "measured": "measured.yaml",
+  "camera_info": "real_camera_info.yaml"
+ },
+ "arm_table_z": 0.015,
+ "bowl_table_z": 0.01,
+ "lightbox_inner": {
+  "x": [
+   0.1,
+   0.99
+  ],
+  "y": [
+   -0.975,
+   0.79
+  ],
+  "z": [
+   0.01,
+   0.8
+  ]
+ },
+ "bench": {
+  "xyz": [
+   -0.13,
+   0.0,
+   0.0
+  ],
+  "size": [
+   0.46,
+   1.5,
+   0.03
+  ],
+  "note": "the arm table, top at arm_table_z (thickness 3 cm, x/y size assumed)"
+ },
+ "arm_base": {
+  "left": [
+   0.0,
+   0.355,
+   0.015
+  ],
+  "right": [
+   0.0,
+   -0.355,
+   0.015
+  ]
+ },
+ "start_pose": {
+  "left": [
+   -0.0211,
+   0.6842,
+   -0.4287,
+   -0.0413,
+   -0.0514,
+   0.0073
+  ],
+  "right": [
+   -0.0221,
+   0.6776,
+   -0.4293,
+   -0.0413,
+   -0.0491,
+   0.007
+  ]
+ },
+ "arms_ll_home": [
+  -0.02455,
+  0.67188,
+  -0.43991,
+  -0.05667,
+  -0.051138,
+  0.006405
+ ],
+ "scene_camera": {
+  "link_xyz": [
+   -0.23,
+   0.0,
+   0.938598
+  ],
+  "pitch_deg": 50.8,
+  "roll_deg": 0.3,
+  "optical_above_bowl_table": 0.9131,
+  "residual_cam_minus_arm": [
+   0.02,
+   -0.02,
+   -0.0025
+  ]
+ },
+ "gripper": {
+  "real_max_effort": 2.0,
+  "sim_squeeze_N": 1.5
+ },
+ "log": [
+  "21 fixed joints set from tf_static (0 differed from robot_description)",
+  "scene camera link: tf_static (-0.23 0 0.9) pitch 41.00 -> (-0.23 0 0.9386) pitch 50.8 roll 0.3; optical centre 0.9131 m above the bowl table"
+ ]
+}

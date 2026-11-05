@@ -1,0 +1,38 @@
+# What the REAL rig's cameras report and what was measured on 2026-11-03 (read-only ROS subscriptions,
+# arms at rest near the arms_ll home pose; nothing commanded). cameras.yaml (sim) is NOT changed by this file.
+# Source: /cam_hal/<cam>/{color,depth}/camera_info and /tf_static (cam_hal node), ROS_DOMAIN_ID 27.
+# Grab/convert: scripts/real_rig_grab.py (rig, throwaway container) + scripts/real_rig_convert.py (laptop).
+cameras:
+  cam_335lg:
+    color: {width: 1280, height: 720, fx: 612.753, fy: 612.582, cx: 638.706, cy: 361.152,
+            distortion_model: plumb_bob, d: [-0.031312, 0.033223, 0.000652, -0.000708, -0.011349]}
+    depth: {width: 848, height: 480, fx: 410.595, fy: 410.595, cx: 420.025, cy: 238.344, d: 0, unit_m: 0.001}
+    depth_to_color: {xyz: [0.023749, -0.000077, -0.000126], quat_wxyz: [0.9999983, -0.000117, 0.000125, -0.001849]}
+  cam_305g:      # left wrist per URDF (its image at rest shows the pink bowl on the left side: consistent)
+    color: {width: 848, height: 480, fx: 407.834, fy: 407.811, cx: 421.361, cy: 239.706,
+            distortion_model: rational_polynomial,
+            d: [-1.169439, 0.734317, -0.000206, 0.000244, -0.165595, -1.150453, 0.709414, -0.156175]}
+    depth: {width: 848, height: 480, fx: 409.717, fy: 409.717, cx: 417.706, cy: 240.331, d: 0, unit_m: 0.0001}
+    depth_to_color: {xyz: [0, 0, 0], quat_wxyz: [0.9999973, 0.000709, 0.001842, 0.001255]}
+  cam_305g_b:    # right wrist per URDF (its image shows the plate, black tray and bin on the right: consistent)
+    color: {width: 848, height: 480, fx: 407.403, fy: 407.170, cx: 421.175, cy: 242.014,
+            distortion_model: rational_polynomial,
+            d: [-1.067593, 0.531889, 0.000421, -0.000197, -0.086925, -1.047821, 0.505671, -0.077073]}
+    depth: {width: 848, height: 480, fx: 412.531, fy: 412.531, cx: 421.681, cy: 244.969, d: 0, unit_m: 0.0001}
+    depth_to_color: {xyz: [0, 0, 0], quat_wxyz: [0.9999997, -0.000166, 0.000405, 0.000628]}
+notes:
+  - Depth arrives as compressedDepth "16UC1; compressedDepth rvl" in the RAW device unit (camera_hal passes it
+    through; the message carries no scale): 335Lg 1 mm, 305g 0.1 mm. Reading 305g depth as mm puts the table 17 deg
+    tilted and the cameras 0.54 m above it; 0.1 mm gives 0.36-0.37 m, which the scene camera confirms (0.38-0.40 m).
+  - Colour is JPEG bgr8; depth and colour are separate optical frames (depth K above), joined by depth_to_color.
+  - Colour distortion is small: max shift 10 px (335Lg corners), <= 3.3 px in the central half; undistorting changed
+    the estimated poses by < 5 mm.
+  - Scene camera extrinsic: with the URDF pose (pitch 41.0 deg) the table plane comes out tilted 9.3 deg and 10 cm
+    high at x 0.5. Pitch 50.3 deg (about world y, position unchanged) makes it level (0.3 deg) at z = -0.022, puts
+    the lightbox front edge at x 0.09-0.10 (URDF 0.10), the arm base tops at z 0.13 (URDF 0.13), the right base at
+    y -0.38 (URDF -0.375). Measured pitch 50.3-50.4 deg on 5 captures. Left side wall measured at y +0.79 (URDF +0.69).
+  - Wrist cameras at the recorded joint states (left q [-0.021, 0.672, -0.434, -0.047, -0.047, 0.016]): URDF FK puts
+    them at z 0.50, x 0.26; the scene camera sees the housings at z 0.36-0.38, x 0.18-0.19, and the wrist depth puts the
+    table 0.36-0.37 m below them. ICP of the left wrist cloud onto the scene cloud: correction 7.5 deg, centre moved
+    (-0.05, -0.05, -0.17) m. Right-wrist ICP is degenerate (table-dominated). Cause unknown: arm joint offsets vs the
+    URDF, or the wrist mount. Until calibrated, do not fuse the wrist clouds (they corrupt the pose fit).
