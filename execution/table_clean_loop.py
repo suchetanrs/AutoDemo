@@ -48,8 +48,9 @@ OBJECTS = ("plate", "bowl", "cup")      # pickable objects the perception servic
 MAX_ATTEMPTS = int(os.environ.get("LOOP_MAX_ATTEMPTS", 3))      # 1 + 2 retries per object
 HOLD_MIN = 0.0025           # jaw opening [m] above which something is between the fingers
 # jaw closing speed [m/s] (a gripper-command parameter; task S: a step close to 0 hits a small curved cup wall at up
-# to ~1 m/s and the inner finger tunnels through it; the plate / bowl close at once)
-CLOSE_SPEED = {"cup": 0.04}
+# to ~1 m/s and the inner finger tunnels through it). Task C: the step close also failed on the bowl (wall tunnelled,
+# bowl thrown 35 cm, cop611) and the plate (the first finger pushed the divider 3 cm aside, cop612)
+CLOSE_SPEED = {"cup": 0.04, "bowl": 0.04, "plate": 0.02}
 NO_PLAN = "no motion plan"
 PLAN_BUDGET_S = 90.0        # MoveIt search over grasp x lift x drop candidates for one attempt
 GRASP_BUDGET_S = 30.0       # per grasp candidate
