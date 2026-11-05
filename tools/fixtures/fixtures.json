@@ -1,0 +1,8 @@
+{
+ "note": "Saved captures for offline tests (task B3, 2026-11-06). Depth: <cam>/depth.npz, key depth_0p1mm (uint16, 0.1 mm; 0 = invalid), read by perception/pose/grasp_pose.load_depth. gt/ = scorer-only sim labels + object poses.",
+ "sim/seg_cap1..3": "seg-test default (./run.sh seg-test). From the task-M regression run 2026-11-05 20:16 (worktrees/regression output/seg_test/captures cap1 nominal, cap2-3 jittered); no depth (the segmenter reads colour only).",
+ "sim/grasp_cap1..3": "grasp-test default (./run.sh grasp-test). From the same run 20:21 (output/grasp_test/captures: cap1 nominal, cap2 jittered, cap3 jittered + plate yaw 180).",
+ "real/bowl_run1c": "Real rig 2026-11-05 R1b run 1c (bowl + tub + cup), scene cam only: raw/ = DDS grab (jpg + RVL depth + meta_raw.json), conv/ = real_rig/convert.py output (pitch 50.8, roll 0.3). No GT.",
+ "real/vials_cap1": "Real rig vials feasibility 2026-11-05 (yellow 2x2 rack + Falcon tubes, dishes on a black tray), 3 cams: raw/ + conv/ (pitch 50.8, roll 0.3). No GT.",
+ "real/vials_cap4": "Real rig vials, 2 vials lying on the desk: raw/ (data/vials/cap4) + conv/ converted 2026-11-06 with real_rig/convert.py --pitch-deg 50.8 --roll-deg 0.3. No GT."
+}

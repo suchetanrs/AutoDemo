@@ -222,10 +222,17 @@ def world_grasps(name, T_obj):
 
 
 # ---------------------------------------------------------------- capture -> clouds
+def load_depth(d):
+    """<cam dir>/depth.npy (float32 m) or depth.npz (uint16 0.1 mm, the packed tools/fixtures/ form) -> float64 m."""
+    if os.path.exists(os.path.join(d, "depth.npy")):
+        return np.load(os.path.join(d, "depth.npy")).astype(np.float64)
+    return np.load(os.path.join(d, "depth.npz"))["depth_0p1mm"].astype(np.float64) * 1e-4
+
+
 def load_cam(capture, cam):
     d = os.path.join(capture, cam)
     ci = json.load(open(os.path.join(d, "camera_info.json")))
-    depth = np.load(os.path.join(d, "depth.npy")).astype(np.float64)
+    depth = load_depth(d)
     p7 = ci["T_world_optical"]["pose7_xyz_wxyz"]
     T_gz = pose_matrix(p7[:3], q2R(*p7[3:7]))
     T_opt = T_gz @ np.linalg.inv(R_OPT_GZ)      # gz camera frame -> optical frame (z fwd, x right, y down)
@@ -299,7 +306,8 @@ def capture_cams(capture):
     meta = os.path.join(capture, "meta.json")
     if os.path.exists(meta):
         return json.load(open(meta))["cams"]
-    return sorted(c for c in os.listdir(capture) if os.path.exists(os.path.join(capture, c, "depth.npy")))
+    return sorted(c for c in os.listdir(capture) if os.path.exists(os.path.join(capture, c, "depth.npy"))
+                  or os.path.exists(os.path.join(capture, c, "depth.npz")))
 
 
 class Scene:

@@ -28,22 +28,22 @@
 #                       scorer-only label maps in DIR/gt/ (simulation/bridge/capture_frames.py).
 #                       SEG_JITTER=<seed> perturbs object poses (+-2 cm, +-10 deg) and lights
 #   ./run.sh seg-serve  perception HTTP service on 127.0.0.1:47200 (perception/README.md)
-#   ./run.sh seg-test   task 5 test: SEG_RUNS (3) fresh sim captures (run 1 nominal, the others
-#                       jittered) -> Grounded-SAM2 masks scored against the segmentation
-#                       cameras: PASS/FAIL in output/seg_test/summary.txt; SEG_MODELS=a,b,..
-#                       benchmarks more models (first = under test); SEG_CAPTURES="DIR ..." scores saved
-#                       captures (with gt/) offline instead of capturing; SIM_METRICS_DIR /
+#   ./run.sh seg-test   task 5 test: Grounded-SAM2 masks on saved captures (default tools/fixtures/sim/seg_cap*,
+#                       SEG_CAPTURES="DIR ..." others) scored against their sim segmentation labels (gt/):
+#                       PASS/FAIL in output/seg_test/summary.txt; SEG_LIVE=1: SEG_RUNS (3) fresh sim captures
+#                       instead (run 1 nominal, the others jittered); SEG_MODELS=a,b,..
+#                       benchmarks more models (first = under test); SIM_METRICS_DIR /
 #                       SIM_DATA_DIR copy metrics / overlays
 #   ./run.sh grasp-build  build the task 6 image (perception/docker/Dockerfile.grasp: + Open3D)
 #   ./run.sh grasp-estimate CAPTURE [OUT]  task 6 CLI on a capture dir (seg-capture output):
 #                       segment + grasp poses (plate, bowl) + bin drop point -> OUT/grasps.json
 #                       and renders (default CAPTURE/t6); GRASP_MASKS=dir reuses masks
-#   ./run.sh grasp-test   task 6 test: GRASP_RUNS (3) fresh captures (cap1 nominal, cap2 jittered,
-#                       cap3 jittered + plate yaw + GRASP_YAW deg, default 180), segmentation,
+#   ./run.sh grasp-test   task 6 test on saved captures (default tools/fixtures/sim/grasp_cap*, GRASP_CAPTURES=
+#                       "DIR ..." others); GRASP_LIVE=1: GRASP_RUNS (3) fresh captures (cap1 nominal, cap2 jittered,
+#                       cap3 jittered + plate yaw + GRASP_YAW deg, default 180); segmentation,
 #                       estimation, scoring vs sim GT poses (scorer only): output/grasp_test/
 #                       summary.txt; SIM_METRICS_DIR / SIM_DATA_DIR copy metrics / renders;
-#                       GRASP_DEPTH_NOISE=0.002 adds depth noise (m at 0.8 m, ~z^2) as a probe;
-#                       GRASP_CAPTURES="DIR ..." = offline on saved captures (with gt/), no sim
+#                       GRASP_DEPTH_NOISE=0.002 adds depth noise (m at 0.8 m, ~z^2) as a probe
 #   ./run.sh table-clean  task 7: closed loop from perception only (no sim GT in the loop): sim +
 #                       bridge + scorer (gz image), perception service (grasp image), loop
 #                       (execution/table_clean_loop.py, MoveIt image). One episode in output/table_clean/ep1:
@@ -270,7 +270,9 @@ if [[ "$MODE" == seg-test ]]; then
   OUT=output/seg_test
   rm -rf $OUT && mkdir -p $OUT
   CAPS=(); RO=()
-  [[ -n "${SEG_CAPTURES:-}" ]] && saved_captures "$SEG_CAPTURES"   # offline on saved captures (with gt/)
+  # offline on saved captures (with gt/), default tools/fixtures/sim/seg_cap*; SEG_LIVE=1 = fresh sim captures
+  [[ "${SEG_LIVE:-0}" == 1 ]] || SEG_CAPTURES=${SEG_CAPTURES:-$(echo tools/fixtures/sim/seg_cap*)}
+  [[ -n "${SEG_CAPTURES:-}" ]] && saved_captures "$SEG_CAPTURES"
   for i in $(seq 1 "${SEG_RUNS:-3}"); do
     [[ -n "${SEG_CAPTURES:-}" ]] && break
     J=""; [[ $i -gt 1 ]] && J=$((i + ${SEG_SEED:-0}))
@@ -313,7 +315,9 @@ if [[ "$MODE" == grasp-test ]]; then
   OUT=output/grasp_test
   rm -rf $OUT && mkdir -p $OUT
   CAPS=(); RO=()
-  [[ -n "${GRASP_CAPTURES:-}" ]] && saved_captures "$GRASP_CAPTURES"   # offline on saved captures (with gt/)
+  # offline on saved captures (with gt/), default tools/fixtures/sim/grasp_cap*; GRASP_LIVE=1 = fresh sim captures
+  [[ "${GRASP_LIVE:-0}" == 1 ]] || GRASP_CAPTURES=${GRASP_CAPTURES:-$(echo tools/fixtures/sim/grasp_cap*)}
+  [[ -n "${GRASP_CAPTURES:-}" ]] && saved_captures "$GRASP_CAPTURES"
   for i in $(seq 1 "${GRASP_RUNS:-3}"); do
     [[ -n "${GRASP_CAPTURES:-}" ]] && break
     J=""; G=""
