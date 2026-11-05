@@ -4,7 +4,7 @@
 # build/, install/, log/ and .ccache/ are produced by simulation/gz/build_gz.sh
 simulation/gz/gz_ws/
 
-# Generated sim models and worlds (simulation/rig/gen_piperx_rig.py, simulation/panda/gen_panda_sdf.py)
+# Generated sim models and worlds (simulation/rig/gen_piperx_rig.py)
 simulation/models/
 simulation/worlds/
 
@@ -19,6 +19,5 @@ MUJOCO_LOG.TXT
 __pycache__/
 *.pyc
 
-# Downloaded third-party assets (e.g. ReplicaCAD) and models generated from them
-# by simulation/asset_pipeline/. Never commit these (licences, size).
+# Downloaded third-party assets (archive/: ReplicaCAD, PartNet). Never commit these (licences, size).
 /assets/

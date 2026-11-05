@@ -35,9 +35,9 @@ Scenes (--scene):
   table_clean  simulation/worlds/piperx_table_clean.sdf (world "piperx_table_clean"): the same rig plus
                the plate, bowl and bin from perception/object_models/ (simulation/assets/gen_table_assets.py),
                copied to simulation/models/table_<name>/ (git-ignored); poses in TABLE_CLEAN_POSES below
-               (--poses real = measured on the rig, legacy = the T4 sim placements).
+               (measured on the rig).
 
-Usage: gen_piperx_rig.py [--scene rig|table_clean] [--poses real|legacy] [--layout L] [--out simulation/models/piperx_rig] [--world W]
+Usage: gen_piperx_rig.py [--scene rig|table_clean] [--layout L] [--out simulation/models/piperx_rig] [--world W]
 """
 import json
 import argparse
@@ -87,15 +87,10 @@ TABLE_Z = GEO["bowl_table_z"]          # lightbox floor (bowl table) top
 INNER = GEO["lightbox_inner"]          # lightbox inner faces: x front/back, y right/left
 MEASURED = yaml.safe_load((ROOT / "real_rig" / "description" / "measured.yaml").read_text())["objects"]
 # Object poses in the world frame (x, y, z above the floor, yaw_deg), origin = bottom centre.
-# --poses real (default): where the real plate, bowl and tub stood on 2026-11-04 (measured.yaml, arm frame).
+# Where the real plate, bowl and tub stood on 2026-11-04 (measured.yaml, arm frame).
 #   The bowl and the tub are far out (x ~0.6) for the T3/T4 top-down reach band: grasps there are tilted.
-# --poses legacy: the T4 placements tuned for the sim reach (bowl/plate pulled forward into x 0.15..0.45,
-#   bin beside the right arm), unchanged except that they now stand on the measured floor.
-TABLE_CLEAN_POSES = {
-    "real": {n: (*MEASURED[n]["opening_xy" if n == "bin" else "xy"], 0.0005, MEASURED[n]["yaw_deg"])
-             for n in ("plate", "bowl", "bin")},
-    "legacy": {"plate": (0.27, -0.16, 0.0005, -90.0), "bowl": (0.32, 0.12, 0.0005, 0.0),
-               "bin": (0.55, -0.50, 0.0005, 0.0)}}
+TABLE_CLEAN_POSES = {n: (*MEASURED[n]["opening_xy" if n == "bin" else "xy"], 0.0005, MEASURED[n]["yaw_deg"])
+                     for n in ("plate", "bowl", "bin")}
 # Task S layouts (--layout): which objects the table_clean world holds. The cup stands alone at CUP_POSE
 # (cup_only) or in the plate's big compartment at CUP_ON_PLATE (plate frame x, y; moves with the plate).
 LAYOUTS = {"nominal": ("plate", "bowl", "bin"), "cup_only": ("cup", "bin"),
@@ -580,8 +575,6 @@ def main():
     ap.add_argument("--bin-gap", type=float, default=0.01,
                     help="table_clean, jittered: min gap [m] between the bin's and the other objects' footprints "
                          "(0 = off, the pre-task-7b scenes)")
-    ap.add_argument("--poses", choices=tuple(TABLE_CLEAN_POSES), default=os.environ.get("TC_POSES", "real"),
-                    help="table_clean: object placements: real (measured on the rig, default; env TC_POSES) or legacy (T4 sim reach)")
     ap.add_argument("--layout", choices=tuple(LAYOUTS), default="nominal",
                     help="table_clean: nominal (plate, bowl, bin), cup_only (cup, bin), cup_on_plate (nominal + the "
                          "cup standing on the plate)")
@@ -601,7 +594,7 @@ def main():
     if a.scene == "table_clean":
         poses = {}
         layout = LAYOUTS[a.layout]
-        base = {**TABLE_CLEAN_POSES[a.poses], "cup": CUP_POSE}
+        base = {**TABLE_CLEAN_POSES, "cup": CUP_POSE}
         for n in layout:
             if n == "cup" and "plate" in layout:
                 continue                    # placed on the plate below

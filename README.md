@@ -7,7 +7,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 
 | Folder | What | May import |
 |---|---|---|
-| `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`, `gz_ws/`), rig/world generator + in-sim controller (`rig/`), object assets (`assets/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`), `sim_test.py`, T1 Panda demo (`panda/`) | anything |
+| `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`, `gz_ws/`), rig/world generator + in-sim controller (`rig/`), object assets (`assets/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`), `sim_test.py` | anything |
 | `perception/` | `segmentation/`, `pose/` (model-free grasp pose), `service/` (HTTP server + numpy client), `capture_io.py`, `object_models/`, `docker/` | planning |
 | `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/` | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
@@ -18,17 +18,6 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 perception/, planning/, execution/ and tasks/ never import simulation/ or real_rig/ (`python3 tools/tests/check_layers.py`).
 Generated (git-ignored): `simulation/models/`, `simulation/worlds/`, `simulation/gz/gz_ws/`, `output/`, `perception/.cache/`.
 
-## T1: Panda can-on-plate with Gazebo + MuJoCo physics
-
-A Franka Panda picks up a can and puts it on a plate in Gazebo Sim, with
-MuJoCo as the physics engine (`gz-physics-mujoco-plugin`).
-
-AutoDemo keeps only the Gazebo + MuJoCo base here. The kitchen, mobile Panda
-and ReplicaCAD / PartNet / room tooling of the original repo
-(suchetanrs/roscon_in_2026_submission @ bb9cfdb) were moved to
-`archive/gz_mujoco_demo/` (with their README sections and the full original
-`run.sh`).
-
 ## Why it's built from source
 
 The MuJoCo plugin, presented at ROSCon 2025, exists only on `gz-physics` **main**
@@ -37,41 +26,23 @@ So `simulation/gz/build_gz.sh` builds the unreleased **Gazebo Kura** collection 
 (gz-sim 11, gz-physics 10, all `main` branches). Commits are pinned in
 `simulation/gz/docker/kura.repos`. gz-physics vendors and builds MuJoCo 3.11.0 itself.
 
-## Layout
+## Simulator build (`simulation/gz/`)
 
 | Path | What |
 |---|---|
 | `simulation/gz/docker/Dockerfile` | Ubuntu 24.04 image with build/run **dependencies only** |
 | `simulation/gz/docker/kura.repos`, `simulation/gz/docker/patches/` | Pinned Kura sources; optional local patches (applied once by `build_gz.sh`) |
 | `simulation/gz/build_gz.sh` | Builds Gazebo into `simulation/gz/gz_ws/` on the host (mounted at `/opt/gz_ws`); incremental + ccache |
-| `simulation/gz/gz_ws/` | Workspace: `src/` (editable), `build/`, `install/`, `.ccache/`. Not baked into the image |
-| `simulation/panda/gen_panda_sdf.py` | Generates `simulation/models/panda` from `franka_description` (Apache-2.0). Visuals use the original meshes; collisions are primitives only (capsules/boxes) |
-| `simulation/panda/can_on_plate.sdf` | Table, Panda, can lying on its side (r 3 cm, h 10 cm, 250 g), plate with a rim, GPU scene camera with video recorder |
-| `simulation/panda/panda_plan.py` | Panda kinematics, IK and min-jerk Cartesian plan (no Gazebo needed) |
-| `simulation/panda/pick_place_system.py` | gz-sim Python system: runs the plan inside the sim loop every 1 ms step, checks success |
-| `simulation/panda/pick_place.py`, `simulation/panda/headless_test.sh` | Original minimal driver: starts the MP4 recording, unpauses, relays the controller's status (exit code = verdict) |
-| `simulation/sim_test.py` | Generic PASS/FAIL driver used by `run.sh` (was `kitchen_test.py`): MP4, status relay, gz / MuJoCo log scan, `summary.{json,txt}` |
-| `simulation/scene_state.py` | Save / restore / compare the whole sim state from a Python system |
-| `run.sh` -> `tools/run.sh` | Launcher (every mode; run from the repo root) |
-| `simulation/asset_pipeline/` | URDF / Habitat object -> Gazebo SDF model for the MuJoCo plugin (see below) |
-| `assets/` | Git-ignored: downloaded third-party assets and the models generated from them |
-
-## Run
+| `simulation/sim_test.py` | Generic PASS/FAIL driver used by `run.sh`: MP4, status relay, gz / MuJoCo log scan, `summary.{json,txt}` |
+| `run.sh` -> `tools/run.sh` | Launcher (every mode; `./run.sh` lists them; run from the repo root) |
 
 ```bash
 simulation/gz/build_gz.sh        # first time ~10 min; afterwards only changed files recompile
 simulation/gz/build_gz.sh --packages-select gz-physics   # extra args go to colcon
 simulation/gz/build_gz.sh image  # rebuild only the dependency image (rarely needed)
-./run.sh             # Gazebo GUI on your desktop, MP4 -> output/can_on_plate.mp4
-./run.sh headless    # no GUI, MP4 only
-./run.sh shell       # poke around inside the container
+./run.sh shell                   # poke around inside the container
 ```
-
-`./run.sh` / `./run.sh headless` print PASS/FAIL per check and write
-`output/can_on_plate/summary.{json,txt}` and `gz_sim.log`; exit code 0 = PASS.
-
-`simulation/panda/panda_plan.py` plans the motion without Gazebo. Demo code (`scripts/`,
-`worlds/`, `models/`) is mounted too, so editing it needs no rebuild at all.
+Python code is mounted, so editing it needs no rebuild.
 
 ## Bimanual PiperX rig (`./run.sh rig`)
 
@@ -87,9 +58,8 @@ wrist cameras, the lightbox, the arm stands and the scene camera. No objects yet
 | `simulation/rig/gen_piperx_rig.py` | Generates `simulation/models/piperx_rig/` and `simulation/worlds/piperx_rig.sdf` (git-ignored) from `planning/robot_description/`. CoACD pieces are cached in `models/.piperx_collision_cache/` (first run ~80 s) |
 | `simulation/rig/piperx_rig_system.py` | In-sim controller (1 kHz): joint-position servo, gripper, command topics, `/piperx/state` |
 | `tools/tests/rig_test.py` | PASS/FAIL test + frame dump (used by `./run.sh rig`) |
-| `tools/rig_compare.py` | Host-side (PIL) sheet: real screenshots vs sim frames |
 | `simulation/bridge/piperx_bridge.py` | UDP JSON <-> gz-transport bridge for the MoveIt container (task 3, see `planning/README.md`) |
-| `moveit/` | MoveIt 2 Jazzy image, config (SRDF, limits, planners) and the `piperx_moveit` Python API + test |
+| `planning/` | MoveIt 2 Jazzy image, config (SRDF, limits, planners, profiles) and the `piperx_moveit` Python API |
 
 ```bash
 ./run.sh rig        # headless: generate, test, frames -> output/piperx_rig/{summary.txt,frames/}
@@ -192,7 +162,7 @@ URDF's world; object positions are in the ARM frame (camera-frame fit minus the 
 | Bowl | rim r 0.105 (+4 mm lip), h 0.085, wall 25.2 deg | outer r at the lip 0.111, h 0.073, wall 18 deg | bowl_pose.py fits 2026-11-04 |
 | Plate | 0.25 x 0.20 x 0.022 | 0.21 x 0.21 x 0.021, 3 compartments kept | 11-03 / 11-04 cloud extents |
 | Tub (bin) | 0.466 x 0.366 x 0.27 | 0.57 x 0.40 at the lip, opening 0.55 x 0.354, 0.313 to the rim, 33 convex pieces (wall + lip separate) | bin_fit.json 2026-11-04 (rim top 0.327 camera frame, table 0.014 under it); the nominal 0.30 is the body |
-| Layout `nominal` positions (`--poses real`, default) | plate (0.27, -0.16, -90), bowl (0.32, 0.12), bin (0.55, -0.50) | plate (0.4045, -0.0849, 180), bowl (0.6126, -0.3233), bin opening (0.581, -0.7415) | bowl_pose_final.json / bin_fit.json, minus the residual; the old placements: `--poses legacy` / `TC_POSES=legacy` |
+| Layout `nominal` positions | plate (0.27, -0.16, -90), bowl (0.32, 0.12), bin (0.55, -0.50) | plate (0.4045, -0.0849, 180), bowl (0.6126, -0.3233), bin opening (0.581, -0.7415) | bowl_pose_final.json / bin_fit.json, minus the residual |
 | Start pose | arms_ll home | measured rest pose per arm (right q0 above) | data/rig_motion/cmdmode joints_cmd |
 | Gripper squeeze | ~1.5 N (KP x half wall) | unchanged | real: `gripper_max_effort` 2.0 "N*m" = firmware effort 2000 x 0.001 N*m (0..5), a motor setting with no documented jaw-force conversion; GripperCommand.max_effort ignored |
 
@@ -212,47 +182,27 @@ gz transport). Python API, config, reachability and the test: [`planning/README.
 ./run.sh moveit-sim     # sim + bridge; then ./run.sh moveit-shell for the API
 ```
 
-## Table cleaning with ground truth (`./run.sh table-clean-gt`, task 4)
+## Table-clean scene (objects)
 
-The rig plus the three real objects, and a scripted pick of the plate and the bowl into
-the bin that reads object poses from the simulator (the only pipeline allowed to).
-
-```bash
-./run.sh table-clean-gt    # PASS/FAIL, output/table_clean_gt/summary.txt, MP4 output/table_clean_gt.mp4
-./run.sh table-clean-gui   # the same world in the Gazebo GUI, idle
-```
+The rig plus the real objects (plate, bowl, tub; task S adds a red cup). Sim object poses are read only by scorers.
 
 | Path | What |
 |---|---|
 | `simulation/assets/gen_table_assets.py` -> `perception/object_models/{plate,bowl,bin,cup}/` | Procedural meshes (tracked: the "known object models"): visual OBJ, one OBJ per convex collision piece, `model.json` (size, mass, COM, inertia, colour) |
-| `simulation/rig/gen_piperx_rig.py --scene table_clean` | `simulation/worlds/piperx_table_clean.sdf` + `simulation/models/table_*` (generated, git-ignored); poses in `TABLE_CLEAN_POSES` (`--poses real` = measured on the rig, default; `legacy` = the T4 placements; env `TC_POSES`); `--layout cup_only` / `cup_on_plate` (task S) adds the red cup |
-| `tools/tests/table_clean_gt.py` | Driver (gz image, next to `gz sim`): poses from `/world/<w>/dynamic_pose/info`, one `/piperx/joint_traj` per move, checks |
-| `execution/pick_planner.py` | The planner (numpy, no sim): rim/divider grasps from the model, drop-pose search, IK waypoints, clearance checks; poses are arguments (task 7 feeds it perception) |
-| `planning/piperx_ik.py` | Numeric IK (damped least squares) + straight TCP lines + trapezoid joint moves for one arm (numpy) |
+| `simulation/rig/gen_piperx_rig.py --scene table_clean` | `simulation/worlds/piperx_table_clean.sdf` + `simulation/models/table_*` (generated, git-ignored); poses in `TABLE_CLEAN_POSES` (measured on the rig); `--layout cup_only` / `cup_on_plate` (task S) adds the red cup |
 
 - Objects (task M: measured on the real rig, `real_rig/description/measured.yaml`): plate 21 x 21 x 2.1 cm,
   70 g; bowl 22.2 cm across the lip, 7.3 cm deep, wall 18 deg, 130 g; tub 57 x 40 cm at the lip,
-  opening 55 x 35.4, 31.3 cm to the rim, 1.4 kg (all dynamic). (Task 4 tuned its grasps on the older
-  25 x 20 plate, 25-deg 8.5 cm bowl and 46.6 x 36.6 x 27 bin, with the arm bases 11.5 cm higher.) Collisions are exact convex pieces: thin
+  opening 55 x 35.4, 31.3 cm to the rim, 1.4 kg (all dynamic). Collisions are exact convex pieces: thin
   walls cut into ~2 cm segments x height bands, because MuJoCo makes ONE contact per
   convex pair: a finger on a single-piece wall is a hinge and the object rolls out.
-- Right arm for both objects (the left arm cannot reach the bin). Plate: vertical pinch
-  on the long divider next to the T-junction (rims are 2.2 cm high and drafted 13 deg; a
-  vertical pinch on the rim lets the plate roll out, a wall-parallel one lost it at lift).
-  Bowl: pinch of the front wall 4 cm below the lip, hand parallel to the 25-deg wall.
-- Drop: the carried object is predicted rigidly from the grasp; TCP poses (x, y, z,
-  pitch, heading) with the whole object over the bin opening and 3 cm above the rim are
-  tried with IK and a lift + transit (joint move or straight lines) that keeps the arm and
-  the object clear of the bin, the floor and the other object (point vs box tests; no
-  planner). Then open, retreat, next object, home.
+- Right arm for every object (the left arm cannot reach the bin). Plate: vertical pinch
+  on the long divider next to the T-junction (a vertical pinch on the drafted rim lets the plate roll out).
+  Bowl / cup: pinch of the front wall below the lip, hand parallel to the wall.
 - Gripper: the rig controller as is (finger PD, 10 N cap). Closing to 0 on a thin wall
-  squeezes only ~1.5 N (PD on a few mm), which holds both objects; a harder squeeze made
+  squeezes only ~1.5 N (PD on a few mm), which holds the objects; a harder squeeze made
   the fingers sink through the light plate's walls (soft, mass-scaled MuJoCo contacts) and
   jam. Friction: MuJoCo default 1.0 (SDF `<friction>` is not mapped by the plugin).
-- Checks: each object's hull inside the bin footprint, its COM below the rim, settled
-  (< 3 mm in 1.5 s); objects on the lightbox floor; bin not pushed; arm home; clean log
-  (`[Err]`, NaN and MuJoCo `ERROR:` lines). `SIM_METRICS_DIR` / `SIM_DATA_DIR` copy the
-  summary + logs / the MP4 + `initial_scene.png`.
 
 ## Segmentation: Grounded-SAM2 masks (`./run.sh seg-test`, task 5)
 
@@ -263,7 +213,7 @@ Text-prompted masks of the plate, bowl and bin from the sim cameras, in their ow
 ./run.sh seg-build             # autodemo-perception:latest (weights download to perception/.cache on first use)
 ./run.sh seg-capture [DIR]     # one synchronized RGB/depth/camera_info set per camera (simulation/bridge/capture_frames.py)
 ./run.sh seg-serve             # HTTP service 127.0.0.1:47200 for tasks 6/7
-./run.sh seg-test              # 3 fresh captures (1 nominal + 2 jittered) -> IoU vs segmentation cameras
+./run.sh seg-test              # offline on tools/fixtures/sim/seg_cap1-3 -> IoU vs their sim labels (SEG_LIVE=1: 3 fresh captures)
 ```
 Interface, capture layout and model choice: `perception/README.md`. `gen_piperx_rig.py --wrist-seg` adds
 scorer-only segmentation cameras to the wrist cams; `--jitter SEED` moves the objects (+-2 cm, +-10 deg)
@@ -279,7 +229,7 @@ No sim object poses in the pipeline (the test scores against `<capture>/gt/objec
 ```bash
 ./run.sh grasp-build                     # autodemo-perception-grasp:latest (perception image + Open3D)
 ./run.sh grasp-estimate CAPTURE [OUT]    # segment + estimate -> OUT/grasps.json + renders
-./run.sh grasp-test                      # 3 fresh captures (nominal, jittered, jittered + plate yaw +GRASP_YAW)
+./run.sh grasp-test                      # offline on tools/fixtures/sim/grasp_cap1-3 (GRASP_LIVE=1: 3 fresh captures)
 ```
 Interface: `perception/README.md` ("Grasp poses"). `gen_piperx_rig.py --yaw-offset plate=DEG` adds a yaw change.
 
@@ -329,39 +279,6 @@ code, retries, timings, perception postcondition). `./run.sh skill-sim [LAYOUT]`
 scored episodes with `./run.sh skill-test`. See [tasks/skills/README.md](tasks/skills/README.md). The red cup
 (`perception/object_models/cup/`, 9 x 9.5 cm, 120 g, rim pinch like the bowl) can stand on the plate (`--layout cup_on_plate`).
 
-## Asset pipeline (articulated URDF -> SDF)
-
-`asset_pipeline/urdf_to_gz.py INPUT OUT_DIR [--config cfg.yaml] [--name NAME]`
-turns a URDF (or a Habitat `*.object_config.json`, wrapped in a one-link
-URDF) into `OUT_DIR/<name>/` with `model.sdf`, `model.config`, `meshes/` and
-`manifest.json` (links, live joints with their model-frame origin/axis/limits,
-handle boxes, AABB). It runs in the image (CoACD + trimesh are in the last
-Dockerfile layer). What it does:
-
-- sanitises the URDF text (e.g. `size="0.617 0.145, 0.894"`), drops empty root links;
-- joints: per-joint `mode: live|fixed` (fixed = locked, optionally at a `position`),
-  limits, `damping` and `friction` (-> MuJoCo frictionloss), `effort` -1 (unlimited);
-  defaults: revolute 1.0 N·m·s/rad + 0.5 N·m, prismatic 10 N·s/m + 2 N;
-- collisions: URDF primitives kept; a mesh file with several parts is taken as a
-  ready-made convex decomposition and split; a single non-convex mesh goes through
-  CoACD; box-like pieces (hull/OBB volume >= 0.9) become box primitives; every
-  remaining piece is its own `.obj` (gz-physics#1162). Extra handle boxes (with an
-  optional visual) come from the config;
-- inertia: a dummy (1.0) or missing URDF inertia is recomputed from the collision
-  volumes with the link's mass (COM too); visuals: `.glb` copied as is, other formats
-  converted to `.glb`;
-- `up_axis: y` turns Y-up sources (Habitat) Z-up; the lowest collision point goes to z = 0;
-  `fix_to_world` adds a fixed joint to `world`; `self_collide` is false.
-
-Per-object settings go in a YAML config (`--config`); the primitive cup
-(`asset_pipeline/primitives/cup_cylinder.urdf`, `configs/cup_cylinder.yaml`) is a
-small example. `asset_pipeline/load_test.py` load-tests a generated model alone
-(headless, MuJoCo). A model whose collisions are meshes can be included only once
-per world (the mesh files would be shared: gz-physics#1162); generate a copy with
-`--name`. The PartNet-Mobility options (`scale`, `rename`, `mesh_parts`,
-`collision_rules`, `visual_mode`, ...) and the ReplicaCAD / PartNet build scripts
-are described in `archive/gz_mujoco_demo/README.md`.
-
 ## Notes on the MuJoCo plugin (as pinned)
 
 What it took to get a stable friction grasp, and why:
@@ -376,7 +293,7 @@ What it took to get a stable friction grasp, and why:
   unstable near q2 = 0, where joints 1 and 3 line up and their counter-rotation
   mode has tiny inertia. SDF `<damping>` is integrated implicitly by MuJoCo and
   is stable.
-- **Noslip solver.** With the default soft contacts the can creeps through the
+- **Noslip solver.** With the default soft contacts a held object creeps through the
   fingers at ~4.5 mm/s. `simulation/gz/docker/patches/gz-physics-mujoco-solver-options.patch`
   adds env-var overrides (`GZ_MUJOCO_NOSLIP_ITERATIONS`, `GZ_MUJOCO_CONE`,
   `GZ_MUJOCO_IMPRATIO`), because SDF doesn't expose solver options yet
@@ -396,10 +313,10 @@ What it took to get a stable friction grasp, and why:
 - The Contact system ignores a contact sensor's `<topic>`: it publishes on
   `/world/<w>/model/<m>/link/<l>/sensor/<s>/contact`. Depth is MuJoCo's penetration.
 - Collisions sharing a mesh file crash the compile
-  ([gz-physics#1162](https://github.com/gazebosim/gz-physics/issues/1162)),
-  so the Panda model uses primitive collisions only.
-- Every world with the Panda logs `Nan, Inf or huge value in CTRL at ACTUATOR
-  N ... Time = 0.0000` once at load (the can demo too): the plugin's
+  ([gz-physics#1162](https://github.com/gazebosim/gz-physics/issues/1162)):
+  every collision piece is its own `.obj`.
+- Every rig world logs `Nan, Inf or huge value in CTRL at ACTUATOR
+  N ... Time = 0.0000` once at load: the plugin's
   `mj_forward` after a recompile (Base.cc) apparently sees stale `ctrl`; MuJoCo zeroes it and
   the plugin clears `ctrl` after every step. `run.sh` allows exactly this line
   (`sim_test.py --allow`).
@@ -407,6 +324,3 @@ What it took to get a stable friction grasp, and why:
   screen-space square (the rig world uses directional lights + emissive panels).
 - A camera renders only while something subscribes to it: subscribe to images
   only when needed (8 rig streams at 30 Hz cut the RTF from ~0.9 to ~0.1).
-- The can lies on its side, so it is grasped across its diameter, level with
-  its centre of mass. The upright can failed with the earlier (velocity-servo)
-  controller and hasn't been re-tested with the current one.

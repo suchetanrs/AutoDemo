@@ -7,11 +7,11 @@ log) and print PASS/FAIL per check.
 The scripted test itself runs inside gz-sim as a Python system. If it writes
 {"checks": [...]} to --result (default $SIM_TEST_OUT, else <out>/result.json),
 those checks are used; otherwise the check is that the status says DONE SUCCESS
-(e.g. simulation/panda/pick_place_system.py).
+(e.g. the table_clean scorer, tools/table_clean_score.py).
 
-  sim_test.py --out DIR [--world can_on_plate] [--camera scene_cam]
+  sim_test.py --out DIR [--world piperx_table_clean] [--camera cam_335lg]
               [--video out.mp4] [--log gz_sim.log] [--timeout 300]
-              [--status /pick_place/status] [--label CAN_ON_PLATE] [--result R]
+              [--status /table_clean/status] [--label TABLE_CLEAN] [--result R]
 Writes DIR/summary.json and DIR/summary.txt. Exit code 0 when every check passes.
 """
 import argparse
@@ -70,10 +70,10 @@ def main():
     ap.add_argument("--video", default="")
     ap.add_argument("--log", default="gz_sim.log")
     ap.add_argument("--timeout", type=float, default=300.0)
-    ap.add_argument("--world", default="can_on_plate")
-    ap.add_argument("--camera", default="scene_cam", help="camera with a video recorder")
-    ap.add_argument("--status", default="/pick_place/status")
-    ap.add_argument("--label", default="CAN_ON_PLATE")
+    ap.add_argument("--world", default="piperx_table_clean")
+    ap.add_argument("--camera", default="cam_335lg", help="camera with a video recorder")
+    ap.add_argument("--status", default="/table_clean/status")
+    ap.add_argument("--label", default="TABLE_CLEAN")
     ap.add_argument("--result", default="", help="JSON with checks written by the in-sim test")
     ap.add_argument("--allow", default="", help="regex of known-harmless log lines")
     args = ap.parse_args()
