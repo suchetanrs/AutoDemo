@@ -49,7 +49,7 @@
 #   ./run.sh planner ARGS  task P planner episode (tasks/planner/run.py, MoveIt image) against a running skill-sim:
 #                       planner [--backend mock|claude] [--out output/planner] (tasks/planner/README.md)
 # Regression tiers (tools/README.md "Regression"): no video (SIM_VIDEO=1 records the episodes), sim profile at 2x speed
-#   ./run.sh test-quick  ~6 min, no episodes: static checks (layers, MoveIt-only, GT-free), mock planner + skill registry,
+#   ./run.sh test-quick  ~3.5 min, no episodes: static checks (layers, MoveIt-only, GT-free), mock planner + skill registry,
 #                       real_rig fake-arm tests, perception offline on tools/fixtures (T5 + T6 vs sim GT, real/vials
 #                       sanity), T2 rig, T3 moveit-test -> output/test_quick/summary.txt
 #   ./run.sh test-e2e    one scored cup_on_plate planner episode (E2E_SEED, default 601; mock planner -> skills -> MoveIt
