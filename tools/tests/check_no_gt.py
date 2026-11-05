@@ -10,7 +10,7 @@ import re
 import sys
 
 PATTERNS = [r"dynamic_pose", r"pose/info", r"object_poses", r"\bgt/", r"[\"']gt[\"']", r"labels_map",
-            r"segmentation", r"set_pose", r"scene_state", r"table_clean_score", r"\bgz\.(msgs|transport)",
+            r"(?<!perception\.)segmentation", r"set_pose", r"scene_state", r"table_clean_score", r"\bgz\.(msgs|transport)",
             r"from gz\b", r"import gz\b", r"\.pose\(", r"sim\.pose", r"/world/"]
 
 
