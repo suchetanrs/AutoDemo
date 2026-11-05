@@ -2,20 +2,25 @@
 # (tools/entry.py sets it from --backend: sim | real).
 # joint_limit_margin: MoveIt position bounds = URDF limits shrunk by this much on every arm joint (IK, OMPL and Pilz never
 #   go closer; the real rig's J4 carry problem on 2026-11-05 was a goal 0.061 rad from the J4 limit).
+# speed: time scale of every motion (joint_limits.yaml velocity + acceleration and the Pilz Cartesian limits x speed,
+#   then the max_joint_velocity cap); sim only (2x for the regression), the real rig keeps 1.0.
 # max_joint_velocity: caps joint_limits.yaml max_velocity of every arm joint [rad/s] (TOTG and Pilz respect it).
 # scaling: MoveIt max_velocity / max_acceleration scaling factors per motion kind (fractions of the joint limits for
 #   OMPL + TOTG; of pilz_cartesian_limits.yaml for Pilz LIN: 0.16 x 0.25 m/s = 4 cm/s).
 sim:
   joint_limit_margin: 0.10
-  max_joint_velocity: 1.0
+  speed: 2.0
+  max_joint_velocity: 2.0           # = speed x joint_limits.yaml (the sim servo slews at <= 2.5 rad/s)
   scaling:
     transit: [0.8, 0.8]
-    carry: [0.35, 0.12]           # accel 0.24 rad/s2 = the old stretched carries (a faster stop dropped the plate)
-    approach: [0.16, 0.3]
-    lift: [0.2, 0.3]
+    # grasp-critical motions stay at 1x (half the scaling of the 2x limits): at 2x the plate's divider pinch slipped
+    carry: [0.175, 0.06]          # 0.35 rad/s, accel 0.24 rad/s2 (a faster stop dropped the plate)
+    approach: [0.08, 0.15]        # Pilz LIN 4 cm/s
+    lift: [0.1, 0.15]
     retreat: [0.4, 0.5]
 real:
   joint_limit_margin: 0.10
+  speed: 1.0
   max_joint_velocity: 0.30          # user cap 2026-11-05 (the executor refuses anything faster)
   scaling:
     transit: [0.95, 0.5]

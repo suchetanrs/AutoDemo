@@ -8,7 +8,7 @@ Command interface (gz transport; any process on the same GZ_PARTITION):
   /piperx/<arm>/gripper_move gz.msgs.Double_V   [opening m, speed m/s]: the jaw target moves there at that
       speed (0 = at once, like gripper_cmd); a slow close keeps a small curved wall (the cup) from being hit hard
   <arm> = left | right. Targets are clipped to the URDF limits. The servo setpoint
-  moves toward the target at <= PIPERX_MAX_JOINT_VEL rad/s (default 1.5), so a far
+  moves toward the target at <= PIPERX_MAX_JOINT_VEL rad/s (default 2.5), so a far
   target is a smooth move and a densely streamed trajectory is followed as is.
   /piperx/joint_traj         gz.msgs.StringMsg   JSON time-parameterised trajectory for
       one or both arms, played in-loop against sim time (1 kHz, linear interpolation):
@@ -52,7 +52,7 @@ DAMPING = np.array([6.0, 8.0, 4.0, 0.4, 0.3, 0.1])           # = SDF damping (fe
 TAU_MAX = np.array([30.0, 30.0, 30.0, 10.0, 10.0, 10.0])
 FINGER_KP, FINGER_KD, FINGER_FMAX = 1000.0, 5.0, 10.0
 CENTER_KP, CENTER_KD = 2000.0, 10.0
-MAX_VEL = float(os.environ.get("PIPERX_MAX_JOINT_VEL", 1.5))
+MAX_VEL = float(os.environ.get("PIPERX_MAX_JOINT_VEL", 2.5))
 GRAVITY_EVERY = 5          # [steps] gravity torques change slowly; Python FK is ~0.4 ms
 STATE_EVERY = 20           # [steps] /piperx/state at 50 Hz sim time
 HOME_GRIP = 0.0

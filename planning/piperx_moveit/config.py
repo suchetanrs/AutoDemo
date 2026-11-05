@@ -81,12 +81,16 @@ def planning_limits(profile=None):
     prof = PROFILES[profile_name(profile)]
     lim = _yaml("joint_limits.yaml")
     m = float(prof["joint_limit_margin"])
+    k = float(prof.get("speed", 1.0))          # sim-only time scale: joint + Cartesian velocity and acceleration x k
     for name, (lo, hi) in urdf_limits().items():
         jl = lim["joint_limits"][name]
         jl.update(has_position_limits=True, min_position=lo + m, max_position=hi - m,
-                  max_velocity=min(float(jl["max_velocity"]), float(prof["max_joint_velocity"])))
+                  max_velocity=min(k * float(jl["max_velocity"]), float(prof["max_joint_velocity"])),
+                  max_acceleration=k * float(jl["max_acceleration"]))
     lim["default_robot_link_padding"] = {link: 0.0 for link in UNPADDED_LINKS}
-    return {**lim, **_yaml("pilz_cartesian_limits.yaml")}
+    cart = _yaml("pilz_cartesian_limits.yaml")
+    cart["cartesian_limits"] = {n: k * float(v) for n, v in cart["cartesian_limits"].items()}
+    return {**lim, **cart}
 
 
 def moveit_config(srdf=SRDF, profile=None):
