@@ -15,7 +15,8 @@ import tempfile
 
 from tasks.skills import library, registry
 
-EXPECTED = ["describe_scene", "pick_bowl_place_in_tub", "pick_plate_place_in_tub", "pick_cup_place_in_tub", "go_home"]
+EXPECTED = ["describe_scene", "pick_bowl_place_in_tub", "pick_plate_place_in_tub", "pick_cup_place_in_tub", "go_home",
+            "pick_vial_place_in_dish"]
 RESULTS = []
 
 
@@ -67,8 +68,8 @@ def summary(verdict, obj, attempts, outcomes, first, last):
 def main():
     names = registry.REGISTRY.names()
     check("registry lists the task S skills", all(n in names for n in EXPECTED), f"{names}")
-    check("pick skills named pick_<object>_place_in_tub",
-          all(re.fullmatch(r"pick_[a-z]+_place_in_tub", n) for n in names if n.startswith("pick_")))
+    check("pick skills named pick_<object>_place_in_<tub|dish>",
+          all(re.fullmatch(r"pick_[a-z]+_place_in_(tub|dish)", n) for n in names if n.startswith("pick_")))
     try:
         import jsonschema
         meta = jsonschema.Draft7Validator

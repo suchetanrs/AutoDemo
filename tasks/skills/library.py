@@ -5,6 +5,10 @@
                                (execution/table_clean_loop.Loop.run with order [object]); no sim ground truth.
   describe_scene               perception only: objects, poses, sizes, confidences, on_top_of relations.
   go_home                      action: right arm to the home pose (MoveIt), gripper closed.
+  pick_vial_place_in_dish      (task D) action: left arm picks a tube from the rack, hands it to the right arm, the
+                               right arm stands it upright in a free dish (execution/vial_task.VialTask.run), verified
+                               by a fresh capture. describe_scene in the vial scene (ctx.scene "vials") reports tubes,
+                               rack slots and dishes.
 """
 from __future__ import annotations
 
@@ -141,11 +145,102 @@ def _make_pick(obj, what, grasp):
     )
 
 
+# ------------------------------------------------------------------ task D: vials
+VIAL_OUTCOME_CODES = {"no motion plan": "no_motion_plan", "grasp failed (empty jaws)": "grasp_failed",
+                      "dropped during lift": "object_dropped", "dropped during carry": "object_dropped",
+                      "dropped during handover": "object_dropped",
+                      "handover failed (right jaws empty)": "handover_failed", "perception error": "perception_error",
+                      "no free dish": "no_free_dish", "released in the dish": "drop_failed"}
+
+
+def pick_vial(ctx, vial="next", dish="next", max_attempts=2):
+    task = ctx.vial_task()
+    d = ctx.call_dir("pick_vial_place_in_dish")
+    ctx.say(f"pick_vial_place_in_dish: {vial} -> {dish} (trace {d})")
+    s = task.run(vial, dish, max_attempts, out=d)
+    outc = s["outcome"] or "execution_error"
+    ok = outc == "released in the dish" and bool(s["verified"])
+    if ok:
+        code = None
+    elif outc.startswith("no tube"):
+        code = "not_detected"
+    elif outc.startswith("dish ") or outc == "no free dish":
+        code = "no_free_dish"
+    else:
+        code = VIAL_OUTCOME_CODES.get(outc, "execution_error")
+    res = dict(success=ok, failure_code=code, vial=vial, dish=s.get("dish"), attempts=s["attempts"],
+               retries=max(0, s["attempts"] - 1), outcome=outc,
+               postcondition=dict(checked=s["verified"] is not None, holds=bool(s["verified"])),
+               message=(f"tube standing in {s['dish']} (verified by a fresh capture)" if ok else
+                        f"{outc}" + (" (not seen in the dish afterwards)" if outc == "released in the dish" else "")),
+               scene_after=s.get("final"), trace_dir=d, timings=dict(wall_s=s["wall_s"]))
+    with open(os.path.join(d, "skill_result.json"), "w") as f:
+        json.dump(res, f, indent=1)
+    ctx.say(f"pick_vial_place_in_dish: {'SUCCESS' if ok else 'FAILED ' + str(code)}: {res['message']}")
+    return res
+
+
+register(Skill(
+    name="pick_vial_place_in_dish",
+    description=("Take one tube (50 mL, blue cap) out of the yellow rack with the LEFT arm, hand it over to the RIGHT arm "
+                 "in front of the robot, and stand it upright in a free paper dish on the black tray (one tube per dish); "
+                 "both arms return home and a fresh capture checks that the tube is in that dish. vial: a tube name or "
+                 "rack slot from describe_scene, or 'next'; dish: a dish name or 'next' (the first free dish the arms can "
+                 "reach). Takes ~3-5 minutes in simulation."),
+    fn=lambda ctx, vial="next", dish="next", max_attempts=2: pick_vial(ctx, vial, dish, max_attempts),
+    parameters={"type": "object", "additionalProperties": False, "properties": {
+        "vial": {"type": "string", "default": "next", "description": "tube name (e.g. vial_rack_far_left), rack slot, or next"},
+        "dish": {"type": "string", "default": "next", "description": "dish name (e.g. dish_near_left) or next"},
+        "max_attempts": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2}}},
+    returns=_result_schema({"vial": {"type": "string"}, "dish": {"type": ["string", "null"]},
+                            "attempts": {"type": "integer"}, "retries": {"type": "integer"},
+                            "outcome": {"type": "string"}, "postcondition": {"type": "object"},
+                            "scene_after": {"type": ["object", "null"]}, "trace_dir": {"type": "string"}},
+                           ("attempts", "postcondition")),
+    preconditions=["the tube is in the rack (or on the table), visible", "a dish is free", "both arms are free, at home"],
+    postconditions=["the tube stands in the dish", "both arms home, grippers closed"],
+    failure_codes=["not_detected", "no_free_dish", "no_motion_plan", "grasp_failed", "object_dropped",
+                   "handover_failed", "drop_failed", "perception_error", "execution_error"]))
+
+
+def describe_vials(ctx, d, t0):
+    from execution.vial_task import summarize
+    from perception.service.client import perceive_vials
+    try:
+        cap = ctx.camera.capture(os.path.join(d, "cap"))
+        t1 = time.time()
+        r = perceive_vials(cap, cap)["results"]
+    except Exception as e:  # noqa: BLE001
+        return dict(success=False, failure_code="perception_error", message=f"{type(e).__name__}: {e}", objects=[],
+                    relations=[], trace_dir=d)
+    s = summarize(r)
+    left = [v["name"] for v in s["vials"] if v["location"] != "dish"]
+    free = [x["name"] for x in s["dishes"] if not x["occupied"]]
+    objects = [dict(name=v["name"], detected=True, location=v["location"], slot=v["slot"], dish=v["dish"], pose=v["pose"],
+                    skill="pick_vial_place_in_dish", pickable_now=v["location"] != "dish") for v in s["vials"]]
+    out = dict(success=bool(s["rack"]["detected"] or s["vials"]), failure_code=None, objects=objects, relations=[],
+               vials=s["vials"], rack=s["rack"], dishes=s["dishes"], tray=s["tray"], vials_to_place=left,
+               free_dishes=free, trace_dir=d,
+               message=(f"{len(s['vials'])} tube(s): " + ", ".join(f"{v['name']} ({v['location']})" for v in s["vials"])
+                        + f"; free dishes: {', '.join(free) or 'none'}; rack slots free: "
+                        + ", ".join(x["name"] for x in s["rack"]["slots"] if not x["occupied"])),
+               timings=dict(wall_s=round(time.time() - t0, 2), perceive_s=round(time.time() - t1, 2)))
+    if not out["success"]:
+        out.update(failure_code="not_detected", message="neither the rack nor any tube detected")
+    with open(os.path.join(d, "skill_result.json"), "w") as f:
+        json.dump(out, f, indent=1)
+    return out
+
+
 # ------------------------------------------------------------------ describe_scene
 def describe_scene(ctx):
     from execution.table_clean_loop import OBJECTS as PICKABLE, jsonable
     from perception.service.client import perceive
     t0 = time.time()
+    if ctx.scene == "vials":
+        while ctx.robot.state()["t"] < 1.5:
+            time.sleep(0.05)
+        return describe_vials(ctx, ctx.call_dir("describe_scene"), t0)
     while ctx.robot.state()["t"] < 1.5:          # objects settle after the unpause
         time.sleep(0.05)
     d = ctx.call_dir("describe_scene")
@@ -195,7 +290,8 @@ def describe_scene(ctx):
 OBJ_ENTRY = {"type": "object", "properties": {
     "name": {"type": "string"}, "detected": {"type": "boolean"}, "detection_score": {"type": "number"},
     "pose": POSE, "size_m": {"type": "array", "items": {"type": "number"}},
-    "pose_confidence": {"type": "number"}, "location": {"type": "string", "enum": ["table", "bin"]},
+    "pose_confidence": {"type": "number"}, "location": {"type": "string", "enum": ["table", "bin", "rack", "dish"]},
+    "slot": {"type": ["string", "null"]}, "dish": {"type": ["string", "null"]},
     "on_top_of": {"type": "array", "items": {"type": "string"}}, "supports": {"type": "array", "items": {"type": "string"}},
     "pickable_now": {"type": "boolean"}, "skill": {"type": "string"}, "drop_point": {"type": "array"}}}
 
@@ -205,7 +301,9 @@ register(Skill(
                  "and the tub: detected or not, pose, size, confidences, whether it is on the table or already in "
                  "the tub, and support relations such as 'cup on_top_of plate' derived from the point clouds. "
                  "Use it to decide which pick skill to call next: an object with a non-empty 'supports' list has "
-                 "something on top and must not be picked before that."),
+                 "something on top and must not be picked before that. In the vial scene it reports the tubes "
+                 "(location rack / dish / table, rack slot or dish), the rack slots (occupied or free), the dishes "
+                 "(occupied or free), vials_to_place and free_dishes."),
     fn=describe_scene,
     parameters={"type": "object", "additionalProperties": False, "properties": {}},
     returns=_result_schema({
@@ -213,6 +311,9 @@ register(Skill(
         "relations": {"type": "array", "items": {"type": "object", "properties": {
             "subject": {"type": "string"}, "relation": {"type": "string", "enum": ["on_top_of"]},
             "object": {"type": "string"}}}},
+        "vials": {"type": "array"}, "rack": {"type": "object"}, "dishes": {"type": "array"}, "tray": {"type": "object"},
+        "vials_to_place": {"type": "array", "items": {"type": "string"}},
+        "free_dishes": {"type": "array", "items": {"type": "string"}},
         "trace_dir": {"type": "string"}}, ("objects", "relations")),
     preconditions=["the arms do not block the scene camera's view (e.g. at home)"],
     postconditions=["nothing in the scene has changed"],

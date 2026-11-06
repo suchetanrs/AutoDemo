@@ -279,6 +279,26 @@ code, retries, timings, perception postcondition). `./run.sh skill-sim [LAYOUT]`
 scored episodes with `./run.sh test-e2e` / `test-full` (through the planner). See [tasks/skills/README.md](tasks/skills/README.md). The red cup
 (`perception/object_models/cup/`, 9 x 9.5 cm, 120 g, rim pinch like the bowl) can stand on the plate (`--layout cup_on_plate`).
 
+## Vials: rack -> handover -> dish (`./run.sh test-vials`, task D)
+
+The LEFT arm takes a 50 mL tube (blue cap) out of the yellow 2x2 rack, hands it to the RIGHT arm in front of the robot,
+and the right arm stands it upright in a free paper dish on the black tray, one tube per dish. Perception and MoveIt
+only, no sim state in the pipeline; sim-agnostic (CameraSource / RobotExecutor).
+
+| Piece | Where |
+|---|---|
+| Scene | `gen_piperx_rig.py --scene vials --layout vials1\|vials2\|vials3` (world `piperx_vials`; rack, tray, dishes static; tubes `vial_1..3`); models `perception/object_models/{vial,rack,dish,tray}` from `gen_table_assets.py`; placement from the 2026-11-05 rig captures |
+| Perception | `perception/pose/vial_pose.py` via `POST /perceive_vials`: instance masks (`blue cap`, `yellow foam rack`, `square paper dish`, `black tray`); tube = upright at the cap centre (the clear body is never used), rack = mesh ICP -> 4 slots, dishes = mesh ICP -> free / occupied |
+| Motion | `execution/vial_task.py`: everything planned before moving: left OMPL pre-grasp + Pilz LIN to the cap + LIN lift; handover search (tube position x turn x right body grasps, IK with the other arm and the attached tube) -> one `both_arms` OMPL rendezvous, right LIN approach, transfer (detach / attach), left LIN retreat + home; right OMPL carry, LIN down, release, LIN retreat, home. No handover -> the left arm places directly (fallback, reported) |
+| Skills | `pick_vial_place_in_dish {vial, dish}` (`next` or names from `describe_scene`); `describe_scene` in the vial scene (`AUTODEMO_SCENE=vials`) lists tubes, rack slots, dishes, `vials_to_place`, `free_dishes` |
+| Scorer | `tools/vials_score.py` (GT, scorer only): every tube upright (< 15 deg) on a dish floor, one per dish, none elsewhere, both arms home |
+
+```bash
+./run.sh vials-sim vials2          # dev: world + bridge + perception, then ./run.sh skill call ... (AUTODEMO_SCENE=vials)
+./run.sh vials-task --out /demo/output/vials_dev/t1      # one tube, no planner
+VIALS_EPISODES="v1|vials1||;v3|vials3|7|" ./run.sh test-vials   # scored planner episodes -> output/test_vials/
+```
+
 ## Notes on the MuJoCo plugin (as pinned)
 
 What it took to get a stable friction grasp, and why:

@@ -55,6 +55,29 @@ class FakeWorld:
         return dict(skill=name, success=False, failure_code=out, attempts=3, retries=2, message=out)
 
 
+class FakeVials:
+    """Task D: tubes in rack slots, dishes free / occupied; script: per tube outcomes ("ok" | failure code)."""
+    def __init__(self, slots, dishes=("dish_far", "dish_near_left", "dish_near_right"), script=None):
+        self.where = {f"vial_{s}": s for s in slots}
+        self.free = list(dishes)
+        self.script = {k: list(v) for k, v in (script or {}).items()}
+
+    def describe(self):
+        todo = [v for v, w in self.where.items() if w.startswith("rack")]
+        return dict(success=True, failure_code=None, objects=[], relations=[], vials_to_place=todo,
+                    free_dishes=list(self.free), message="")
+
+    def __call__(self, name, inp):
+        if name == "describe_scene":
+            return dict(self.describe(), skill=name)
+        v = inp["vial"]
+        out = self.script.get(v, ["ok"]).pop(0) if self.script.get(v) else "ok"
+        if out == "ok" and self.free:
+            self.where[v] = self.free.pop(0)
+            return dict(skill=name, success=True, failure_code=None, attempts=1, message="in the dish")
+        return dict(skill=name, success=False, failure_code=out, attempts=2, message=out)
+
+
 def run(world):
     s = run_agent(MockPlannerModel(), registry.tools(), world, log=lambda *_: None)
     return s, [c["name"].replace("_place_in_tub", "").replace("describe_scene", "D") for c in s["calls"]]
@@ -95,6 +118,20 @@ def main():
          FakeWorld(["plate", "bowl", "cup"], on={"cup": "plate"},
                    script={"pick_cup_place_in_tub": ["grasp_failed", "grasp_failed"]}),
          ["D", "pick_cup", "D", "pick_cup", "D", "pick_bowl", "D"], want_left=["cup", "plate"])
+    def vcase(name, world, want_seq, want_left=()):
+        s, seq = run(world)
+        seq = [x.replace("pick_vial_place_in_dish", "V") for x in seq]
+        left = sorted(v for v, w in world.where.items() if w.startswith("rack"))
+        ok = seq == want_seq and s["stop"] == "end_turn" and left == sorted(want_left)
+        cases.append(ok)
+        print(f"{'PASS' if ok else 'FAIL'}  {name}: {' '.join(seq)} | stop {s['stop']} | left {left}"
+              + ("" if ok else f"\n      want {' '.join(want_seq)} left {list(want_left)}\n      final: {s['final_text']}"))
+    vcase("vials: 3 tubes, 3 dishes", FakeVials(["rack_far_left", "rack_near_left", "rack_far_right"]),
+          ["D", "V", "D", "V", "D", "V", "D"])
+    vcase("vials: one failure then success, one tube given up",
+          FakeVials(["rack_far_left", "rack_near_left"], script={"vial_rack_far_left": ["grasp_failed"],
+                                                                 "vial_rack_near_left": ["no_motion_plan"] * 2}),
+          ["D", "V", "D", "V", "D", "V", "D", "V", "D"], want_left=["vial_rack_near_left"])
     print(f"PLANNER_MOCK_TEST {'PASS' if all(cases) else 'FAIL'} ({sum(cases)}/{len(cases)})")
     return 0 if all(cases) else 1
 

@@ -15,7 +15,7 @@ import time
 from tasks.skills import SkillContext, registry
 
 from .agent import run_agent
-from .prompts import GOAL, SYSTEM
+from .prompts import GOAL, GOAL_VIALS, SYSTEM, SYSTEM_VIALS
 
 
 def make_model(backend):
@@ -31,7 +31,8 @@ def main(argv, camera, robot):
     ap.add_argument("--backend", choices=("mock", "claude"), default=os.environ.get("PLANNER_BACKEND", "mock"))
     ap.add_argument("--out", default=os.environ.get("PLANNER_OUT", "output/planner"))
     ap.add_argument("--max-turns", type=int, default=40)
-    ap.add_argument("--goal", default=GOAL)
+    vials = os.environ.get("AUTODEMO_SCENE") == "vials"
+    ap.add_argument("--goal", default=GOAL_VIALS if vials else GOAL)
     ap.add_argument("--no-unpause", action="store_true")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
@@ -40,7 +41,7 @@ def main(argv, camera, robot):
     t0 = time.time()
     s = dict(stop="crashed")
     try:
-        s = run_agent(model, registry.tools(), lambda name, inp: registry.call(name, inp, ctx), system=SYSTEM,
+        s = run_agent(model, registry.tools(), lambda name, inp: registry.call(name, inp, ctx), system=SYSTEM_VIALS if vials else SYSTEM,
                       goal=a.goal, max_turns=a.max_turns, transcript_path=os.path.join(a.out, "transcript.json"),
                       log=ctx.say, meta=dict(backend=a.backend))
     except Exception as e:  # noqa: BLE001 - always release the scorer

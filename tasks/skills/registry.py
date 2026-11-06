@@ -29,6 +29,8 @@ FAILURE_CODES = {
     "grasp_failed": "the jaws closed on nothing (object missed)",
     "object_dropped": "the object slipped out of the jaws during the lift or carry",
     "drop_failed": "released over the tub but perception still sees the object on the table",
+    "no_free_dish": "every detected dish already holds a tube (or the requested dish is not free)",
+    "handover_failed": "the right hand closed on nothing when taking the tube from the left hand",
     "perception_error": "capture or perception service failed",
     "execution_error": "unexpected error while executing (see message)",
     "invalid_arguments": "arguments do not match the skill's parameter schema",

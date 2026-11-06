@@ -16,5 +16,8 @@ Episodes record no video (`SIM_VIDEO=1` turns the MP4 back on); `<episode>/frame
 of every perception capture as key frames, and `SIM_METRICS_DIR` gets them for failed episodes.
 The sim motion profile runs at 2x (`planning/config/profiles.yaml` `speed`; approach, lift and carry stay at the 1x
 speeds because the plate's divider pinch slipped at 2x); the real profile is unchanged (0.30 rad/s cap).
+Task D (vials, not part of the tiers): `./run.sh test-vials` = scored planner episodes in the vials world
+(`VIALS_EPISODES="name|vials1|seed|;..."`, scorer `vials_score.py`), resumable, `output/test_vials/`; dev:
+`./run.sh vials-sim LAYOUT` + `./run.sh vials-task [--plan-only] --out DIR`.
 Single tests are still available: `rig`, `moveit-test`, `seg-test` / `grasp-test` (fixtures, or `SEG_LIVE=1` /
 `GRASP_LIVE=1` for fresh sim captures), `table-clean` (one loop episode), `python3 -m tools.tests.perception_offline`.
