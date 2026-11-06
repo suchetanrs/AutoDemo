@@ -292,6 +292,7 @@ only, no sim state in the pipeline; sim-agnostic (CameraSource / RobotExecutor).
 | Motion | `execution/vial_task.py`: everything planned before moving: left OMPL pre-grasp + Pilz LIN to the cap + LIN lift; handover search (tube position x turn x right body grasps, IK with the other arm and the attached tube) -> one `both_arms` OMPL rendezvous, right LIN approach, transfer (detach / attach), left LIN retreat + home; right OMPL carry, LIN down, release, LIN retreat, home. No handover -> the left arm places directly (fallback, reported) |
 | Skills | `pick_vial_place_in_dish {vial, dish}` (`next` or names from `describe_scene`); `describe_scene` in the vial scene (`AUTODEMO_SCENE=vials`) lists tubes, rack slots, dishes, `vials_to_place`, `free_dishes` |
 | Scorer | `tools/vials_score.py` (GT, scorer only): every tube upright (< 15 deg) on a dish floor, one per dish, none elsewhere, both arms home |
+| Status (2026-11-06) | 1 tube 3/3, 2 tubes 2/2; 3 tubes fail at the 3rd: the far dish (0.616, -0.236) has no upright right-arm place. Real tubes are conical (sim: self-standing variant); the real backend still commands the right arm only |
 
 ```bash
 ./run.sh vials-sim vials2          # dev: world + bridge + perception, then ./run.sh skill call ... (AUTODEMO_SCENE=vials)
