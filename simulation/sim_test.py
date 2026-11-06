@@ -71,7 +71,7 @@ def main():
     ap.add_argument("--log", default="gz_sim.log")
     ap.add_argument("--timeout", type=float, default=300.0)
     ap.add_argument("--world", default="piperx_table_clean")
-    ap.add_argument("--camera", default="cam_335lg", help="camera with a video recorder")
+    ap.add_argument("--camera", default="cam_335lg", help="camera(s) with a video recorder, comma-separated; the first records to --video, the others to <video>_<camera>.mp4")
     ap.add_argument("--status", default="/table_clean/status")
     ap.add_argument("--label", default="TABLE_CLEAN")
     ap.add_argument("--result", default="", help="JSON with checks written by the in-sim test")
@@ -85,10 +85,13 @@ def main():
     status = queue.Queue()
     node.subscribe(StringMsg, args.status, lambda m: status.put(m.data))
 
+    cams = args.camera.split(",")
+    videos = [(c, args.video if i == 0 else f"{os.path.splitext(args.video)[0]}_{c}.mp4") for i, c in enumerate(cams)]
     if args.video:
-        if os.path.exists(args.video):
-            os.remove(args.video)
-        print("Recording:", "started" if record(node, args.camera, True, args.video) else "FAILED", flush=True)
+        for c, v in videos:
+            if os.path.exists(v):
+                os.remove(v)
+            print("Recording:", c, "started" if record(node, c, True, v) else "FAILED", flush=True)
 
     play = WorldControl()
     play.pause = False
@@ -111,13 +114,16 @@ def main():
     video_ok = None
     if args.video:
         time.sleep(1.0)
-        stopped = record(node, args.camera, False, args.video)
-        for _ in range(300):         # encoder finalises asynchronously
-            if os.path.exists(args.video):
-                break
-            time.sleep(0.1)
-        video_ok = stopped and os.path.exists(args.video)
-        print("Recording:", "saved to " + args.video if video_ok else "FAILED", flush=True)
+        video_ok = True
+        for c, v in videos:
+            stopped = record(node, c, False, v)
+            for _ in range(300):         # encoder finalises asynchronously
+                if os.path.exists(v):
+                    break
+                time.sleep(0.1)
+            ok_v = stopped and os.path.exists(v)
+            video_ok = video_ok and ok_v
+            print("Recording:", c, "saved to " + v if ok_v else "FAILED", flush=True)
 
     checks = []
     probs = log_problems(args.log, mj_log, args.allow)

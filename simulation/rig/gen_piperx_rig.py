@@ -620,6 +620,32 @@ def vials_scene(layout, rng, models_dir, world_path):
     return objects
 
 
+def closeup_camera(eye=(0.80, -0.06, 0.36), at=(0.40, 0.08, 0.15), hfov_deg=55.0):
+    """VIDEO ONLY (sim): a static close-up colour camera with a video recorder (/closeup_cam/record_video), aimed at
+    the vials handover region. Not in cameras.yaml, so perception never reads it."""
+    d = np.subtract(at, eye)
+    yaw, pitch = math.atan2(d[1], d[0]), math.atan2(-d[2], math.hypot(d[0], d[1]))
+    return f"""
+    <model name="closeup_cam">
+      <static>true</static>
+      <pose>{f(*eye, 0.0, pitch, yaw)}</pose>
+      <link name="link">
+        <sensor name="closeup_cam" type="camera">
+          <update_rate>30</update_rate><always_on>true</always_on><topic>/video/closeup_cam/image</topic>
+          <camera name="closeup_cam">
+            <horizontal_fov>{math.radians(hfov_deg):.9g}</horizontal_fov>
+            <image><width>1280</width><height>720</height><format>R8G8B8</format></image>
+            <clip><near>0.01</near><far>20</far></clip>
+          </camera>
+          <plugin filename="gz-sim-camera-video-recorder-system" name="gz::sim::systems::CameraVideoRecorder">
+            <service>/closeup_cam/record_video</service><use_sim_time>true</use_sim_time>
+            <fps>30</fps><bitrate>8000000</bitrate>
+          </plugin>
+        </sensor>
+      </link>
+    </model>"""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", choices=("rig", "table_clean", "vials"), default="rig")
@@ -637,6 +663,8 @@ def main():
     ap.add_argument("--layout", choices=tuple(LAYOUTS) + tuple(VIAL_LAYOUTS), default="",
                     help="table_clean: nominal (default; plate, bowl, bin), cup_only (cup, bin), cup_on_plate (nominal + "
                          "the cup standing on the plate); vials: vials1 (default) | vials2 | vials3 (tubes in the rack)")
+    ap.add_argument("--closeup-cam", action="store_true",
+                    help="add a video-only close-up camera at the vials handover region (never used by perception)")
     a = ap.parse_args()
     yaw_off = {k: float(v) for k, v in (s.split("=") for s in a.yaw_offset)}
     world_name = WORLD if a.scene == "rig" else f"{WORLD.split('_')[0]}_{a.scene}"
@@ -688,6 +716,8 @@ def main():
     </include>"""
     if rng is not None:
         print(f"jitter light scale {light_scale:.3f}")
+    if a.closeup_cam:
+        objects += closeup_camera()
     pathlib.Path(world_path).write_text(g.world(world_name, objects, light_scale))
     print(f"Wrote {out / 'model.sdf'} and {world_path}")
 

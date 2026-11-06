@@ -55,7 +55,7 @@
 #   ./run.sh test-vials  scored planner episodes ("place every tube into a free dish"; mock planner -> skills -> scorer
 #                       tools/vials_score.py): VIALS_EPISODES="name|layout|seed|gen;..." (default one vials1 nominal),
 #                       output/test_vials/<name>/ (summary, frames/), resumable like test-full
-# Regression tiers (tools/README.md "Regression"): no video (SIM_VIDEO=1 records the episodes), sim profile at 2x speed
+# Regression tiers (tools/README.md "Regression"): no video (SIM_VIDEO=1 records the episodes; + SIM_CLOSEUP=1: a video-only close-up camera at the vials handover), sim profile at 2x speed
 #   ./run.sh test-quick  ~3.5 min, no episodes: static checks (layers, MoveIt-only, GT-free), mock planner + skill registry,
 #                       real_rig fake-arm tests, perception offline on tools/fixtures (T5 + T6 vs sim GT, real/vials
 #                       sanity), T2 rig, T3 moveit-test -> output/test_quick/summary.txt
@@ -390,6 +390,8 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
   episode() {   # episode <out dir under the repo root> [jitter seed] [extra gen_piperx_rig args] [driver]
     local out=$1 jit=${2:-} gen=${3:-} driver=${4:-loop_driver} rc=0 VIDEO_ARG=""
     [[ "${SIM_VIDEO:-1}" == 1 ]] && VIDEO_ARG="--video /demo/$out/episode.mp4"   # SIM_VIDEO=0: no MP4 (faster)
+    local CAMS=cam_335lg   # SIM_CLOSEUP=1 (with SIM_VIDEO=1): + a video-only close-up camera -> episode_closeup_cam.mp4
+    [[ "${SIM_VIDEO:-1}" == 1 && "${SIM_CLOSEUP:-0}" == 1 ]] && { CAMS=cam_335lg,closeup_cam; gen="$gen --closeup-cam"; }
     rm -rf $out && mkdir -p $out
     docker rm -f tc_sim_$TAG tc_loop_$TAG >/dev/null 2>&1 || true
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
@@ -399,7 +401,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
       gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
       python3 /demo/simulation/bridge/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
       python3 /demo/$SCORER --out /demo/$out --world $SCENE --timeout ${TC_TIMEOUT:-2400} > score.log 2>&1 &
-      python3 /demo/simulation/sim_test.py --out /demo/$out --log gz_sim.log --world $SCENE --camera cam_335lg \
+      python3 /demo/simulation/sim_test.py --out /demo/$out --log gz_sim.log --world $SCENE --camera $CAMS \
         --status /table_clean/status --label TABLE_CLEAN ${VIDEO_ARG} \
         --timeout $(( ${TC_TIMEOUT:-2400} + 120 )) --allow '$ALLOW' > sim_test.log 2>&1
     " >/dev/null
