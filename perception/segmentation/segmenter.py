@@ -6,7 +6,9 @@
 
 segment(rgb, prompts) takes an HxWx3 uint8 RGB image and {object: [phrases]} and returns
 {object: Detection} for the objects it found (missing key = not found). One detection per
-object. GroundedSam2: Grounding DINO proposes boxes for all phrases in one pass, SAM 2.1 turns
+object, except objects listed in instances={object: max_n} (task D: several vial caps / dishes):
+those return up to max_n detections as "<object>_1".."<object>_n" (best score first; a mask that
+covers two others, i.e. a box around a group, and overlapping duplicates are dropped). GroundedSam2: Grounding DINO proposes boxes for all phrases in one pass, SAM 2.1 turns
 every candidate box into a mask, and (optionally) SigLIP/CLIP re-labels each masked crop over the
 object descriptions plus a few scene negatives (floor, wall, robot gripper): a candidate keeps
 the object the verifier prefers (or is dropped if a negative wins), score = det_score x p. This
@@ -27,7 +29,8 @@ DEFAULT_PROMPTS = {"plate": ["beige plate"], "bowl": ["pink bowl"], "bin": ["dar
                    "cup": ["red plastic cup"]}
 # CLIP texts for the verifier: one description per object (first phrase if missing) + scene negatives
 DEFAULT_DESCRIPTIONS = {"plate": "a beige compartment plate", "bowl": "a pink bowl", "bin": "a navy blue plastic bin",
-                        "cup": "a red plastic cup"}
+                        "cup": "a red plastic cup", "cap": "a dark blue screw cap of a tube",
+                        "rack": "a yellow foam tube rack", "dish": "a square beige paper dish", "tray": "a black plastic serving tray"}
 NEGATIVES = ["a beige floor", "a grey wall", "a black robot gripper", "a grey robot arm"]
 
 
@@ -210,16 +213,35 @@ class GroundedSam2(Segmenter):
         m = self.sam_proc.post_process_masks(res.pred_masks.float(), inputs["original_sizes"])[0]
         return m[:, 0].cpu().numpy().astype(bool), res.iou_scores.float().cpu().numpy().reshape(len(boxes), -1)[:, 0]
 
+    @staticmethod
+    def pick_instances(cands, masks, max_n):
+        """cands [(score, obj, i, k, p)] of one object, best first -> up to max_n of them: masks covering >= 60 % of
+        two other candidates (a group box) and masks overlapping an accepted one (IoU > 0.3) are dropped."""
+        area = {c[2]: max(1, int(masks[c[2]].sum())) for c in cands}
+
+        def cover(a, b):          # fraction of b inside a
+            return (masks[a] & masks[b]).sum() / area[b]
+        singles = [c for c in cands if sum(cover(c[2], d[2]) > 0.6 for d in cands if d[2] != c[2]) < 2]
+        out = []
+        for c in singles:
+            if all((masks[c[2]] & masks[o[2]]).sum() / (masks[c[2]] | masks[o[2]]).sum() <= 0.3 for o in out):
+                out.append(c)
+            if len(out) == max_n:
+                break
+        return out
+
     @torch.inference_mode()
-    def segment(self, rgb, prompts=None):
+    def segment(self, rgb, prompts=None, instances=None):
         prompts = prompts or DEFAULT_PROMPTS
+        instances = instances or {}
         img = Image.fromarray(rgb)
         sync = torch.cuda.synchronize if self.device == "cuda" else (lambda: None)
         t0 = time.perf_counter()
         objs = list(prompts)
         owner = [o for o in objs for _ in prompts[o]]
         phrases = [p for o in objs for p in prompts[o]]
-        dets = self.dedup(self.detector.detect(img, phrases), owner)[: self.max_candidates]
+        n_max = self.max_candidates + 3 * sum(instances.values())
+        dets = self.dedup(self.detector.detect(img, phrases), owner)[:n_max]
         sync()
         t1 = time.perf_counter()
         out, self.candidates = {}, []
@@ -245,12 +267,18 @@ class GroundedSam2(Segmenter):
                                             clip=None if self.verifier is None else P[i].round(3).tolist(), obj=obj))
                 if masks[i].any():
                     cands.append((sc * p, obj, i, k, p))
-            for score, obj, i, k, p in sorted(cands, key=lambda c: -c[0]):
-                if obj in out or score < self.min_score:
-                    continue
-                out[obj] = Detection(mask=masks[i], score=float(score), mask_score=float(ious[i]),
-                                     box=tuple(float(v) for v in dets[i][1]), phrase=phrases[k],
-                                     det_score=float(dets[i][2]), verify_p=p)
+            def det(score, i, k, p):
+                return Detection(mask=masks[i], score=float(score), mask_score=float(ious[i]),
+                                 box=tuple(float(v) for v in dets[i][1]), phrase=phrases[k],
+                                 det_score=float(dets[i][2]), verify_p=p)
+            cands = [c for c in sorted(cands, key=lambda c: -c[0]) if c[0] >= self.min_score]
+            for obj in objs:
+                mine = [c for c in cands if c[1] == obj]
+                if obj in instances:
+                    for j, (score, _, i, k, p) in enumerate(self.pick_instances(mine, masks, instances[obj])):
+                        out[f"{obj}_{j + 1}"] = det(score, i, k, p)
+                elif mine:
+                    out[obj] = det(mine[0][0], *mine[0][2:])
         else:
             t2 = t1
         sync()

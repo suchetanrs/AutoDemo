@@ -14,6 +14,9 @@ POST /perceive              (task 7; needs the grasp image, autodemo-perception-
                             point (grasp_pose.estimate_all, no IK check) + "in_bin", "supported_by", "supports" per
                             plate / bowl / cup, writes <out>/perception.json (+ renders) and returns
                             {"results", "relations" (task S: on_top_of), "detections", "timings"}
+POST /perceive_vials        (task D; grasp image) {"capture_dir", "out_dir"} -> segments with the vial prompts (cap / dish
+                            instances) into <out>/masks, estimates tubes, rack slots, dishes, tray (perception/pose/vial_pose.py),
+                            writes <out>/perception.json, returns {"results", "detections", "timings"}
 """
 import argparse
 import base64
@@ -68,6 +71,23 @@ def perceive(req):
     return js
 
 
+def perceive_vials(req):
+    from perception.pose import vial_pose
+    t0 = time.time()
+    cap, out = req["capture_dir"], req["out_dir"]
+    masks = os.path.join(out, "masks")
+    seg = segment_capture(SEG, cap, masks, vial_pose.PROMPTS, req.get("cams"), instances=vial_pose.INSTANCES)
+    t1 = time.time()
+    res = vial_pose.estimate(cap, masks)
+    dets = {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()}
+            for cam, r in seg.items()}
+    js = dict(results=res, detections=dets, model=SEG.name,
+              timings=dict(segment_s=round(t1 - t0, 3), estimate_s=round(time.time() - t1, 3)))
+    with open(os.path.join(out, "perception.json"), "w") as fh:
+        json.dump(js, fh, indent=1)
+    return js
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, obj):
         body = json.dumps(obj).encode()
@@ -97,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, {"cams": res, "model": SEG.name})
                 if self.path == "/perceive":
                     return self.reply(200, perceive(req))
+                if self.path == "/perceive_vials":
+                    return self.reply(200, perceive_vials(req))
             self.reply(404, {"error": "not found"})
         except Exception as e:  # noqa: BLE001 - report to the client
             self.reply(500, {"error": f"{type(e).__name__}: {e}"})

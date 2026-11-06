@@ -60,6 +60,18 @@ def perceive(capture_dir, out_dir, render=True, url=URL, timeout=300):
     return res
 
 
+def perceive_vials(capture_dir, out_dir, url=URL, timeout=300):
+    """Task D: tubes (by their caps), rack slots, dishes, tray of a capture (service in the grasp image)."""
+    import urllib.error
+    try:
+        res = _post("/perceive_vials", {"capture_dir": capture_dir, "out_dir": out_dir}, url, timeout)
+    except urllib.error.HTTPError as e:
+        res = json.loads(e.read() or b'{"error": "HTTP error"}')
+    if "error" in res:
+        raise RuntimeError(res["error"])
+    return res
+
+
 def health(url=URL, timeout=5):
     with urllib.request.urlopen(url + "/health", timeout=timeout) as r:
         return json.loads(r.read())
