@@ -134,6 +134,13 @@ class PiperXMoveIt:
         with self.psm.read_write() as sc:
             self._fill(sc.current_state, st, override)
 
+    def set_jaws(self, arm, width):
+        """Jaw opening [m] of <arm> in the planning scene's current state (the fingers' collision geometry for the
+        plans that follow; set_state(robot state) overwrites it with the robot's)."""
+        with self.psm.read_write() as sc:
+            sc.current_state.set_joint_group_positions(f"{arm}_gripper", np.array([float(np.clip(width, 0.0, 0.1))]))
+            sc.current_state.update()
+
     def scene_q(self, arm):
         with self.psm.read_only() as sc:
             return np.array(sc.current_state.get_joint_group_positions(f"{arm}_arm"))
@@ -369,16 +376,24 @@ class PiperXMoveIt:
             info["goal_q"] = [float(q[-1, names.index(f"{arm}_{j}")]) for j in ARM_JOINTS]
         return traj, info
 
-    def plan_both(self, left, right, kind="transit", planning_time=PLAN_TIME):
-        """Plan both arms together (both_arms group) from the robot's state; goals: joints / 'home' / poses (poses as
-        goal constraints on both TCPs, without the 180-deg twins)."""
+    def plan_both(self, left, right, kind="transit", planning_time=PLAN_TIME, start=None):
+        """Plan both arms together (both_arms group) from the robot's state (start "scene": from the scene's current
+        state as it is, attached objects included); goals: joints / 'home' / poses (poses as goal constraints on both
+        TCPs, without the 180-deg twins)."""
         t0 = time.time()
-        self.set_state()
+        if start is None:
+            self.set_state()
+        else:
+            assert start == "scene", start
         pc = self.moveit.get_planning_component("both_arms")
         pc.set_start_state_to_current_state()
         goals = {"left": left, "right": right}
         if all(isinstance(g, str) or len(g) == 6 for g in goals.values()):
-            gs = self.robot_state(override={a: (HOME if isinstance(g, str) else g) for a, g in goals.items()})
+            with self.psm.read_only() as sc:
+                gs = self.robot_state(override={a: sc.current_state.get_joint_group_positions(f"{a}_arm") for a in ARMS})
+            for a, g in goals.items():
+                gs.set_joint_group_positions(f"{a}_arm", np.asarray(HOME if isinstance(g, str) else g, float))
+            gs.update()
             pc.set_goal_state(robot_state=gs)
         else:
             from moveit_msgs.msg import Constraints

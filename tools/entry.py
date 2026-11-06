@@ -3,6 +3,7 @@
   python3 -m tools.entry [--backend sim|real] loop    --out DIR [--order cup,bowl,plate]   (execution/table_clean_loop.py)
   python3 -m tools.entry [--backend sim|real] skill   list | specs | tools | call NAME ... | end   (tasks/skills/cli.py)
   python3 -m tools.entry [--backend sim|real] planner [--backend mock|claude] [--out DIR] ...    (tasks/planner/run.py)
+  python3 -m tools.entry [--backend sim|real] vials   --out DIR [--vial next] [--dish next]   (execution/vial_task.py)
 
 --backend (before the command; default $AUTODEMO_BACKEND or sim): sim = simulation/backends.py (UDP bridge to the
 gz sim), real = real_rig/backends.py (DDS to the rig); it also picks the MoveIt motion profile ($PIPERX_PROFILE). --no-unpause anywhere: another process unpauses the sim world
@@ -27,7 +28,7 @@ def main(argv):
     backend = os.environ.get("AUTODEMO_BACKEND", "sim")
     if len(argv) >= 2 and argv[0] == "--backend":
         backend, argv = argv[1], argv[2:]
-    if not argv or argv[0] not in ("loop", "skill", "planner"):
+    if not argv or argv[0] not in ("loop", "skill", "planner", "vials"):
         print(__doc__)
         return 2
     cmd, rest = argv[0], argv[1:]
@@ -35,6 +36,8 @@ def main(argv):
     camera, robot = backends(backend, unpause="--no-unpause" not in rest)
     if cmd == "loop":
         from execution.table_clean_loop import main as run
+    elif cmd == "vials":
+        from execution.vial_task import main as run
     elif cmd == "skill":
         from tasks.skills.cli import main as run
     else:
