@@ -44,6 +44,7 @@ HOLD_MIN = {"cap": 0.02, "body": 0.015}     # jaw opening [m] above which the tu
 OPEN_W = 0.055                              # right approach / release opening (body 29 mm; real gripper max ~70 mm)
 RELEASE_CAP = 0.040                         # left lets go of the cap at the handover (2.5 mm a side: the right hand is near)
 OPEN_CAP = 0.045                            # left approach to a cap (35 mm): fingers clear the neighbour caps at 55 mm
+SETTLE_S = 2.0                              # pause after the rendezvous before the right approach
 CLOSE_SPEED = 0.02                          # slow close (task C: step closes push / tunnel light objects)
 PLAN_BUDGET_S = float(os.environ.get("VIAL_PLAN_BUDGET_S", 180))
 HANDOVER_S = 60.0           # handover + place search per cap grasp
@@ -238,6 +239,11 @@ def rot_between(u, w):
     return rot_axis(v, math.atan2(np.linalg.norm(v), c))
 
 
+def rot_angle(Ra, Rb):
+    """Angle [deg] of the rotation between two rotation matrices."""
+    return math.degrees(math.acos(float(np.clip((np.trace(Ra.T @ Rb) - 1) / 2, -1, 1))))
+
+
 def tilt_from_horizontal(T):
     """Angle [deg] between a tube's axis (its z) and the horizontal plane."""
     return abs(math.degrees(math.asin(float(np.clip(T[2, 2], -1, 1)))))
@@ -412,91 +418,96 @@ class VialTask:
 
         def fail(stage):
             stats["fail"][stage] = stats["fail"].get(stage, 0) + 1
-        for xyz in g.HANDOVER:
-            for turn, tilt, T_vh, T_gL in g.handover_poses(T_v0, T_vt, xyz):
-                if time.time() > t_end:
-                    raise NoPlan(f"handover: budget ({tried} handover poses with both IKs tried)")
-                for seed in (q_lift, np.array(pk.HOME)):        # two IK branches of the left arm (seeds)
-                    self.plan_state(left=q_lift, right=q_r0)
-                    q_l = rig.ik("left", pose7(T_gL), seed=seed, timeout=IK_S)
-                    if q_l is None:
-                        fail("left IK at the handover")
-                        continue
-                    self.plan_state(left=q_l)
+        # handover poses ordered by how far the left hand turns from the lift end (30-deg bands, then task order): a big
+        # reorientation in the OMPL rendezvous swung the tube in the cap pinch (sim 2026-11-06: elevation 76 -> 48 -> 83 ->
+        # 25 deg, the right fingers then missed it)
+        R_lift = (T_v0 @ T_vt)[:3, :3]
+        cands = [(xyz,) + c for xyz in g.HANDOVER for c in g.handover_poses(T_v0, T_vt, xyz)]
+        cands = [c for _, c in sorted(enumerate(cands), key=lambda ic: (int(rot_angle(R_lift, ic[1][4][:3, :3]) // 30), ic[0]))]
+        for xyz, turn, tilt, T_vh, T_gL in cands:
+            if time.time() > t_end:
+                raise NoPlan(f"handover: budget ({tried} handover poses with both IKs tried)")
+            for seed in (q_lift, np.array(pk.HOME)):        # two IK branches of the left arm (seeds)
+                self.plan_state(left=q_lift, right=q_r0)
+                q_l = rig.ik("left", pose7(T_gL), seed=seed, timeout=IK_S)
+                if q_l is None:
+                    fail("left IK at the handover")
+                    continue
+                self.plan_state(left=q_l)
+                rig.set_jaws("right", OPEN_W)
+                for label, T_gR in g.body_grasps(T_vh):
+                    rig.allow(vial, hR)
+                    rig.set_jaws("right", 0.028)            # the grasp with the jaws closed on the body
+                    q_r = self.solve("right", T_gR, (None,) if q_ok is None else (q_ok, None), timeout=None)
                     rig.set_jaws("right", OPEN_W)
-                    for label, T_gR in g.body_grasps(T_vh):
-                        rig.allow(vial, hR)
-                        rig.set_jaws("right", 0.028)            # the grasp with the jaws closed on the body
-                        q_r = self.solve("right", T_gR, (None,) if q_ok is None else (q_ok, None), timeout=None)
-                        rig.set_jaws("right", OPEN_W)
-                        q_rp = None if q_r is None else self.solve("right", g.back(T_gR, g.PRE), (q_r, q_r))
-                        if q_rp is not None:
-                            q_ok = q_r
+                    q_rp = None if q_r is None else self.solve("right", g.back(T_gR, g.PRE), (q_r, q_r))
+                    if q_rp is not None:
+                        q_ok = q_r
+                    rig.allow(vial, hR, False)
+                    # the lying place rolls the tube about its axis and lays it either way round: only the grasp
+                    # height matters. pick_ik is random: a key is dropped after 3 misses, kept after one hit
+                    key = label.split("_phi")[0]
+                    if q_rp is not None and reach.get(key, 0) in (0, 1, 2):
+                        reach[key] = True if self.place_reachable("right", np.linalg.inv(T_gR) @ T_vh, dishes, q_l) \
+                            else reach.get(key, 0) + 1
+                    if q_rp is None or reach.get(key) is not True:
+                        fail("right IK" if q_rp is None else "no place IK for this body grasp")
+                        continue
+                    tried += 1
+                    stats["tried"] = tried
+                    self.plan_state(left=q_lift, right=q_r0)
+                    meet = rig.plan_both(q_l, q_rp, kind="carry", planning_time=SEARCH_PLAN_S, start="scene")
+                    if meet[0] is None:
+                        fail("rendezvous")
+                        self.plan_state(left=q_l)
+                        continue
+                    self.plan_state(left=q_l, right=q_rp)
+                    rig.allow(vial, hR)
+                    app = rig.plan("right", pose7(T_gR), planner="lin", kind="approach", start="scene")
+                    if app[0] is None:
+                        fail("right LIN approach")
                         rig.allow(vial, hR, False)
-                        # the lying place rolls the tube about its axis and lays it either way round: only the grasp
-                        # height matters. pick_ik is random: a key is dropped after 3 misses, kept after one hit
-                        key = label.split("_phi")[0]
-                        if q_rp is not None and reach.get(key, 0) in (0, 1, 2):
-                            reach[key] = True if self.place_reachable("right", np.linalg.inv(T_gR) @ T_vh, dishes, q_l) \
-                                else reach.get(key, 0) + 1
-                        if q_rp is None or reach.get(key) is not True:
-                            fail("right IK" if q_rp is None else "no place IK for this body grasp")
-                            continue
-                        tried += 1
-                        stats["tried"] = tried
-                        self.plan_state(left=q_lift, right=q_r0)
-                        meet = rig.plan_both(q_l, q_rp, kind="carry", planning_time=SEARCH_PLAN_S, start="scene")
-                        if meet[0] is None:
-                            fail("rendezvous")
-                            self.plan_state(left=q_l)
-                            continue
-                        self.plan_state(left=q_l, right=q_rp)
-                        rig.allow(vial, hR)
-                        app = rig.plan("right", pose7(T_gR), planner="lin", kind="approach", start="scene")
-                        if app[0] is None:
-                            fail("right LIN approach")
-                            rig.allow(vial, hR, False)
-                            self.plan_state(left=q_l)
-                            continue
-                        q_rg = rig.end_q(app[0], "right")
-                        # transfer in the scene: the tube goes to the right hand where it is
-                        self.plan_state(right=q_rg)
-                        rig.set_jaws("right", 0.028)
-                        rig.detach(vial, "left", remove=False)
-                        T_tcpR_v = np.linalg.inv(T_of(rig.fk("right", q_rg))) @ T_vh
-                        rig.attach(vial, "right", meshes=self.held_meshes(T_tcpR_v))
-                        rig.allow(vial, hL + hR)
-                        rig.set_jaws("left", RELEASE_CAP)
-                        T_l = T_of(rig.fk("left", q_l))
-                        ret = (None, None)
-                        for T_r in g.retreats(T_l):
-                            ret = rig.plan("left", pose7(T_r), planner="lin", kind="retreat", start="scene")
-                            if ret[0] is not None:
-                                break
-                        rig.allow(vial, hL, False)
-                        if ret[0] is None:
-                            fail("left LIN retreat")
+                        self.plan_state(left=q_l)
+                        continue
+                    q_rg = rig.end_q(app[0], "right")
+                    # transfer in the scene: the tube goes to the right hand where it is
+                    self.plan_state(right=q_rg)
+                    rig.set_jaws("right", 0.028)
+                    rig.detach(vial, "left", remove=False)
+                    T_tcpR_v = np.linalg.inv(T_of(rig.fk("right", q_rg))) @ T_vh
+                    rig.attach(vial, "right", meshes=self.held_meshes(T_tcpR_v))
+                    rig.allow(vial, hL + hR)
+                    rig.set_jaws("left", RELEASE_CAP)
+                    T_l = T_of(rig.fk("left", q_l))
+                    ret = (None, None)
+                    for T_r in g.retreats(T_l):
+                        ret = rig.plan("left", pose7(T_r), planner="lin", kind="retreat", start="scene")
                         if ret[0] is not None:
-                            self.plan_state(left=rig.end_q(ret[0], "left"))
-                            home = rig.plan("left", "home", kind="transit", start="scene", planning_time=SEARCH_PLAN_S)
-                            if home[0] is not None:
-                                rig.set_jaws("left", 0.0)
-                                self.plan_state(left=pk.HOME)
-                                stats["found"] = stats.get("found", 0) + 1
-                                yield dict(xyz=xyz, turn=turn, tilt=tilt, right_grasp=label, meet=meet, approach=app, retreat=ret,
-                                           left_home=home, T_tcpR_v=T_tcpR_v, T_vh=T_vh, tried=tried)
-                            else:
-                                fail("left home")
-                        # undo the transfer (or the consumer's failed place search) and keep searching
-                        for a in ("left", "right"):
-                            rig.detach(vial, a, remove=False)
-                        rig.remove_object(vial)
-                        rig.add_meshes(vial, pose7(T_vh), g.models["vial"].meshes)
-                        self.plan_state(left=q_l, right=q_rg)
-                        rig.attach(vial, "left", meshes=self.held_meshes(np.linalg.inv(T_of(rig.fk("left", q_l))) @ T_vh))
-                        rig.allow(vial, hR, False)
-                        rig.set_jaws("left", 0.035)
-                        self.plan_state(left=q_l, right=q_r0)
+                            break
+                    rig.allow(vial, hL, False)
+                    if ret[0] is None:
+                        fail("left LIN retreat")
+                    if ret[0] is not None:
+                        self.plan_state(left=rig.end_q(ret[0], "left"))
+                        home = rig.plan("left", "home", kind="transit", start="scene", planning_time=SEARCH_PLAN_S)
+                        if home[0] is not None:
+                            rig.set_jaws("left", 0.0)
+                            self.plan_state(left=pk.HOME)
+                            stats["found"] = stats.get("found", 0) + 1
+                            yield dict(xyz=xyz, turn=turn, tilt=tilt, right_grasp=label, meet=meet, approach=app, retreat=ret,
+                                       left_home=home, T_tcpR_v=T_tcpR_v, T_vh=T_vh, tried=tried)
+                        else:
+                            fail("left home")
+                    # undo the transfer (or the consumer's failed place search) and keep searching
+                    for a in ("left", "right"):
+                        rig.detach(vial, a, remove=False)
+                    rig.remove_object(vial)
+                    rig.add_meshes(vial, pose7(T_vh), g.models["vial"].meshes)
+                    self.plan_state(left=q_l, right=q_rg)
+                    rig.attach(vial, "left", meshes=self.held_meshes(np.linalg.inv(T_of(rig.fk("left", q_l))) @ T_vh))
+                    rig.allow(vial, hR, False)
+                    rig.set_jaws("left", 0.035)
+                    self.plan_state(left=q_l, right=q_r0)
         if not stats.get("found"):
             raise NoPlan(f"handover: no feasible rendezvous ({tried} handover poses with both IKs, rendezvous / approach / "
                          "retreat plans failed)")
@@ -648,6 +659,7 @@ class VialTask:
         if hand:
             self.grip("right", OPEN_W)
             self.run_traj("both_rendezvous", *hand["meet"], moves)
+            self.robot.sleep(SETTLE_S)              # let the tube stop swinging in the cap pinch
             if self.jaw("left") < HOLD_MIN["cap"]:
                 self.go_home(moves)
                 return "dropped during carry"
