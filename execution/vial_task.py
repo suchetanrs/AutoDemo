@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Task D: one tube from the rack into a free dish, upright: LEFT arm picks it, hands it over to the RIGHT arm, the right
-arm places it. Perception only (perception/pose/vial_pose.py through the service), MoveIt only (planning/piperx_moveit).
+"""Task D / V2: one tube from the rack into a free dish, LYING FLAT: the LEFT arm picks it by the cap, hands it over to the
+RIGHT arm, which grasps the lower half of the body perpendicular to the tube axis and lays the tube on the dish. Perception only (perception/pose/vial_pose.py through the service), MoveIt only (planning/piperx_moveit).
 
 Runs in the MoveIt image with a CameraSource and a RobotExecutor (execution/interfaces.py; sim or real backend). Never
 talks to Gazebo; never reads a sim pose.
@@ -9,13 +9,14 @@ talks to Gazebo; never reads a sim pose.
   tubes as their model meshes at the perceived poses) -> every motion planned by MoveIt before the robot moves:
     A  left:  OMPL to the pre-grasp, Pilz LIN approach to the cap (fingers may touch the tube), tube attached,
               Pilz LIN lift out of the hole (the tube may touch the rack while it leaves the hole)
-    B  both:  handover search (tube position in front of both arms x tube turn about its axis x right-arm side grasps of
-              the body under the left fingers: IK with the other arm and the attached tube in the scene), ONE both_arms
+    B  both:  handover search (tube centre in front of both arms x left heading turn x tube tilt about k = axis x left jaw
+              (k stays horizontal: no swing about the cap pinch) x right-arm perpendicular grasps of the body's lower half:
+              IK with the other arm, closed jaws and the attached tube in the scene), ONE both_arms
               OMPL plan to the rendezvous (left holding the tube, right at its pre-grasp), right Pilz LIN approach;
               tube moved to the right hand; left Pilz LIN retreat + OMPL home
-    C  right: OMPL carry to 8 cm above the dish centre (tube upright, any turn about its axis), Pilz LIN down, release,
-              Pilz LIN retreat, OMPL home
-  -> execute (gripper = direct commands: slow closes) -> verify with a fresh capture (the tube in that dish).
+    C  right: OMPL carry to 8 cm above the lying place (tube centre over the dish centre, axis horizontal along a dish
+              diagonal, hand rolled about the axis for reach), Pilz LIN down, release, Pilz LIN retreat, OMPL home
+  -> execute (gripper = direct commands: slow closes) -> verify with a fresh capture (the tube lying in that dish).
 Fixed task geometry (not object poses): grasp heights on the tube, approach pitches / headings, the handover region,
 approach / lift distances (VialGeometry); MoveIt checks every candidate. A failed plan = "no motion plan", no fallback
 motion. FALLBACK (the user's second choice): when no handover is feasible, the left arm places the tube itself
@@ -74,30 +75,43 @@ def heading(xy_from, xy_to):
 
 
 class VialGeometry:
-    """Task geometry in the tube frame (bottom centre, z up) and the candidate lists. numpy only, no IK."""
+    """Task geometry in the tube frame (bottom centre, z = axis toward the cap) and the candidate lists. numpy only, no IK."""
     PRE = 0.06              # pre-grasp / retreat along the approach [m]
     LIFT = 0.11             # out of the 75 mm deep hole
     PLACE_ABOVE = 0.08      # pre-place height of the tube above its final pose
-    PLACE_CLEAR = (0.004, 0.008, 0.015)  # release heights of the tube bottom over the dish floor, best first (1.5 cm drop: one
-                                  # tube toppled; lower: the right TCP is out of reach more often)
+    PLACE_CLEAR = (0.006, 0.010)  # release: lowest point of the lying tube (the cap rim) over the dish floor, best first
     LEFT_PITCH = (45, 30, 60, 15, 75)
-    # right-hand body grasps (height from the tube bottom, pitch), best first: low enough to stay >= 1-2 cm under the
-    # left fingers on the cap, high enough over the dish rim; in the dish the right TCP is then only 6-9 cm above the
-    # table, where the right arm needs pitch >= 45 deg (>= 30 deg from 9 cm up)
-    # (2026-11-06: at 4.5-7.5 cm the closed right fingers reached the left fingers on the cap in every handover;
-    # in the dish the right fingertips stay inside the dish's inner floor, so a low grasp only has to clear the floor)
-    BODY = ((0.05, 45), (0.05, 60), (0.045, 45), (0.045, 60), (0.04, 45), (0.04, 60))   # at / above the CoM (4 cm, water-filled):
-                                                                                     # below it the tube fell over in the hand
-    # left hand's heading offsets at the handover, best first (sim search 2026-11-06: turns toward -y leave room for the
-    # right hand coming from the right; 0 / +-20 had no left IK, +40 / +60 no right IK)
-    HANDOVER_TURNS = (-40, -60, -20, 0, 20, 40, 60)
-    TURNS = (0, 20, -20, 40, -40, 60, -60)      # approach heading offsets from the base -> target direction [deg]
-    HANDOVER = [(x, y, z) for z in (0.10, 0.13, 0.17) for x in (0.40, 0.35, 0.45) for y in (0.0, 0.06, -0.06)]
+    # V2 handover: the RIGHT hand grasps the BOTTOM HALF of the body perpendicular to the tube axis (approach and jaws both
+    # perpendicular to it). Grasp heights from the tube bottom, best first: 4 cm = the water-filled CoM (a pinch is a hinge
+    # about the jaw axis: at the CoM the tube does not swing in the hand), all inside the lower half (body 0-10.2 cm).
+    BODY_Z = (0.04, 0.035, 0.045)
+    # grasp depth: the TCP sits BODY_DEPTH short of the tube axis (the PiperX fingertips reach 18 mm past the TCP, so they
+    # still pass the tube's equator by 6 mm); on the axis, a lying tube's release put the TCP ~3.6 cm above the table,
+    # where the padded fingers (MoveIt padding 1 cm) hit the tray: the lowest collision-free top-down TCP is ~4.5 cm
+    BODY_DEPTH = 0.012
+    BODY_PHI = 4            # right approach directions around the tube axis tried per handover pose (of 12, best first)
+    # tube tilt at the handover [deg from upright], a rotation about k = axis x left jaw (horizontal at the rack pick): k stays
+    # horizontal, so gravity has no torque about the left jaw axis (the cap pinch hinge) and the tube cannot swing in the
+    # left hand; tilts < 90 keep the cap above the body (a stable hang), 90 = horizontal. The sign tips the tube toward
+    # one or the other left jaw.
+    HANDOVER_TILT = (-60, -75, -45, -90, -30, 30, 45, 60, 75, 90, 0)   # order: sim probe 2026-11-06 (left + right IK rates)
+    # left hand's heading offsets at the handover, best first (D's sim search: turns toward -y leave room for the right hand)
+    HANDOVER_TURNS = (-60, -40, -20, 0, 20)
+    TURNS = (0, 20, -20, 40, -40, 60, -60)      # cap approach heading offsets from the base -> target direction [deg]
+    # tube CENTRE at the handover
+    HANDOVER = [(x, y, z) for z in (0.14, 0.17, 0.21) for x in (0.35, 0.40, 0.45) for y in (-0.06, 0.0, 0.06)]
+    # V2 place: the tube LIES on the dish floor, centred, axis horizontal along a dish diagonal (the longest free direction
+    # of the square inner floor: ~160 mm for the 115 mm tube; along a side only 124 mm), +-15 deg next; the tube may roll
+    # about its own axis, so the hand's approach can tilt about the axis (0 = straight down) for reach
+    PLACE_PSI = (45, 135, -45, -135, 30, 60, 120, 150, -30, -60, -120, -150)
+    PLACE_ROLL = 15         # roll step [deg] of the hand about the lying tube's axis
+    PLACE_APPROACH_MAX = 65  # hand approach at most this far from straight down [deg]
 
     def __init__(self):
         self.models = {n: pp.ObjModel(n) for n in ("vial", "rack", "dish", "tray")}
         m = self.models["vial"].meta
         self.L, self.cap_z = m["length"], m["length"] - m["cap_height"] / 2
+        self.r_cap = m["cap_radius"]
         self.base = {a: np.array(pk.GEOMETRY["arm_base"][a][:2]) for a in ("left", "right")}
         self.dish_floor = self.models["dish"].meta["floor"]
 
@@ -132,22 +146,101 @@ class VialGeometry:
         return [(f"cap_h{t:+d}_p{p}", self.side_grasp(T_vial, self.cap_z, h0 + t, p))
                 for t, p in itertools.product(self.TURNS, self.LEFT_PITCH)]
 
-    def turned(self, T_vial, T_vial_tcp, xyz, arm, turns=TURNS):
-        """Tube upright at xyz (bottom centre) held as T_vial_tcp (TCP in the tube frame), turned about its axis so the
-        arm's approach heading is the base -> xyz direction + each turn. -> [(turn, T_vial_new, T_tcp)]."""
+    def handover_poses(self, T_vial, T_vial_tcp, centre, turns=HANDOVER_TURNS, tilts=HANDOVER_TILT):
+        """Tube held by the left hand as T_vial_tcp (left TCP in the tube frame), centre at `centre`: upright and turned
+        about its axis so the left approach heading is the base -> centre direction + turn, then tilted about
+        k = axis x left jaw through the centre. -> [(turn, tilt, T_vial_new, T_left_tcp)]."""
         T_tcp0 = T_vial @ T_vial_tcp
         h_now = math.degrees(math.atan2(T_tcp0[1, 2], T_tcp0[0, 2]))
-        h0 = heading(self.base[arm], xyz[:2])
+        h0 = heading(self.base["left"], centre[:2])
+        c = np.asarray(centre, float)
         out = []
         for t in turns:
-            Tv = pp.pose_matrix(np.asarray(xyz, float), Rz(math.radians(h0 + t - h_now))[:3, :3] @ T_vial[:3, :3])
-            out.append((t, Tv, Tv @ T_vial_tcp))
+            R_up = Rz(math.radians(h0 + t - h_now))[:3, :3] @ T_vial[:3, :3]
+            T_up = pp.pose_matrix(c - R_up @ np.array([0, 0, self.L / 2]), R_up)
+            jaw = (T_up @ T_vial_tcp)[:3, 0]
+            k = np.cross(T_up[:3, 2], jaw)
+            k /= np.linalg.norm(k)
+            for tilt in tilts:
+                R = rot_axis(k, math.radians(tilt))
+                Tv = pp.pose_matrix(c + R @ (T_up[:3, 3] - c), R @ T_up[:3, :3])
+                out.append((t, tilt, Tv, Tv @ T_vial_tcp))
         return out
 
-    def body_grasps(self, T_vial):
-        h0 = heading(self.base["right"], T_vial[:2, 3])
-        return [(f"body_z{z * 100:.1f}_h{t:+d}_p{p}", self.side_grasp(T_vial, z, h0 + t, p))
-                for (z, p), t in itertools.product(self.BODY, self.TURNS)]
+    def body_grasps(self, T_vial, arm="right"):
+        """Perpendicular grasps of the lower body half: TCP BODY_DEPTH short of the axis at height BODY_Z, approach
+        perpendicular to the axis
+        (12 directions around it, the BODY_PHI closest to the arm's natural reach first, none pointing up), jaws
+        perpendicular to both (either sign: the 180-deg twin is another wrist branch)."""
+        sh = np.append(self.base[arm], 0.25)                      # roughly the shoulder
+        out = []
+        for z in self.BODY_Z:
+            p = (T_vial @ np.array([0, 0, z, 1.0]))[:3]
+            nat = p - sh
+            nat[2] -= 0.6 * np.linalg.norm(nat[:2])                # reach out and ~30 deg down
+            nat /= np.linalg.norm(nat)
+            cands = []
+            for k in range(12):
+                f = math.radians(30 * k)
+                a = T_vial[:3, :3] @ np.array([math.cos(f), math.sin(f), 0.0])
+                if a[2] > 0.3:
+                    continue
+                cands.append((-float(a @ nat), 30 * k, a))
+            for _, f, a in sorted(cands)[:self.BODY_PHI]:
+                for s in (1, -1):
+                    jaw = s * np.cross(T_vial[:3, 2], a)
+                    out.append((f"body_z{z * 100:.1f}_phi{f}_s{s:+d}",
+                                pp.pose_matrix(p - a * self.BODY_DEPTH, pp.approach_R(a, jaw))))
+        return out
+
+    def lying_places(self, T_dish, T_tcp_v, clear, arm):
+        """Tube held as T_tcp_v (tube in the TCP frame) laid on the dish: centre over the dish centre, axis horizontal
+        along PLACE_PSI (dish frame), lowest point (cap rim) `clear` over the floor; the hand rolled about the tube axis in
+        PLACE_ROLL steps, keeping its approach within PLACE_APPROACH_MAX of straight down; order: approach tilt in 20-deg
+        bands (low first; sim: only <= 20 deg reaches a near dish), then PLACE_PSI. -> [(label, T_vial_place, T_tcp)]."""
+        R_tv, t_tv = T_tcp_v[:3, :3], T_tcp_v[:3, 3]
+        u = R_tv[:, 2]                                    # tube axis in the TCP frame
+        ctr = (T_dish @ np.array([0, 0, self.dish_floor + self.r_cap + clear, 1.0]))[:3]
+        yaw = math.atan2(T_dish[1, 0], T_dish[0, 0])
+        out = []
+        for i, psi in enumerate(self.PLACE_PSI):
+            w = np.array([math.cos(yaw + math.radians(psi)), math.sin(yaw + math.radians(psi)), 0.0])
+            R0 = rot_between(u, w)                        # TCP rotation taking the tube axis to w
+            cands = []
+            for k in range(int(360 / self.PLACE_ROLL)):
+                R = rot_axis(w, math.radians(k * self.PLACE_ROLL)) @ R0
+                tilt = math.degrees(math.acos(float(np.clip(-R[2, 2], -1, 1))))
+                if tilt <= self.PLACE_APPROACH_MAX:
+                    cands.append((tilt, k * self.PLACE_ROLL, R))
+            for tilt, roll, R in cands:
+                p = ctr - R @ (t_tv + R_tv @ np.array([0, 0, self.L / 2]))
+                T_tcp = pp.pose_matrix(p, R)
+                out.append(((int(tilt // 20), i, tilt), f"psi{psi:+d}_roll{roll}_app{tilt:.0f}", T_tcp @ T_tcp_v, T_tcp))
+        return [o[1:] for o in sorted(out, key=lambda o: o[0])]
+
+
+def rot_axis(k, a):
+    """Rotation matrix of angle a about the unit axis k (Rodrigues)."""
+    k = np.asarray(k, float) / np.linalg.norm(k)
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + math.sin(a) * K + (1 - math.cos(a)) * K @ K
+
+
+def rot_between(u, w):
+    """Smallest rotation taking unit vector u to unit vector w."""
+    u, w = np.asarray(u, float) / np.linalg.norm(u), np.asarray(w, float) / np.linalg.norm(w)
+    v, c = np.cross(u, w), float(u @ w)
+    if np.linalg.norm(v) < 1e-9:
+        if c > 0:
+            return np.eye(3)
+        p = np.cross(u, [1.0, 0, 0] if abs(u[0]) < 0.9 else [0, 1.0, 0])
+        return rot_axis(p, math.pi)
+    return rot_axis(v, math.atan2(np.linalg.norm(v), c))
+
+
+def tilt_from_horizontal(T):
+    """Angle [deg] between a tube's axis (its z) and the horizontal plane."""
+    return abs(math.degrees(math.asin(float(np.clip(T[2, 2], -1, 1)))))
 
 
 class VialTask:
@@ -291,8 +384,7 @@ class VialTask:
         self.plan_state(**{other: pk.HOME})
         ok = False
         for d in dishes:
-            xyz = (np.array(d["T_obj"]) @ np.array([0, 0, g.dish_floor + max(g.PLACE_CLEAR), 1.0]))[:3]
-            for _, _, T_g in g.turned(np.eye(4), np.linalg.inv(T_tcp_v), xyz, arm):
+            for _, _, T_g in g.lying_places(np.array(d["T_obj"]), T_tcp_v, max(g.PLACE_CLEAR), arm)[:48]:
                 T_pre = T_g.copy()
                 T_pre[2, 3] += g.PLACE_ABOVE
                 if rig.ik(arm, pose7(T_g), timeout=IK_S) is not None and rig.ik(arm, pose7(T_pre), timeout=IK_S) is not None:
@@ -321,7 +413,7 @@ class VialTask:
         def fail(stage):
             stats["fail"][stage] = stats["fail"].get(stage, 0) + 1
         for xyz in g.HANDOVER:
-            for turn, T_vh, T_gL in g.turned(T_v0, T_vt, xyz, "left", g.HANDOVER_TURNS):
+            for turn, tilt, T_vh, T_gL in g.handover_poses(T_v0, T_vt, xyz):
                 if time.time() > t_end:
                     raise NoPlan(f"handover: budget ({tried} handover poses with both IKs tried)")
                 for seed in (q_lift, np.array(pk.HOME)):        # two IK branches of the left arm (seeds)
@@ -341,9 +433,9 @@ class VialTask:
                         if q_rp is not None:
                             q_ok = q_r
                         rig.allow(vial, hR, False)
-                        # body height + pitch: the place does not depend on the heading (the tube turns). pick_ik is random:
-                        # a key is dropped after 3 misses, kept after one hit
-                        key = label.split("_h")[0] + label[label.rindex("_p"):]
+                        # the lying place rolls the tube about its axis and lays it either way round: only the grasp
+                        # height matters. pick_ik is random: a key is dropped after 3 misses, kept after one hit
+                        key = label.split("_phi")[0]
                         if q_rp is not None and reach.get(key, 0) in (0, 1, 2):
                             reach[key] = True if self.place_reachable("right", np.linalg.inv(T_gR) @ T_vh, dishes, q_l) \
                                 else reach.get(key, 0) + 1
@@ -391,7 +483,7 @@ class VialTask:
                                 rig.set_jaws("left", 0.0)
                                 self.plan_state(left=pk.HOME)
                                 stats["found"] = stats.get("found", 0) + 1
-                                yield dict(xyz=xyz, turn=turn, right_grasp=label, meet=meet, approach=app, retreat=ret,
+                                yield dict(xyz=xyz, turn=turn, tilt=tilt, right_grasp=label, meet=meet, approach=app, retreat=ret,
                                            left_home=home, T_tcpR_v=T_tcpR_v, T_vh=T_vh, tried=tried)
                             else:
                                 fail("left home")
@@ -410,17 +502,15 @@ class VialTask:
                          "retreat plans failed)")
 
     def plan_place(self, arm, vial, T_tcp_v, dishes, t_end):
-        """C: tube held by arm (T_tcp_v = tube in the TCP frame), from the scene's current state: OMPL carry to above a
-        dish (first of dishes that plans), Pilz LIN down, release, Pilz LIN retreat, OMPL home."""
+        """C: tube held by arm (T_tcp_v = tube in the TCP frame), from the scene's current state: OMPL carry to 8 cm above
+        a lying place on a dish (first of dishes that plans; VialGeometry.lying_places), Pilz LIN down, release, Pilz LIN
+        retreat, OMPL home."""
         rig, g = self.rig, self.g
         hand = rig.hand_links(arm)
-        T_vt = np.linalg.inv(T_tcp_v)
         q0 = rig.scene_q(arm)
         why = []
         for d, clear in itertools.product(dishes, g.PLACE_CLEAR):
-            T_d = np.array(d["T_obj"])
-            xyz = (T_d @ np.array([0, 0, g.dish_floor + clear, 1.0]))[:3]
-            for turn, T_vp, T_g in g.turned(np.eye(4), T_vt, xyz, arm):
+            for turn, T_vp, T_g in g.lying_places(np.array(d["T_obj"]), T_tcp_v, clear, arm):
                 if time.time() > t_end:
                     raise NoPlan("place: budget; " + "; ".join(why[-4:]))
                 self.plan_state(**{arm: q0})
@@ -610,7 +700,7 @@ class VialTask:
         return in_rack, free, ""
 
     def run(self, vial_sel="next", dish_sel="next", max_attempts=2, out=None, plan_only=False):
-        """Pick one tube (selector: name / slot / "next") and place it upright in a free dish (name / "next"); verify
+        """Pick one tube (selector: name / slot / "next") and lay it flat in a free dish (name / "next"); verify
         with a fresh capture. -> summary dict (outcome, verified, trace)."""
         if out:
             self.out = out
@@ -657,12 +747,14 @@ class VialTask:
             target = p["place"]["dish"]
             rec["plan"] = dict(ok=True, plan_s=p["plan_s"], cap_grasp=p["pick"]["label"], dish=target,
                                mode="handover" if p["handover"] else "direct (left arm)",
+                               place=p["place"]["turn"],
                                handover=None if not p["handover"] else dict(
-                                   xyz=p["handover"]["xyz"], turn=p["handover"]["turn"],
+                                   xyz=p["handover"]["xyz"], turn=p["handover"]["turn"], tilt=p["handover"]["tilt"],
                                    right_grasp=p["handover"]["right_grasp"], candidates_tried=p["handover"]["tried"]),
                                handover_failure=p["pick"].get("handover_failure"))
             self.say(f"plan ({p['plan_s']} s): {vial['name']} -> {target}, cap grasp {p['pick']['label']}, "
-                     + (f"handover at {p['handover']['xyz']} ({p['handover']['right_grasp']})" if p["handover"]
+                     + (f"handover at {p['handover']['xyz']} tilt {p['handover']['tilt']} ({p['handover']['right_grasp']}), "
+                        f"place {p['place']['turn']}" if p["handover"]
                         else "direct place by the left arm"))
             if plan_only:
                 outcome = "planned (plan only)"
@@ -683,7 +775,7 @@ class VialTask:
             try:
                 r, info = self.perceive(os.path.join(self.out, f"cap{k}"))
                 last = r
-                inside = [v["name"] for v in r["vials"] if v["dish"] == target]
+                inside = [v["name"] for v in r["vials"] if v["dish"] == target and v.get("lying")]
                 verified = bool(inside)
                 self.trace.append(dict(iter=k, verify=True, **info, vials_in_target=inside))
             except Exception as e:  # noqa: BLE001
@@ -703,8 +795,8 @@ class VialTask:
 
 def summarize(r):
     """What a planner needs from a vial perception result."""
-    return dict(vials=[dict(name=v["name"], location=v["location"], slot=v["slot"], dish=v["dish"], pose=v["pose"])
-                       for v in r["vials"]],
+    return dict(vials=[dict(name=v["name"], location=v["location"], slot=v["slot"], dish=v["dish"], pose=v["pose"],
+                            lying=v.get("lying"), tilt_deg=v.get("tilt_deg")) for v in r["vials"]],
                 rack=dict(detected=bool(r["rack"].get("ok")), pose=r["rack"].get("pose"),
                           slots=[dict(name=s["name"], occupied=s["occupied"]) for s in r["rack"].get("slots", [])]),
                 dishes=[dict(name=d["name"], pose=d["pose"], occupied=d["occupied"]) for d in r["dishes"]],
