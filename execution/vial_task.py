@@ -51,6 +51,7 @@ HANDOVER_S = 60.0           # handover + place search per cap grasp
 SEARCH_PLAN_S = 2.0
 DIRECT = os.environ.get("VIAL_DIRECT", "") == "1"
 PROBE = os.environ.get("VIAL_PROBE_CAPTURE", "") == "1"     # diagnosis: capture after the handover / before + after the release
+GRASP_FRAMES = os.environ.get("VIAL_GRASP_FRAMES", "") == "1"   # capture right after each grasp closes (key frames)
 TABLE = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}
 NO_PLAN = "no motion plan"
 IK_S = float(os.environ.get("VIAL_IK_S", 0.15))   # pick_ik timeout of the key candidate IKs (kinematics.yaml: 0.05 s)
@@ -80,16 +81,18 @@ class VialGeometry:
     PRE = 0.06              # pre-grasp / retreat along the approach [m]
     LIFT = 0.11             # out of the 75 mm deep hole
     PLACE_ABOVE = 0.08      # pre-place height of the tube above its final pose
-    PLACE_CLEAR = (0.006, 0.010)  # release: lowest point of the lying tube (the cap rim) over the dish floor, best first
+    # release: lowest point of the lying tube (the cap rim) over the dish floor, best first. With the tube at the pad centre
+    # the fingertips reach 2.6 mm past the tube: <= 10 mm has no padded-collision-free IK over the near dishes (sim probe
+    # 2026-11-07: 0/96 lying places at 6 and 10 mm, 13-15/96 at 15 mm, 24-37/96 at 20 mm)
+    PLACE_CLEAR = (0.015, 0.020)
     LEFT_PITCH = (45, 30, 60, 15, 75)
     # V2 handover: the RIGHT hand grasps the BOTTOM HALF of the body perpendicular to the tube axis (approach and jaws both
     # perpendicular to it). Grasp heights from the tube bottom, best first: 4 cm = the water-filled CoM (a pinch is a hinge
     # about the jaw axis: at the CoM the tube does not swing in the hand), all inside the lower half (body 0-10.2 cm).
     BODY_Z = (0.04, 0.035, 0.045)
-    # grasp depth: the TCP sits BODY_DEPTH short of the tube axis (the PiperX fingertips reach 18 mm past the TCP, so they
-    # still pass the tube's equator by 6 mm); on the axis, a lying tube's release put the TCP ~3.6 cm above the table,
-    # where the padded fingers (MoveIt padding 1 cm) hit the tray: the lowest collision-free top-down TCP is ~4.5 cm
-    BODY_DEPTH = 0.012
+    # grasp depth (both grasps): the tube axis crosses the approach axis at the finger pads' mid-length (planning/piperx_kin
+    # Rig.finger_pad, from the finger mesh: pad z -16.2..+18.0 mm in the TCP frame, mid +0.9 mm), so the whole cross-section
+    # (body 29 mm, cap 35 mm vs a 34.2 mm pad) sits between the pads, not at the fingertips (V2 had the body axis 12 mm deep)
     BODY_PHI = 4            # right approach directions around the tube axis tried per handover pose (of 12, best first)
     # tube tilt at the handover [deg from upright], a rotation about k = axis x left jaw (horizontal at the rack pick): k stays
     # horizontal, so gravity has no torque about the left jaw axis (the cap pinch hinge) and the tube cannot swing in the
@@ -112,18 +115,45 @@ class VialGeometry:
         self.models = {n: pp.ObjModel(n) for n in ("vial", "rack", "dish", "tray")}
         m = self.models["vial"].meta
         self.L, self.cap_z = m["length"], m["length"] - m["cap_height"] / 2
-        self.r_cap = m["cap_radius"]
+        self.r_cap, self.r_body = m["cap_radius"], m["body_radius"]
+        self.pad = pk.Rig().finger_pad("left")      # same finger on both arms
+        self.depth = self.pad["z_mid"]              # tube axis this far along the approach past the TCP
         self.base = {a: np.array(pk.GEOMETRY["arm_base"][a][:2]) for a in ("left", "right")}
         self.dish_floor = self.models["dish"].meta["floor"]
 
-    @staticmethod
-    def side_grasp(T_vial, z, head_deg, pitch_deg):
-        """TCP on the tube axis at height z (tube frame), approach heading head (world, deg) pitched down pitch deg,
-        jaws closing horizontally (the pads stay on the tube's sides for any pitch)."""
+    def side_grasp(self, T_vial, z, head_deg, pitch_deg):
+        """Tube axis at height z (tube frame) at the pad centre (self.depth past the TCP), approach heading head (world,
+        deg) pitched down pitch deg, jaws closing horizontally (the pads stay on the tube's sides for any pitch)."""
         h, p = math.radians(head_deg), math.radians(pitch_deg)
         app = np.array([math.cos(p) * math.cos(h), math.cos(p) * math.sin(h), -math.sin(p)])
         R = pp.approach_R(app, np.array([-math.sin(h), math.cos(h), 0.0]))
-        return pp.pose_matrix((T_vial @ np.array([0, 0, z, 1.0]))[:3], R)
+        return pp.pose_matrix((T_vial @ np.array([0, 0, z, 1.0]))[:3] - app * self.depth, R)
+
+    def grasp_fit(self, T_tcp, T_vial, z, r):
+        """How the tube's cross-section at height z (tube frame, radius r) sits in the jaws of a hand at T_tcp: distance
+        of the tube axis from the pad centre [m], the section's Z span vs the pad's (margins to the pad's back / tip
+        edge), and whether every point of the section lies on the pad (projection on the pad plane)."""
+        T = np.linalg.inv(T_tcp) @ T_vial
+        c, u = (T @ np.array([0, 0, z, 1.0]))[:3], T[:3, 2]
+        pc = np.array([0.0, 0.0, self.depth])
+        d = (c - pc) - ((c - pc) @ u) * u
+        e1 = np.cross(u, [1.0, 0, 0] if abs(u[0]) < 0.9 else [0, 1.0, 0])
+        e1 /= np.linalg.norm(e1)
+        e2 = np.cross(u, e1)
+        th = np.linspace(0, 2 * math.pi, 72, endpoint=False)
+        P = c + r * (np.outer(np.cos(th), e1) + np.outer(np.sin(th), e2))
+        A, B, C = (self.pad["tris"][:, i][None] for i in range(3))
+        q = P[:, None, 1:]
+
+        def side(a, b):
+            return (b[..., 0] - a[..., 0]) * (q[..., 1] - a[..., 1]) - (b[..., 1] - a[..., 1]) * (q[..., 0] - a[..., 0])
+        s1, s2, s3 = side(A, B), side(B, C), side(C, A)
+        on = (((s1 >= -1e-9) & (s2 >= -1e-9) & (s3 >= -1e-9)) | ((s1 <= 1e-9) & (s2 <= 1e-9) & (s3 <= 1e-9))).any(1)
+        lo, hi = self.pad["z"]
+        return dict(axis_from_pad_centre_mm=round(float(np.linalg.norm(d)) * 1000, 1),
+                    axis_depth_mm=round(float(c[2]) * 1000, 1), pad_mid_mm=round(self.depth * 1000, 1),
+                    back_margin_mm=round((P[:, 2].min() - lo) * 1000, 1), tip_margin_mm=round((hi - P[:, 2].max()) * 1000, 1),
+                    section_on_pad=bool(on.all()), section_on_pad_frac=round(float(on.mean()), 3), diameter_mm=round(2000 * r, 1))
 
     @classmethod
     def retreats(cls, T):
@@ -143,9 +173,25 @@ class VialGeometry:
         return T2
 
     def cap_grasps(self, T_vial):
+        """Side grasps of the cap whose whole cross-section (35 mm circle) lies on the pads with >= 0.5 mm to spare (the
+        executed TCP lands within ~0.5 mm of the goal). The pad tapers from 33 mm wide at its back to 20 mm at the tip,
+        so a pitched approach (the cap's circle projects as a tilted segment on the pad) slides the cap along the pad's
+        width (TCP Y) to where it fits best; 15 deg fits only exactly, 60 / 75 deg not at all."""
         h0 = heading(self.base["left"], T_vial[:2, 3])
-        return [(f"cap_h{t:+d}_p{p}", self.side_grasp(T_vial, self.cap_z, h0 + t, p))
-                for t, p in itertools.product(self.TURNS, self.LEFT_PITCH)]
+        out = []
+        for t, p in itertools.product(self.TURNS, self.LEFT_PITCH):
+            T0 = self.side_grasp(T_vial, self.cap_z, h0 + t, p)
+            best = None
+            for dy in sorted(np.arange(-0.003, 0.00301, 0.0005), key=abs):
+                T_g = T0.copy()
+                T_g[:3, 3] -= T0[:3, 1] * dy
+                e = next((e for e in (0.0015, 0.001, 0.0005)
+                          if self.grasp_fit(T_g, T_vial, self.cap_z, self.r_cap + e)["section_on_pad"]), None)
+                if e is not None and (best is None or e > best[0]):
+                    best = (e, dy, T_g)
+            if best:
+                out.append((f"cap_h{t:+d}_p{p}" + (f"_y{best[1] * 1000:+.1f}" if best[1] else ""), best[2]))
+        return out
 
     def handover_poses(self, T_vial, T_vial_tcp, centre, turns=HANDOVER_TURNS, tilts=HANDOVER_TILT):
         """Tube held by the left hand as T_vial_tcp (left TCP in the tube frame), centre at `centre`: upright and turned
@@ -169,7 +215,7 @@ class VialGeometry:
         return out
 
     def body_grasps(self, T_vial, arm="right"):
-        """Perpendicular grasps of the lower body half: TCP BODY_DEPTH short of the axis at height BODY_Z, approach
+        """Perpendicular grasps of the lower body half: the axis at the pad centre (self.depth past the TCP) at height BODY_Z, approach
         perpendicular to the axis
         (12 directions around it, the BODY_PHI closest to the arm's natural reach first, none pointing up), jaws
         perpendicular to both (either sign: the 180-deg twin is another wrist branch)."""
@@ -191,7 +237,7 @@ class VialGeometry:
                 for s in (1, -1):
                     jaw = s * np.cross(T_vial[:3, 2], a)
                     out.append((f"body_z{z * 100:.1f}_phi{f}_s{s:+d}",
-                                pp.pose_matrix(p - a * self.BODY_DEPTH, pp.approach_R(a, jaw))))
+                                pp.pose_matrix(p - a * self.depth, pp.approach_R(a, jaw))))
         return out
 
     def lying_places(self, T_dish, T_tcp_v, clear, arm):
@@ -372,7 +418,7 @@ class VialTask:
             self.plan_state(left=rig.end_q(lift[0], "left"))
             found += 1
             yield dict(label=label, T_g=T_g, T_tcp_v=T_tcp_v, q_pre=q_pre, to_pre=to_pre, approach=app, lift=lift,
-                       T_v_lift=T_l @ T_tcp_v)
+                       T_v_lift=T_l @ T_tcp_v, fit=g.grasp_fit(T_g, T_v, g.cap_z, g.r_cap))
             for a in ("left", "right"):                   # undo: the tube back in the rack
                 rig.detach(vial, a, remove=False)
             rig.remove_object(vial)
@@ -474,7 +520,8 @@ class VialTask:
                     self.plan_state(right=q_rg)
                     rig.set_jaws("right", 0.028)
                     rig.detach(vial, "left", remove=False)
-                    T_tcpR_v = np.linalg.inv(T_of(rig.fk("right", q_rg))) @ T_vh
+                    T_gR_end = T_of(rig.fk("right", q_rg))
+                    T_tcpR_v = np.linalg.inv(T_gR_end) @ T_vh
                     rig.attach(vial, "right", meshes=self.held_meshes(T_tcpR_v))
                     rig.allow(vial, hL + hR)
                     rig.set_jaws("left", RELEASE_CAP)
@@ -495,7 +542,9 @@ class VialTask:
                             self.plan_state(left=pk.HOME)
                             stats["found"] = stats.get("found", 0) + 1
                             yield dict(xyz=xyz, turn=turn, tilt=tilt, right_grasp=label, meet=meet, approach=app, retreat=ret,
-                                       left_home=home, T_tcpR_v=T_tcpR_v, T_vh=T_vh, tried=tried)
+                                       left_home=home, T_tcpR_v=T_tcpR_v, T_vh=T_vh, tried=tried,
+                                       fit=g.grasp_fit(T_gR_end, T_vh, float(label.split("_z")[1].split("_")[0]) / 100,
+                                                       g.r_body))
                         else:
                             fail("left home")
                     # undo the transfer (or the consumer's failed place search) and keep searching
@@ -616,8 +665,8 @@ class VialTask:
                           duration_s=round(float(traj.duration), 2), exec_wall_s=r["exec_wall_s"],
                           final_err=round(float(r["final_joint_err"]), 4)))
 
-    def probe(self, rec, tag):
-        if PROBE:
+    def probe(self, rec, tag, on=False):
+        if PROBE or on:
             self.camera.capture(os.path.join(self.out, f"cap{rec['iter']}_{tag}"))
 
     def go_home(self, moves):
@@ -650,6 +699,7 @@ class VialTask:
         self.run_traj("left_to_pregrasp", *pick["to_pre"], moves)
         self.run_traj("left_approach", *pick["approach"], moves)
         jaws["left_closed"] = round(self.grip("left", 0.0, speed=CLOSE_SPEED), 4)
+        self.probe(rec, "left_grasp", GRASP_FRAMES)
         if jaws["left_closed"] < HOLD_MIN["cap"]:
             self.say(f"left jaws closed to {jaws['left_closed'] * 1000:.1f} mm: cap missed")
             if hold:
@@ -674,6 +724,7 @@ class VialTask:
                 return stop("dropped during carry")
             self.run_traj("right_approach", *hand["approach"], moves)
             jaws["right_closed"] = round(self.grip("right", 0.0, speed=CLOSE_SPEED), 4)
+            self.probe(rec, "right_grasp", GRASP_FRAMES)
             if jaws["right_closed"] < HOLD_MIN["body"]:
                 self.say(f"right jaws closed to {jaws['right_closed'] * 1000:.1f} mm: handover grasp missed")
                 return stop("handover failed (right jaws empty)")
@@ -775,6 +826,10 @@ class VialTask:
                         f"place {p['place']['turn']}" if p["handover"]
                         else "direct place by the left arm"))
             rec["plan"]["moves"] = plan_summary(p)
+            # where the tube sits in the jaws, from the plan (perceived tube, planned TCP at the end of each approach)
+            rec["plan"]["grasp_fit"] = dict(cap=p["pick"]["fit"], handover=p["handover"] and p["handover"]["fit"],
+                                            cap_tcp=pose7(p["pick"]["T_g"]), cap_tube=pose7(np.array(vial["T_obj"])))
+            self.say(f"grasp fit (plan): {rec['plan']['grasp_fit']['cap']} | {rec['plan']['grasp_fit']['handover']}")
             self.say("plan moves: " + "; ".join(f"{m['move']} {m['duration_s']} s peak {m['peak_rad_s']} margin {m['min_margin_rad']}"
                                                  for m in rec["plan"]["moves"]))
             if plan_only:

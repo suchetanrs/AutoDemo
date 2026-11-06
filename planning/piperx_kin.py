@@ -70,6 +70,17 @@ def rot_err_deg(Ra, Rb):
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
+def read_stl(path):
+    """Triangle vertices (3N x 3) of a binary or ASCII STL."""
+    b = open(path, "rb").read()
+    if b[:5] == b"solid" and b"facet" in b[:512]:
+        return np.array([[float(v) for v in ln.split()[1:4]] for ln in b.decode().splitlines()
+                         if ln.strip().startswith("vertex")])
+    n = int(np.frombuffer(b[80:84], "<u4")[0])
+    rec = np.frombuffer(b[84:84 + 50 * n], np.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]))
+    return rec["v"].reshape(-1, 3).astype(float)
+
+
 def _vec(s, n=3, default=0.0):
     return [float(v) for v in s.split()] if s else [default] * n
 
@@ -158,6 +169,26 @@ class Rig:
             j = self.child_joint[n]
             T[n] = T[j["parent"]] @ j["origin"] @ self.joint_motion(j, q.get(j["name"], 0.0))
         return T
+
+    def finger_pad(self, arm="right"):
+        """The finger pad (contact face) in the <arm>_tcp frame (X = jaw opening, Y down, Z out), from gripper_link1's
+        collision mesh at closed jaws: the inward-facing (-X) triangles in front of the finger plate (the largest
+        inward face). -> dict(z=(lo, hi) along the approach [m], z_mid, tris = (N, 3, 2) pad triangles in (Y, Z))."""
+        link = f"{arm}_gripper_link1"
+        T = self.fk({}, arm=arm)
+        T = np.linalg.inv(T[f"{arm}_tcp"]) @ T[link]
+        uri = self.links[link].find("collision/geometry/mesh").get("filename").split("/meshes/", 1)[1]
+        V = read_stl(os.path.join(DESC, "meshes", uri)) @ T[:3, :3].T + T[:3, 3]
+        tri = V.reshape(-1, 3, 3)
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        area = np.linalg.norm(n, axis=1) / 2
+        inward = n[:, 0] < -0.9 * 2 * np.maximum(area, 1e-15)
+        x = np.round(tri[:, :, 0].mean(1), 4)                     # 0.1 mm bins of the inward faces' X
+        xs, idx = np.unique(x[inward], return_inverse=True)
+        plate = xs[np.argmax(np.bincount(idx, weights=area[inward]))]
+        pad = tri[inward & (x < plate - 5e-5)]
+        lo, hi = float(pad[:, :, 2].min()), float(pad[:, :, 2].max())
+        return dict(z=(lo, hi), z_mid=(lo + hi) / 2, tris=pad[:, :, 1:])
 
     def arm_q(self, arm, q6, grip=0.0):
         """{joint: value} for one arm from its 6 joints and gripper opening [m]."""
