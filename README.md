@@ -281,18 +281,19 @@ scored episodes with `./run.sh test-e2e` / `test-full` (through the planner). Se
 
 ## Vials: rack -> handover -> dish (`./run.sh test-vials`, task D)
 
-The LEFT arm takes a 50 mL tube (blue cap) out of the yellow 2x2 rack, hands it to the RIGHT arm in front of the robot,
-and the right arm stands it upright in a free paper dish on the black tray, one tube per dish. Perception and MoveIt
+The LEFT arm takes a 50 mL tube out of the yellow 2x2 rack by its blue cap and hands it to the RIGHT arm in front of the robot.
+The right hand grasps the lower half of the body perpendicular to the tube axis and lays the tube FLAT on a free paper dish on
+the black tray (centred, along the dish diagonal), one tube per dish (V2, branch suchetan/vials_lying; task D placed it upright). Perception and MoveIt
 only, no sim state in the pipeline; sim-agnostic (CameraSource / RobotExecutor).
 
 | Piece | Where |
 |---|---|
 | Scene | `gen_piperx_rig.py --scene vials --layout vials1\|vials2\|vials3` (world `piperx_vials`; rack, tray, dishes static; tubes `vial_1..3`); models `perception/object_models/{vial,rack,dish,tray}` from `gen_table_assets.py`; placement from the 2026-11-05 rig captures |
-| Perception | `perception/pose/vial_pose.py` via `POST /perceive_vials`: instance masks (`blue cap`, `yellow foam rack`, `square paper dish`, `black tray`); tube = upright at the cap centre (the clear body is never used), rack = mesh ICP -> 4 slots, dishes = mesh ICP -> free / occupied |
-| Motion | `execution/vial_task.py`: everything planned before moving: left OMPL pre-grasp + Pilz LIN to the cap + LIN lift; handover search (tube position x turn x right body grasps, IK with the other arm and the attached tube) -> one `both_arms` OMPL rendezvous, right LIN approach, transfer (detach / attach), left LIN retreat + home; right OMPL carry, LIN down, release, LIN retreat, home. No handover -> the left arm places directly (fallback, reported) |
+| Perception | `perception/pose/vial_pose.py` via `POST /perceive_vials`: instance masks (`blue cap`, `yellow foam rack`, `square paper dish`, `black tray`); tubes by their caps (the clear body is never segmented): upright or lying from the cap height over its support, a lying tube's axis from the cap extent / body depth points; rack = mesh ICP -> 4 slots, dishes = mesh ICP -> free / occupied (dish-sized "cap" masks count as dishes) |
+| Motion | `execution/vial_task.py`: everything planned before moving: left OMPL pre-grasp + Pilz LIN to the cap + LIN lift; handover search (tube centre x left heading x tube tilt about k = axis x left jaw, k horizontal so the tube cannot swing in the cap pinch; right perpendicular grasps of the lower body, 4 cm up, TCP 12 mm short of the axis; IK with the other arm, closed jaws and the attached tube) -> one `both_arms` OMPL rendezvous, 2 s settle, right LIN approach, transfer (detach / attach), left LIN retreat + home; right OMPL carry to 8 cm over the lying place, LIN down (tube axis horizontal, 6-10 mm over the floor), release, LIN retreat, home. No handover -> the left arm places directly (fallback, reported) |
 | Skills | `pick_vial_place_in_dish {vial, dish}` (`next` or names from `describe_scene`); `describe_scene` in the vial scene (`AUTODEMO_SCENE=vials`) lists tubes, rack slots, dishes, `vials_to_place`, `free_dishes` |
-| Scorer | `tools/vials_score.py` (GT, scorer only): every tube upright (< 15 deg) on a dish floor, one per dish, none elsewhere, both arms home |
-| Status (2026-11-06) | 1 tube 3/3, 2 tubes 2/2; 3 tubes fail at the 3rd: the far dish (0.616, -0.236) has no upright right-arm place. Real tubes are conical (sim: self-standing variant); the real backend still commands the right arm only |
+| Scorer | `tools/vials_score.py` (GT, scorer only): every tube lying flat (axis < 20 deg from horizontal) with its centre in a dish's inner floor, one per dish, none elsewhere, both arms home |
+| Status (V2, 2026-11-06) | 1 tube 3/3, 2 tubes 2/2 (incl. seed 22); 3 tubes not passed: the far dish (0.616, -0.236) has no lying right-arm place with a <= 10 mm release (a 15 mm release reaches it in IK, not finished). The real backend still commands the right arm only |
 
 ```bash
 ./run.sh vials-sim vials2          # dev: world + bridge + perception, then ./run.sh skill call ... (AUTODEMO_SCENE=vials)
