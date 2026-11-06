@@ -172,7 +172,7 @@ class MockPlannerModel:
                 streak = 0 if r.get("success") else streak + 1
         report = self._report(hist, scene)
         if not todo:
-            return self._final("Every tube stands in a dish: nothing left to place.\n" + report)
+            return self._final("Every tube lies on a dish: nothing left to place.\n" + report)
         if not free:
             return self._final(f"Stopping: no free dish left ({', '.join(todo)} still to place).\n" + report)
         if streak >= MAX_PICK_FAILS or "pick_vial_place_in_dish" not in known:

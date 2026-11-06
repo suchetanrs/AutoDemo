@@ -5,9 +5,9 @@
                                (execution/table_clean_loop.Loop.run with order [object]); no sim ground truth.
   describe_scene               perception only: objects, poses, sizes, confidences, on_top_of relations.
   go_home                      action: right arm to the home pose (MoveIt), gripper closed.
-  pick_vial_place_in_dish      (task D) action: left arm picks a tube from the rack, hands it to the right arm, the
-                               right arm stands it upright in a free dish (execution/vial_task.VialTask.run), verified
-                               by a fresh capture. describe_scene in the vial scene (ctx.scene "vials") reports tubes,
+  pick_vial_place_in_dish      (task D / V2) action: left arm picks a tube from the rack by the cap, hands it to the
+                               right arm (perpendicular grasp of the body's lower half), the right arm lays it flat on a
+                               free dish (execution/vial_task.VialTask.run), verified by a fresh capture. describe_scene in the vial scene (ctx.scene "vials") reports tubes,
                                rack slots and dishes.
 """
 from __future__ import annotations
@@ -171,8 +171,8 @@ def pick_vial(ctx, vial="next", dish="next", max_attempts=2):
     res = dict(success=ok, failure_code=code, vial=vial, dish=s.get("dish"), attempts=s["attempts"],
                retries=max(0, s["attempts"] - 1), outcome=outc,
                postcondition=dict(checked=s["verified"] is not None, holds=bool(s["verified"])),
-               message=(f"tube standing in {s['dish']} (verified by a fresh capture)" if ok else
-                        f"{outc}" + (" (not seen in the dish afterwards)" if outc == "released in the dish" else "")),
+               message=(f"tube lying flat on {s['dish']} (verified by a fresh capture)" if ok else
+                        f"{outc}" + (" (not seen lying on the dish afterwards)" if outc == "released in the dish" else "")),
                scene_after=s.get("final"), trace_dir=d, timings=dict(wall_s=s["wall_s"]))
     with open(os.path.join(d, "skill_result.json"), "w") as f:
         json.dump(res, f, indent=1)
@@ -182,9 +182,10 @@ def pick_vial(ctx, vial="next", dish="next", max_attempts=2):
 
 register(Skill(
     name="pick_vial_place_in_dish",
-    description=("Take one tube (50 mL, blue cap) out of the yellow rack with the LEFT arm, hand it over to the RIGHT arm "
-                 "in front of the robot, and stand it upright in a free paper dish on the black tray (one tube per dish); "
-                 "both arms return home and a fresh capture checks that the tube is in that dish. vial: a tube name or "
+    description=("Take one tube (50 mL, blue cap) out of the yellow rack by its cap with the LEFT arm, hand it over to the "
+                 "RIGHT arm in front of the robot (the right hand grasps the lower half of the body across the tube), and "
+                 "lay it flat on a free paper dish on the black tray (one tube per dish, centred, along the dish diagonal); "
+                 "both arms return home and a fresh capture checks that the tube lies on that dish. vial: a tube name or "
                  "rack slot from describe_scene, or 'next'; dish: a dish name or 'next' (the first free dish the arms can "
                  "reach). Takes ~3-5 minutes in simulation."),
     fn=lambda ctx, vial="next", dish="next", max_attempts=2: pick_vial(ctx, vial, dish, max_attempts),
@@ -197,8 +198,11 @@ register(Skill(
                             "outcome": {"type": "string"}, "postcondition": {"type": "object"},
                             "scene_after": {"type": ["object", "null"]}, "trace_dir": {"type": "string"}},
                            ("attempts", "postcondition")),
-    preconditions=["the tube is in the rack (or on the table), visible", "a dish is free", "both arms are free, at home"],
-    postconditions=["the tube stands in the dish", "both arms home, grippers closed"],
+    preconditions=["the tube is in the rack (or on the table), visible", "a dish is free (no tube on it)",
+                   "both arms are free, at home"],
+    postconditions=["the tube lies flat on the dish (axis tilt from horizontal < 20 deg, perceived from the cap height "
+                    "over the dish floor)", "the tube's centre is inside the dish's inner floor", "one tube per dish",
+                    "both arms home, grippers closed"],
     failure_codes=["not_detected", "no_free_dish", "no_motion_plan", "grasp_failed", "object_dropped",
                    "handover_failed", "drop_failed", "perception_error", "execution_error"]))
 
