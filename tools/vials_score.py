@@ -72,7 +72,8 @@ def main():
         time.sleep(0.05)
         if gt.t() - t_last >= 0.5:
             t_last = gt.t()
-            track.append([round(t_last, 2)] + [round(float(v), 4) for n in names for v in gt.pose(n)[:3, 3]])
+            track.append([round(t_last, 2)] + [round(float(v), 4) for n in names for v in list(gt.pose(n)[:3, 3])
+                                               + [math.degrees(math.acos(max(-1.0, min(1.0, gt.pose(n)[2, 2]))))]])
     checks = [check("episode finished (LOOP_END)", gt.loop_end is not None, (gt.loop_end or "timeout")[:300], "LOOP_END")]
     hist, t_settle0 = [], gt.t()
     while True:
@@ -114,7 +115,7 @@ def main():
     with open(result, "w") as f:
         json.dump(dict(checks=checks, final=final, sim_time_s=round(gt.t(), 1), layout=static["layout"],
                        initial={n: T[:3, 3].round(4).tolist() for n, T in T0.items()},
-                       gt_track=dict(columns=["t"] + [f"{n}_{c}" for n in names for c in "xyz"], rows=track)), f, indent=1)
+                       gt_track=dict(columns=["t"] + [f"{n}_{c}" for n in names for c in ("x", "y", "z", "tilt_deg")], rows=track)), f, indent=1)
     done = f"DONE {'SUCCESS' if ok else 'FAILED'}: " + "; ".join(f"{n} in {v['dish']} tilt {v['tilt_deg']}" for n, v in final.items())
     for _ in range(3):
         gt.say(done)

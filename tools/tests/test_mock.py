@@ -71,6 +71,8 @@ class FakeVials:
         if name == "describe_scene":
             return dict(self.describe(), skill=name)
         v = inp["vial"]
+        if v == "next":
+            v = next(t for t, w in self.where.items() if w.startswith("rack"))
         out = self.script.get(v, ["ok"]).pop(0) if self.script.get(v) else "ok"
         if out == "ok" and self.free:
             self.where[v] = self.free.pop(0)
@@ -128,7 +130,7 @@ def main():
               + ("" if ok else f"\n      want {' '.join(want_seq)} left {list(want_left)}\n      final: {s['final_text']}"))
     vcase("vials: 3 tubes, 3 dishes", FakeVials(["rack_far_left", "rack_near_left", "rack_far_right"]),
           ["D", "V", "D", "V", "D", "V", "D"])
-    vcase("vials: one failure then success, one tube given up",
+    vcase("vials: one failure then success; two failures in a row stop the planner",
           FakeVials(["rack_far_left", "rack_near_left"], script={"vial_rack_far_left": ["grasp_failed"],
                                                                  "vial_rack_near_left": ["no_motion_plan"] * 2}),
           ["D", "V", "D", "V", "D", "V", "D", "V", "D"], want_left=["vial_rack_near_left"])

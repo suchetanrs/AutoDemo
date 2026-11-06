@@ -41,12 +41,14 @@ from planning.piperx_moveit.api import PiperXMoveIt, pose7
 
 HOLD_MIN = {"cap": 0.02, "body": 0.015}     # jaw opening [m] above which the tube is between the fingers
 OPEN_W = 0.055                              # right approach / release opening (body 29 mm; real gripper max ~70 mm)
+RELEASE_CAP = 0.040                         # left lets go of the cap at the handover (2.5 mm a side: the right hand is near)
 OPEN_CAP = 0.045                            # left approach to a cap (35 mm): fingers clear the neighbour caps at 55 mm
 CLOSE_SPEED = 0.02                          # slow close (task C: step closes push / tunnel light objects)
 PLAN_BUDGET_S = float(os.environ.get("VIAL_PLAN_BUDGET_S", 180))
 HANDOVER_S = 60.0           # handover + place search per cap grasp
 SEARCH_PLAN_S = 2.0
 DIRECT = os.environ.get("VIAL_DIRECT", "") == "1"
+PROBE = os.environ.get("VIAL_PROBE_CAPTURE", "") == "1"     # diagnosis: capture after the handover / before + after the release
 TABLE = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}
 NO_PLAN = "no motion plan"
 IK_S = float(os.environ.get("VIAL_IK_S", 0.15))   # pick_ik timeout of the key candidate IKs (kinematics.yaml: 0.05 s)
@@ -76,7 +78,8 @@ class VialGeometry:
     PRE = 0.06              # pre-grasp / retreat along the approach [m]
     LIFT = 0.11             # out of the 75 mm deep hole
     PLACE_ABOVE = 0.08      # pre-place height of the tube above its final pose
-    PLACE_CLEAR = float(os.environ.get("VIAL_PLACE_CLEAR", 0.015))   # release 1.5 cm above the dish floor (TCP higher: reach)
+    PLACE_CLEAR = (0.004, 0.008, 0.015)  # release heights of the tube bottom over the dish floor, best first (1.5 cm drop: one
+                                  # tube toppled; lower: the right TCP is out of reach more often)
     LEFT_PITCH = (45, 30, 60, 15, 75)
     # right-hand body grasps (height from the tube bottom, pitch), best first: low enough to stay >= 1-2 cm under the
     # left fingers on the cap, high enough over the dish rim; in the dish the right TCP is then only 6-9 cm above the
@@ -105,6 +108,16 @@ class VialGeometry:
         app = np.array([math.cos(p) * math.cos(h), math.cos(p) * math.sin(h), -math.sin(p)])
         R = pp.approach_R(app, np.array([-math.sin(h), math.cos(h), 0.0]))
         return pp.pose_matrix((T_vial @ np.array([0, 0, z, 1.0]))[:3], R)
+
+    @classmethod
+    def retreats(cls, T):
+        """Retreat end poses after letting go, best first: back along the approach 6 / 3 cm, straight up 5 / 3 cm."""
+        out = [cls.back(T, cls.PRE), cls.back(T, 0.03)]
+        for dz in (0.05, 0.03):
+            T2 = T.copy()
+            T2[2, 3] += dz
+            out.append(T2)
+        return out
 
     @staticmethod
     def back(T, d):
@@ -277,7 +290,7 @@ class VialTask:
         self.plan_state(**{other: pk.HOME})
         ok = False
         for d in dishes:
-            xyz = (np.array(d["T_obj"]) @ np.array([0, 0, g.dish_floor + g.PLACE_CLEAR, 1.0]))[:3]
+            xyz = (np.array(d["T_obj"]) @ np.array([0, 0, g.dish_floor + max(g.PLACE_CLEAR), 1.0]))[:3]
             for _, _, T_g in g.turned(np.eye(4), np.linalg.inv(T_tcp_v), xyz, arm):
                 T_pre = T_g.copy()
                 T_pre[2, 3] += g.PLACE_ABOVE
@@ -360,13 +373,13 @@ class VialTask:
                         T_tcpR_v = np.linalg.inv(T_of(rig.fk("right", q_rg))) @ T_vh
                         rig.attach(vial, "right", meshes=self.held_meshes(T_tcpR_v))
                         rig.allow(vial, hL + hR)
-                        rig.set_jaws("left", OPEN_CAP)
+                        rig.set_jaws("left", RELEASE_CAP)
                         T_l = T_of(rig.fk("left", q_l))
-                        ret = rig.plan("left", pose7(g.back(T_l, g.PRE)), planner="lin", kind="retreat", start="scene")
-                        if ret[0] is None:
-                            T_up = T_l.copy()
-                            T_up[2, 3] += 0.05
-                            ret = rig.plan("left", pose7(T_up), planner="lin", kind="retreat", start="scene")
+                        ret = (None, None)
+                        for T_r in g.retreats(T_l):
+                            ret = rig.plan("left", pose7(T_r), planner="lin", kind="retreat", start="scene")
+                            if ret[0] is not None:
+                                break
                         rig.allow(vial, hL, False)
                         if ret[0] is None:
                             fail("left LIN retreat")
@@ -403,9 +416,9 @@ class VialTask:
         T_vt = np.linalg.inv(T_tcp_v)
         q0 = rig.scene_q(arm)
         why = []
-        for d in dishes:
+        for d, clear in itertools.product(dishes, g.PLACE_CLEAR):
             T_d = np.array(d["T_obj"])
-            xyz = (T_d @ np.array([0, 0, g.dish_floor + g.PLACE_CLEAR, 1.0]))[:3]
+            xyz = (T_d @ np.array([0, 0, g.dish_floor + clear, 1.0]))[:3]
             for turn, T_vp, T_g in g.turned(np.eye(4), T_vt, xyz, arm):
                 if time.time() > t_end:
                     raise NoPlan("place: budget; " + "; ".join(why[-4:]))
@@ -501,6 +514,10 @@ class VialTask:
                           duration_s=round(float(traj.duration), 2), exec_wall_s=r["exec_wall_s"],
                           final_err=round(float(r["final_joint_err"]), 4)))
 
+    def probe(self, rec, tag):
+        if PROBE:
+            self.camera.capture(os.path.join(self.out, f"cap{rec['iter']}_{tag}"))
+
     def go_home(self, moves):
         """Both arms home (MoveIt both_arms OMPL from the robot's state), grippers closed."""
         for a in ("left", "right"):
@@ -549,9 +566,10 @@ class VialTask:
                 self.say(f"right jaws closed to {jaws['right_closed'] * 1000:.1f} mm: handover grasp missed")
                 self.go_home(moves)
                 return "handover failed (right jaws empty)"
-            jaws["left_released"] = round(self.grip("left", OPEN_W, settle=0.5), 4)
+            jaws["left_released"] = round(self.grip("left", RELEASE_CAP, settle=0.5), 4)
             self.run_traj("left_retreat", *hand["retreat"], moves)
             self.run_traj("left_home", *hand["left_home"], moves)
+            self.probe(rec, "after_handover")
             self.grip("left", 0.0)
             jaws["right_after_handover"] = round(self.jaw("right"), 4)
             if jaws["right_after_handover"] < HOLD_MIN["body"]:
@@ -563,7 +581,10 @@ class VialTask:
             self.go_home(moves)
             return "dropped during carry"
         self.run_traj(f"{arm}_down", *place["down"], moves)
-        self.grip(arm, OPEN_W, speed=CLOSE_SPEED, settle=0.5)
+        self.robot.sleep(0.5)                       # let the hand settle before letting go
+        self.probe(rec, "before_release")
+        self.grip(arm, OPEN_W, speed=CLOSE_SPEED, settle=1.0)
+        self.probe(rec, "after_release")
         self.run_traj(f"{arm}_retreat", *place["retreat"], moves)
         self.run_traj(f"{arm}_home", *place["home"], moves)
         self.grip(arm, 0.0)
@@ -572,7 +593,7 @@ class VialTask:
     # ------------------------------------------------------------ one tube
     @staticmethod
     def choose(r, vial_sel, dish_sel, left_base, right_base):
-        """-> (vial dict | None, [dish dicts to try, best first], reason)."""
+        """-> ([tube dicts to try, best first], [dish dicts to try, best first], reason)."""
         in_rack = sorted((v for v in r["vials"] if v["location"] != "dish"),
                          key=lambda v: np.hypot(*(np.array([v["pose"]["x"], v["pose"]["y"]]) - left_base)))
         if vial_sel not in ("next", "", None):
@@ -582,10 +603,10 @@ class VialTask:
         if dish_sel not in ("next", "", None):
             free = [d for d in free if d["name"] == dish_sel]
         if not in_rack:
-            return None, free, "no tube outside the dishes" if vial_sel in ("next", "", None) else f"no tube {vial_sel!r}"
+            return [], free, "no tube outside the dishes" if vial_sel in ("next", "", None) else f"no tube {vial_sel!r}"
         if not free:
-            return in_rack[0], [], "no free dish" if dish_sel in ("next", "", None) else f"dish {dish_sel!r} not free"
-        return in_rack[0], free, ""
+            return in_rack, [], "no free dish" if dish_sel in ("next", "", None) else f"dish {dish_sel!r} not free"
+        return in_rack, free, ""
 
     def run(self, vial_sel="next", dish_sel="next", max_attempts=2, out=None, plan_only=False):
         """Pick one tube (selector: name / slot / "next") and place it upright in a free dish (name / "next"); verify
@@ -610,22 +631,28 @@ class VialTask:
                 break
             rec.update(info)
             first, last = first or r, r
-            vial, dishes, why = self.choose(r, vial_sel, dish_sel, self.g.base["left"], self.g.base["right"])
+            tubes, dishes, why = self.choose(r, vial_sel, dish_sel, self.g.base["left"], self.g.base["right"])
             rec["estimates"] = dict(vials=[(v["name"], v["pose"]) for v in r["vials"]],
                                     dishes=[(d["name"], d["pose"], d["occupied"]) for d in r["dishes"]],
                                     rack=r["rack"].get("pose"), tray=r["tray"].get("pose"))
-            if vial is None or not dishes:
+            if not tubes or not dishes:
                 outcome = why
                 break
-            rec["vial"], rec["dish_candidates"] = vial["name"], [d["name"] for d in dishes]
-            self.set_scene(r)
-            try:
-                p = self.plan_all(vial["name"], np.array(vial["T_obj"]), dishes)
-            except NoPlan as e:
-                rec["plan"] = dict(ok=False, error=str(e)[:600])
-                self.say(f"{NO_PLAN}: {str(e)[:300]}")
+            rec["dish_candidates"] = [d["name"] for d in dishes]
+            p, errs = None, []
+            for vial in tubes:                    # "next": the first tube (nearest the left arm first) that plans
+                self.set_scene(r)
+                try:
+                    p = self.plan_all(vial["name"], np.array(vial["T_obj"]), dishes)
+                    break
+                except NoPlan as e:
+                    errs.append(f"{vial['name']}: {e}")
+                    self.say(f"{NO_PLAN} for {vial['name']}: {str(e)[:300]}")
+            if p is None:
+                rec["plan"] = dict(ok=False, error="; ".join(errs)[:800])
                 outcome = NO_PLAN
                 break
+            rec["vial"] = vial["name"]
             target = p["place"]["dish"]
             rec["plan"] = dict(ok=True, plan_s=p["plan_s"], cap_grasp=p["pick"]["label"], dish=target,
                                mode="handover" if p["handover"] else "direct (left arm)",

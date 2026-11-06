@@ -18,10 +18,9 @@ Policy (the rules of the system prompt, made explicit):
        name                                   deterministic tie-break.
   6. Nothing pickable but candidates remain (everything blocked by given-up objects) -> final report.
   describe_scene failing (perception_error / bin_not_detected) is retried twice, then the planner stops.
-Vial scene (task D: the describe_scene result has "vials_to_place"): place each tube outside the dishes with
-pick_vial_place_in_dish {"vial": <its name>, "dish": "next"} (first in the order describe_scene lists them), one call
-at a time, describe_scene after each; a tube whose call failed twice is given up (by its rack slot, names change once
-it is in a dish); stop when no tube is left to place, no dish is free, or only given-up tubes remain.
+Vial scene (task D: the describe_scene result has "vials_to_place"): pick_vial_place_in_dish {"vial": "next",
+"dish": "next"} (the skill tries the tubes and dishes in reach order until one plans), one call at a time,
+describe_scene after each; stop when no tube is left to place, no dish is free, or after two failed calls in a row.
 """
 from __future__ import annotations
 
@@ -167,23 +166,21 @@ class MockPlannerModel:
 
     def _vials(self, hist, scene, known):
         todo, free = scene.get("vials_to_place") or [], scene.get("free_dishes") or []
-        fails = {}
-        for name, inp, r in hist:
-            if name == "pick_vial_place_in_dish" and not r.get("success"):
-                fails[inp.get("vial")] = fails.get(inp.get("vial"), 0) + 1
-        cands = [v for v in todo if fails.get(v, 0) < MAX_PICK_FAILS]
+        streak = 0                      # failed pick calls in a row
+        for name, _, r in hist:
+            if name == "pick_vial_place_in_dish":
+                streak = 0 if r.get("success") else streak + 1
         report = self._report(hist, scene)
         if not todo:
             return self._final("Every tube stands in a dish: nothing left to place.\n" + report)
         if not free:
             return self._final(f"Stopping: no free dish left ({', '.join(todo)} still to place).\n" + report)
-        if not cands or "pick_vial_place_in_dish" not in known:
-            return self._final(f"Stopping: gave up on {', '.join(todo)} (two failed calls each).\n" + report)
-        v = cands[0]
-        why = f"Tubes to place: {', '.join(todo)}; free dishes: {', '.join(free)}. Next: {v} into the next free dish"
-        if fails.get(v):
-            why += f" (retry after {fails[v]} failed call)"
-        return self._tool(why + ".", "pick_vial_place_in_dish", {"vial": v, "dish": "next"})
+        if streak >= MAX_PICK_FAILS or "pick_vial_place_in_dish" not in known:
+            return self._final(f"Stopping: gave up ({streak} failed calls in a row; {', '.join(todo)} still to place).\n"
+                               + report)
+        why = (f"Tubes to place: {', '.join(todo)}; free dishes: {', '.join(free)}. Next: the next reachable tube into "
+               "the next free dish" + (f" (retry after {streak} failed call)" if streak else ""))
+        return self._tool(why + ".", "pick_vial_place_in_dish", {"vial": "next", "dish": "next"})
 
     @staticmethod
     def _report(hist, scene):
