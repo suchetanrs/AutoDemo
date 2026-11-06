@@ -1,0 +1,91 @@
+{
+ "name": "tray",
+ "generator": "simulation/assets/gen_table_assets.py",
+ "frame": "origin at the centre of the bottom face, z up, metres",
+ "mass": 0.5,
+ "density_effective": 527.69,
+ "com": [
+  0.0,
+  -0.0,
+  0.003696
+ ],
+ "inertia": {
+  "ixx": 0.0097206,
+  "iyy": 0.00818259,
+  "izz": 0.0178903,
+  "ixy": 0.0,
+  "ixz": 0.0,
+  "iyz": 0.0
+ },
+ "bbox_min": [
+  -0.2,
+  -0.22,
+  0.0
+ ],
+ "bbox_max": [
+  0.2,
+  0.22,
+  0.015
+ ],
+ "colour_rgb": [
+  0.07,
+  0.07,
+  0.08
+ ],
+ "visual": "tray.obj",
+ "visual_watertight": false,
+ "collision": [
+  "collision/tray_c00.obj",
+  "collision/tray_c01.obj",
+  "collision/tray_c02.obj",
+  "collision/tray_c03.obj",
+  "collision/tray_c04.obj",
+  "collision/tray_c05.obj",
+  "collision/tray_c06.obj",
+  "collision/tray_c07.obj",
+  "collision/tray_c08.obj",
+  "collision/tray_c09.obj",
+  "collision/tray_c10.obj",
+  "collision/tray_c11.obj",
+  "collision/tray_c12.obj",
+  "collision/tray_c13.obj",
+  "collision/tray_c14.obj",
+  "collision/tray_c15.obj",
+  "collision/tray_c16.obj",
+  "collision/tray_c17.obj",
+  "collision/tray_c18.obj",
+  "collision/tray_c19.obj",
+  "collision/tray_c20.obj",
+  "collision/tray_c21.obj",
+  "collision/tray_c22.obj",
+  "collision/tray_c23.obj",
+  "collision/tray_c24.obj",
+  "collision/tray_c25.obj",
+  "collision/tray_c26.obj",
+  "collision/tray_c27.obj",
+  "collision/tray_c28.obj",
+  "collision/tray_c29.obj",
+  "collision/tray_c30.obj",
+  "collision/tray_c31.obj",
+  "collision/tray_c32.obj",
+  "collision/tray_c33.obj",
+  "collision/tray_c34.obj",
+  "collision/tray_c35.obj",
+  "collision/tray_c36.obj",
+  "collision/tray_c37.obj",
+  "collision/tray_c38.obj",
+  "collision/tray_c39.obj",
+  "collision/tray_c40.obj",
+  "collision/tray_c41.obj",
+  "collision/tray_c42.obj"
+ ],
+ "size": [
+  0.4,
+  0.44,
+  0.015
+ ],
+ "floor": 0.004,
+ "wall": 0.006,
+ "corner_radius": 0.04,
+ "material": "black plastic"
+}

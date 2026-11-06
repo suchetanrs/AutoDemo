@@ -1,0 +1,86 @@
+{
+ "name": "dish",
+ "generator": "simulation/assets/gen_table_assets.py",
+ "frame": "origin at the centre of the bottom face, z up, metres",
+ "mass": 0.01,
+ "density_effective": 124.92,
+ "com": [
+  0.0,
+  -0.0,
+  0.005998
+ ],
+ "inertia": {
+  "ixx": 2.24057e-05,
+  "iyy": 2.24057e-05,
+  "izz": 4.41797e-05,
+  "ixy": 0.0,
+  "ixz": 0.0,
+  "iyz": 0.0
+ },
+ "bbox_min": [
+  -0.0725,
+  -0.0725,
+  0.0
+ ],
+ "bbox_max": [
+  0.0725,
+  0.0725,
+  0.018
+ ],
+ "colour_rgb": [
+  0.88,
+  0.84,
+  0.72
+ ],
+ "visual": "dish.obj",
+ "visual_watertight": true,
+ "collision": [
+  "collision/dish_c00.obj",
+  "collision/dish_c01.obj",
+  "collision/dish_c02.obj",
+  "collision/dish_c03.obj",
+  "collision/dish_c04.obj",
+  "collision/dish_c05.obj",
+  "collision/dish_c06.obj",
+  "collision/dish_c07.obj",
+  "collision/dish_c08.obj",
+  "collision/dish_c09.obj",
+  "collision/dish_c10.obj",
+  "collision/dish_c11.obj",
+  "collision/dish_c12.obj",
+  "collision/dish_c13.obj",
+  "collision/dish_c14.obj",
+  "collision/dish_c15.obj",
+  "collision/dish_c16.obj",
+  "collision/dish_c17.obj",
+  "collision/dish_c18.obj",
+  "collision/dish_c19.obj",
+  "collision/dish_c20.obj",
+  "collision/dish_c21.obj",
+  "collision/dish_c22.obj",
+  "collision/dish_c23.obj",
+  "collision/dish_c24.obj",
+  "collision/dish_c25.obj",
+  "collision/dish_c26.obj",
+  "collision/dish_c27.obj",
+  "collision/dish_c28.obj",
+  "collision/dish_c29.obj",
+  "collision/dish_c30.obj",
+  "collision/dish_c31.obj",
+  "collision/dish_c32.obj"
+ ],
+ "size": [
+  0.145,
+  0.145,
+  0.018
+ ],
+ "floor": 0.002,
+ "wall": 0.0025,
+ "flare": 0.008,
+ "inner_floor": [
+  0.12399999999999999,
+  0.12399999999999999
+ ],
+ "corner_radius": 0.02,
+ "material": "moulded paper"
+}

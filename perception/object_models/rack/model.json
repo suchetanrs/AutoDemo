@@ -1,0 +1,131 @@
+{
+ "name": "rack",
+ "generator": "simulation/assets/gen_table_assets.py",
+ "frame": "origin at the centre of the bottom face, z up, metres",
+ "mass": 0.08,
+ "density_effective": 111.43,
+ "com": [
+  0.0,
+  0.0,
+  0.039129
+ ],
+ "inertia": {
+  "ixx": 0.000130073,
+  "iyy": 0.000130073,
+  "izz": 0.000171684,
+  "ixy": 0.0,
+  "ixz": 0.0,
+  "iyz": 0.0
+ },
+ "bbox_min": [
+  -0.055,
+  -0.055,
+  0.0
+ ],
+ "bbox_max": [
+  0.055,
+  0.055,
+  0.08
+ ],
+ "colour_rgb": [
+  0.98,
+  0.84,
+  0.12
+ ],
+ "visual": "rack.obj",
+ "visual_watertight": false,
+ "collision": [
+  "collision/rack_c00.obj",
+  "collision/rack_c01.obj",
+  "collision/rack_c02.obj",
+  "collision/rack_c03.obj",
+  "collision/rack_c04.obj",
+  "collision/rack_c05.obj",
+  "collision/rack_c06.obj",
+  "collision/rack_c07.obj",
+  "collision/rack_c08.obj",
+  "collision/rack_c09.obj",
+  "collision/rack_c10.obj",
+  "collision/rack_c11.obj",
+  "collision/rack_c12.obj",
+  "collision/rack_c13.obj",
+  "collision/rack_c14.obj",
+  "collision/rack_c15.obj",
+  "collision/rack_c16.obj",
+  "collision/rack_c17.obj",
+  "collision/rack_c18.obj",
+  "collision/rack_c19.obj",
+  "collision/rack_c20.obj",
+  "collision/rack_c21.obj",
+  "collision/rack_c22.obj",
+  "collision/rack_c23.obj",
+  "collision/rack_c24.obj",
+  "collision/rack_c25.obj",
+  "collision/rack_c26.obj",
+  "collision/rack_c27.obj",
+  "collision/rack_c28.obj",
+  "collision/rack_c29.obj",
+  "collision/rack_c30.obj",
+  "collision/rack_c31.obj",
+  "collision/rack_c32.obj",
+  "collision/rack_c33.obj",
+  "collision/rack_c34.obj",
+  "collision/rack_c35.obj",
+  "collision/rack_c36.obj",
+  "collision/rack_c37.obj",
+  "collision/rack_c38.obj",
+  "collision/rack_c39.obj",
+  "collision/rack_c40.obj",
+  "collision/rack_c41.obj",
+  "collision/rack_c42.obj",
+  "collision/rack_c43.obj",
+  "collision/rack_c44.obj",
+  "collision/rack_c45.obj",
+  "collision/rack_c46.obj",
+  "collision/rack_c47.obj",
+  "collision/rack_c48.obj",
+  "collision/rack_c49.obj",
+  "collision/rack_c50.obj",
+  "collision/rack_c51.obj",
+  "collision/rack_c52.obj",
+  "collision/rack_c53.obj",
+  "collision/rack_c54.obj",
+  "collision/rack_c55.obj",
+  "collision/rack_c56.obj",
+  "collision/rack_c57.obj",
+  "collision/rack_c58.obj",
+  "collision/rack_c59.obj",
+  "collision/rack_c60.obj",
+  "collision/rack_c61.obj",
+  "collision/rack_c62.obj",
+  "collision/rack_c63.obj",
+  "collision/rack_c64.obj"
+ ],
+ "size": [
+  0.11,
+  0.11,
+  0.08
+ ],
+ "holes": [
+  [
+   0.0275,
+   0.0275
+  ],
+  [
+   0.0275,
+   -0.0275
+  ],
+  [
+   -0.0275,
+   0.0275
+  ],
+  [
+   -0.0275,
+   -0.0275
+  ]
+ ],
+ "hole_radius": 0.0165,
+ "hole_floor": 0.005,
+ "pitch": 0.055,
+ "material": "yellow foam"
+}

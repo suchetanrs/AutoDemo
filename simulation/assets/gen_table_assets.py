@@ -6,7 +6,12 @@
   bin    dark navy open tub, 57 x 40 cm at the lip, opening 55 x 35.4 cm, 31.3 cm to the rim
   cup    red plastic (party) cup, 8.6 cm across the rim, 9.5 cm tall (task S: the red cup in
          screenshot 2026-11-02 22-24-46; may stand on the plate)
+  vial   50 mL Falcon-style tube (task D): clear body 29 mm x 102 mm, dark-blue screw cap 35 mm x 13 mm
+  rack   yellow foam 2x2 tube rack, 110 x 110 x 80 mm, 33 mm holes at 55 mm pitch, 5 mm floor (static)
+  dish   square beige paper dish, 145 x 145 x 18 mm (static)
+  tray   black tray, 400 x 440 x 15 mm, 4 mm floor (static)
 
+Vial-task sizes: the 2026-11-05 rig captures (tools/fixtures/real/vials_cap1, cap4; VIALS_FEASIBILITY.md).
 Plate, bowl and bin dimensions: real_rig/description/measured.yaml (depth fits of the real objects,
 2026-11-03/04); the cup's are estimates from the 2026-11-02 screenshots. Masses are typical for
 such items (see MASS). Writes, per object, to perception/object_models/<name>/:
@@ -21,7 +26,7 @@ such items (see MASS). Writes, per object, to perception/object_models/<name>/:
 These are the "known object models" for later tasks (they would exist for the real
 objects too). Deterministic: re-running gives byte-identical files.
 
-  gen_table_assets.py [--out perception/object_models]
+  gen_table_assets.py [--out perception/object_models] [--objects plate,bowl,...]
 """
 import argparse
 import json
@@ -41,9 +46,13 @@ MEASURED = yaml.safe_load((ROOT / "real_rig" / "description" / "measured.yaml").
 # Cup: 120 g, a heavy reusable tumbler rather than a 10-15 g party cup: light objects get very soft
 # contacts in the MuJoCo plugin and at 40 g / 3 mm wall a closing finger sank into the wall and hooked
 # the cup (task S dev run 1; BRIEF T4).
-MASS = {"plate": 0.07, "bowl": 0.13, "bin": 1.4, "cup": 0.12}
+# Vial: 60 g = a 50 mL tube holding ~45 mL of water (an empty 13 g tube gets very soft contacts, see the cup).
+# Rack, dish and tray are static in the sim (masses only for model.json).
+MASS = {"plate": 0.07, "bowl": 0.13, "bin": 1.4, "cup": 0.12, "vial": 0.06, "rack": 0.08, "dish": 0.01, "tray": 0.5}
 COLOUR = {"plate": (0.80, 0.77, 0.66), "bowl": (0.98, 0.16, 0.56), "bin": (0.06, 0.09, 0.30),
-          "cup": (0.78, 0.07, 0.09)}
+          "cup": (0.78, 0.07, 0.09), "vial": (0.85, 0.88, 0.90), "rack": (0.98, 0.84, 0.12),
+          "dish": (0.88, 0.84, 0.72), "tray": (0.07, 0.07, 0.08)}
+VIAL_CAP = (0.04, 0.10, 0.62)
 
 
 def rounded_rect(hx, hy, r, n_corner=5, n_side=(0, 0)):
@@ -255,6 +264,79 @@ def make_bin():
     return visual, pieces, meta
 
 
+def make_vial():
+    """50 mL Falcon-style tube standing on its base. The real tubes (cap4 wrist view) have a conical bottom and
+    cannot stand on a flat dish; the sim tube has the self-standing (skirted) form of the same size, so the
+    user's upright placement is physically possible (PROGRESS task D). Collision: the body in 6 height bands and the
+    cap in 2 (MuJoCo: one contact per convex pair; a pad needs several pieces under it, BRIEF T4)."""
+    r_body, r_cap, L_body, L = 0.0145, 0.0175, 0.102, 0.115
+    n = 16
+    bands = (0.0, 0.02, 0.04, 0.055, 0.07, 0.085, L_body)
+    pieces = [prism(circle(r_body, n), z0, z1) for z0, z1 in zip(bands[:-1], bands[1:])]
+    pieces += [prism(circle(r_cap, n), L_body, 0.1085), prism(circle(r_cap, n), 0.1085, L)]
+    body = prism(circle(r_body, 32), 0.0, L_body)
+    cap = prism(circle(r_cap, 32), L_body, L)
+    visual = trimesh.util.concatenate([body, cap])
+    meta = dict(size=[2 * r_cap, 2 * r_cap, L], body_radius=r_body, body_length=L_body, cap_radius=r_cap,
+                cap_height=L - L_body, length=L, material="clear polypropylene body, dark-blue HDPE cap",
+                visuals=[dict(mesh="vial_body.obj", colour_rgb=list(COLOUR["vial"]), transparency=0.6),
+                         dict(mesh="vial_cap.obj", colour_rgb=list(VIAL_CAP))])
+    return visual, pieces, meta, {"vial_body.obj": body, "vial_cap.obj": cap}
+
+
+def make_rack():
+    """2x2 foam rack: a 5 mm floor slab + 4 cells (55 x 55 mm square around a 33 mm round hole), each cell lofted from
+    its square outline to the hole circle (16 rays, corners included) and cut into 16 convex segments."""
+    S, H, pitch, r, floor = 0.11, 0.08, 0.055, 0.0165, 0.005
+    n = 16
+    a = np.arange(n) * 2 * math.pi / n
+    holes = [(sx * pitch / 2, sy * pitch / 2) for sx in (1, -1) for sy in (1, -1)]
+    pieces = [box_between((-S / 2, -S / 2, 0.0), (S / 2, S / 2, floor))]
+    cells = []
+    for hx, hy in holes:
+        d = (pitch / 2) / np.maximum(np.abs(np.cos(a)), np.abs(np.sin(a)))
+        sq = np.column_stack([hx + d * np.cos(a), hy + d * np.sin(a)])
+        ci = np.column_stack([hx + r * np.cos(a), hy + r * np.sin(a)])
+        loops = [loop3(sq, floor), loop3(sq, H), loop3(ci, H), loop3(ci, floor)]
+        pieces += segment_pieces(loops)
+        cells.append(loft(loops, closed=True))
+    visual = trimesh.util.concatenate([pieces[0]] + cells)
+    meta = dict(size=[S, S, H], holes=[[round(x, 4), round(y, 4)] for x, y in holes], hole_radius=r, hole_floor=floor,
+                pitch=pitch, material="yellow foam")
+    return visual, pieces, meta
+
+
+def make_dish():
+    """Square paper dish: rounded square, walls flaring out, 2 mm floor."""
+    S, H, t, tf, flare, rc = 0.145, 0.018, 0.0025, 0.002, 0.008, 0.02
+    nc = 4
+    ns = (int((S - 2 * rc) / 0.025), int((S - 2 * rc) / 0.025))
+    ob = offset_rr(S / 2 - flare, S / 2 - flare, rc, 0, nc, ns)
+    ot = offset_rr(S / 2, S / 2, rc, 0, nc, ns)
+    it = offset_rr(S / 2 - t, S / 2 - t, rc, -t, nc, ns)
+    ib = offset_rr(S / 2 - flare - t, S / 2 - flare - t, rc, -t, nc, ns)
+    loops = [loop3(ob, 0.0), loop3(ot, H), loop3(it, H), loop3(ib, tf)]
+    pieces = [prism(ob, 0.0, tf)] + segment_pieces(loops)
+    visual = trimesh.util.concatenate([loft(loops, closed=True), pieces[0]])
+    meta = dict(size=[S, S, H], floor=tf, wall=t, flare=flare, inner_floor=[S - 2 * (flare + t)] * 2,
+                corner_radius=rc, material="moulded paper")
+    return visual, pieces, meta
+
+
+def make_tray():
+    """Black serving tray: 4 mm floor and a 15 mm rim."""
+    L, W, H, t, tf, rc = 0.40, 0.44, 0.015, 0.006, 0.004, 0.04
+    nc = 5
+    ns = (int((L - 2 * rc) / 0.06), int((W - 2 * rc) / 0.06))
+    o = offset_rr(L / 2, W / 2, rc, 0, nc, ns)
+    i = offset_rr(L / 2 - t, W / 2 - t, rc, -t, nc, ns)
+    loops = [loop3(o, 0.0), loop3(o, H), loop3(i, H), loop3(i, tf)]
+    pieces = [prism(o, 0.0, tf)] + segment_pieces(loops)
+    visual = trimesh.util.concatenate([loft(loops, closed=True), pieces[0]])
+    meta = dict(size=[L, W, H], floor=tf, wall=t, corner_radius=rc, material="black plastic")
+    return visual, pieces, meta
+
+
 def write_obj(path, m, normals):
     m = m.copy()
     lines = [f"# {path.name}: generated by simulation/assets/gen_table_assets.py (metres)\n"]
@@ -268,12 +350,19 @@ def write_obj(path, m, normals):
 
 
 def build(name, out):
-    visual, pieces, meta = {"plate": make_plate, "bowl": make_bowl, "bin": make_bin, "cup": make_cup}[name]()
+    made = {"plate": make_plate, "bowl": make_bowl, "bin": make_bin, "cup": make_cup, "vial": make_vial,
+            "rack": make_rack, "dish": make_dish, "tray": make_tray}[name]()
+    visual, pieces, meta = made[:3]
     d = out / name
     (d / "collision").mkdir(parents=True, exist_ok=True)
     for old in (d / "collision").glob("*.obj"):
         old.unlink()
+    if name in ("rack", "tray"):             # boxy: per-face vertices, so the vertex normals are the face normals
+        visual = visual.copy()
+        visual.unmerge_vertices()
     write_obj(d / f"{name}.obj", visual, normals=True)
+    for fn, m in (made[3] if len(made) > 3 else {}).items():     # extra visuals (one material each, e.g. vial cap)
+        write_obj(d / fn, m, normals=True)
     for i, p in enumerate(pieces):
         write_obj(d / "collision" / f"{name}_c{i:02d}.obj", p, normals=False)
     # mass properties from the convex pieces (overlaps at segment joints are tiny)
@@ -304,9 +393,10 @@ def build(name, out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "perception" / "object_models"))
+    ap.add_argument("--objects", default="plate,bowl,bin,cup,vial,rack,dish,tray")
     a = ap.parse_args()
     out = pathlib.Path(a.out)
-    for name in ("plate", "bowl", "bin", "cup"):
+    for name in a.objects.split(","):
         m = build(name, out)
         print(f"{name}: bbox {np.round(np.subtract(m['bbox_max'], m['bbox_min']), 3)} m, "
               f"{m['mass']} kg, {len(m['collision'])} convex pieces, watertight visual {m['visual_watertight']}")

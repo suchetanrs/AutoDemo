@@ -1,0 +1,77 @@
+{
+ "name": "vial",
+ "generator": "simulation/assets/gen_table_assets.py",
+ "frame": "origin at the centre of the bottom face, z up, metres",
+ "mass": 0.06,
+ "density_effective": 770.78,
+ "com": [
+  -0.0,
+  -0.0,
+  0.060003
+ ],
+ "inertia": {
+  "ixx": 7.34982e-05,
+  "iyy": 7.34982e-05,
+  "izz": 6.58696e-06,
+  "ixy": 0.0,
+  "ixz": 0.0,
+  "iyz": 0.0
+ },
+ "bbox_min": [
+  -0.0175,
+  -0.0175,
+  0.0
+ ],
+ "bbox_max": [
+  0.0175,
+  0.0175,
+  0.115
+ ],
+ "colour_rgb": [
+  0.85,
+  0.88,
+  0.9
+ ],
+ "visual": "vial.obj",
+ "visual_watertight": true,
+ "collision": [
+  "collision/vial_c00.obj",
+  "collision/vial_c01.obj",
+  "collision/vial_c02.obj",
+  "collision/vial_c03.obj",
+  "collision/vial_c04.obj",
+  "collision/vial_c05.obj",
+  "collision/vial_c06.obj",
+  "collision/vial_c07.obj"
+ ],
+ "size": [
+  0.035,
+  0.035,
+  0.115
+ ],
+ "body_radius": 0.0145,
+ "body_length": 0.102,
+ "cap_radius": 0.0175,
+ "cap_height": 0.013000000000000012,
+ "length": 0.115,
+ "material": "clear polypropylene body, dark-blue HDPE cap",
+ "visuals": [
+  {
+   "mesh": "vial_body.obj",
+   "colour_rgb": [
+    0.85,
+    0.88,
+    0.9
+   ],
+   "transparency": 0.6
+  },
+  {
+   "mesh": "vial_cap.obj",
+   "colour_rgb": [
+    0.04,
+    0.1,
+    0.62
+   ]
+  }
+ ]
+}
