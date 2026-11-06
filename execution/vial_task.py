@@ -49,7 +49,7 @@ SEARCH_PLAN_S = 2.0
 DIRECT = os.environ.get("VIAL_DIRECT", "") == "1"
 TABLE = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}
 NO_PLAN = "no motion plan"
-IK_S = float(os.environ.get("VIAL_IK_S", 0)) or None   # pick_ik timeout of the candidate IKs (None: kinematics.yaml)
+IK_S = float(os.environ.get("VIAL_IK_S", 0.15))   # pick_ik timeout of the key candidate IKs (kinematics.yaml: 0.05 s)
 
 
 class NoPlan(Exception):
@@ -76,7 +76,7 @@ class VialGeometry:
     PRE = 0.06              # pre-grasp / retreat along the approach [m]
     LIFT = 0.11             # out of the 75 mm deep hole
     PLACE_ABOVE = 0.08      # pre-place height of the tube above its final pose
-    PLACE_CLEAR = 0.005     # tube bottom above the dish floor at release
+    PLACE_CLEAR = float(os.environ.get("VIAL_PLACE_CLEAR", 0.015))   # release 1.5 cm above the dish floor (TCP higher: reach)
     LEFT_PITCH = (45, 30, 60, 15, 75)
     # right-hand body grasps (height from the tube bottom, pitch), best first: low enough to stay >= 1-2 cm under the
     # left fingers on the cap, high enough over the dish rim; in the dish the right TCP is then only 6-9 cm above the
@@ -192,6 +192,14 @@ class VialTask:
     def plan_state(self, **q):
         self.rig.set_state(None, q)
 
+    def solve(self, arm, T, seeds, timeout=IK_S):
+        """MoveIt IK (+ scene check) from each seed in turn: pick_ik's random restarts miss collision-free branches."""
+        for sd in seeds:
+            q = self.rig.ik(arm, pose7(T), seed=sd, timeout=timeout)
+            if q is not None:
+                return q
+        return None
+
     def held_meshes(self, T_tcp_vial):
         return [(V, F, pose7(T_tcp_vial)) for V, F in self.g.models["vial"].meshes]
 
@@ -211,12 +219,12 @@ class VialTask:
             rig.set_state(st)
             rig.set_jaws("left", 0.034)                    # the grasp with the jaws closed on the cap
             rig.allow(vial, hand)
-            q_g = rig.ik("left", pose7(T_g), timeout=IK_S)
+            q_g = self.solve("left", T_g, (None, pk.HOME))
             rig.set_jaws("left", OPEN_CAP)
             if q_g is None:
                 rig.allow(vial, hand, False)
                 continue
-            q_pre = rig.ik("left", pose7(g.back(T_g, g.PRE)), seed=q_g)
+            q_pre = self.solve("left", g.back(T_g, g.PRE), (q_g, q_g)) if q_g is not None else None
             rig.allow(vial, hand, False)
             if q_pre is None:
                 why.append(f"{label}: no pre-grasp IK")
@@ -293,6 +301,7 @@ class VialTask:
         q_r0 = np.array(self.st()["arms"]["right"]["q"])
         tried = 0
         reach = {}
+        q_ok = None                 # last right grasp solution: warm start of the next right IKs
         stats["fail"] = {}
 
         def fail(stage):
@@ -312,9 +321,11 @@ class VialTask:
                     for label, T_gR in g.body_grasps(T_vh):
                         rig.allow(vial, hR)
                         rig.set_jaws("right", 0.028)            # the grasp with the jaws closed on the body
-                        q_r = rig.ik("right", pose7(T_gR), timeout=IK_S)
+                        q_r = self.solve("right", T_gR, (None,) if q_ok is None else (q_ok, None), timeout=None)
                         rig.set_jaws("right", OPEN_W)
-                        q_rp = None if q_r is None else rig.ik("right", pose7(g.back(T_gR, g.PRE)), seed=q_r)
+                        q_rp = None if q_r is None else self.solve("right", g.back(T_gR, g.PRE), (q_r, q_r))
+                        if q_rp is not None:
+                            q_ok = q_r
                         rig.allow(vial, hR, False)
                         # body height + pitch: the place does not depend on the heading (the tube turns). pick_ik is random:
                         # a key is dropped after 3 misses, kept after one hit

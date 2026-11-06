@@ -342,7 +342,7 @@ if [[ "$MODE" == skill ]]; then
     -e VIAL_DIRECT $MOVEIT_IMAGE bash -c 'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim skill "$@"' skill "${@:2}"
 fi
 if [[ "$MODE" == vials-task ]]; then
-  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e VIAL_DIRECT -e VIAL_IK_S -e VIAL_PLAN_BUDGET_S $MOVEIT_IMAGE bash -c \
+  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e VIAL_DIRECT -e VIAL_PLACE_CLEAR -e VIAL_IK_S -e VIAL_PLAN_BUDGET_S $MOVEIT_IMAGE bash -c \
     'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim vials "$@"' vials "${@:2}"
 fi
 if [[ "$MODE" == planner ]]; then
