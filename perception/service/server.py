@@ -14,7 +14,7 @@ POST /perceive              (task 7; needs the grasp image, autodemo-perception-
                             point (grasp_pose.estimate_all, no IK check) + "in_bin", "supported_by", "supports" per
                             plate / bowl / cup, writes <out>/perception.json (+ renders) and returns
                             {"results", "relations" (task S: on_top_of), "detections", "timings"}
-POST /perceive_vials        (task D; grasp image) {"capture_dir", "out_dir"} -> segments with the vial prompts (cap / dish
+POST /perceive_vials        (task D; grasp image) {"capture_dir", "out_dir", "zoom"?} -> segments with the vial prompts (cap / dish
                             instances) into <out>/masks, estimates tubes, rack slots, dishes, tray (perception/pose/vial_pose.py),
                             writes <out>/perception.json, returns {"results", "detections", "timings"}
 """
@@ -76,7 +76,8 @@ def perceive_vials(req):
     t0 = time.time()
     cap, out = req["capture_dir"], req["out_dir"]
     masks = os.path.join(out, "masks")
-    seg = segment_capture(SEG, cap, masks, vial_pose.PROMPTS, req.get("cams"), instances=vial_pose.INSTANCES)
+    seg = segment_capture(SEG, cap, masks, vial_pose.PROMPTS, req.get("cams"), instances=vial_pose.INSTANCES,
+                          zoom=vial_pose.ZOOM if req.get("zoom") else ())
     t1 = time.time()
     res = vial_pose.estimate(cap, masks)
     dets = {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()}

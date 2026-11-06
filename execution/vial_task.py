@@ -633,8 +633,17 @@ class VialTask:
         return traj is not None
 
     def execute(self, p, rec):
-        """Play the plan; returns an outcome string."""
+        """Play the plan; returns an outcome string. A robot with hold_on_failure (real rig): a failed check stops here,
+        holding (no gripper open, no homing)."""
         moves, jaws = rec.setdefault("moves", []), rec.setdefault("jaws", {})
+        hold = getattr(self.robot, "hold_on_failure", False)
+
+        def stop(outcome):
+            if hold:
+                self.say(f"STOP, holding in place: {outcome}")
+                return f"{outcome} (holding)"
+            self.go_home(moves)
+            return outcome
         pick, hand, place = p["pick"], p["handover"], p["place"]
         arm = "right" if hand else "left"
         self.grip("left", OPEN_CAP)
@@ -643,6 +652,8 @@ class VialTask:
         jaws["left_closed"] = round(self.grip("left", 0.0, speed=CLOSE_SPEED), 4)
         if jaws["left_closed"] < HOLD_MIN["cap"]:
             self.say(f"left jaws closed to {jaws['left_closed'] * 1000:.1f} mm: cap missed")
+            if hold:
+                return stop("grasp failed (empty jaws)")
             self.grip("left", OPEN_CAP)
             self.rig.set_state()
             self.rig.allow(rec["vial"], self.rig.hand_links("left"))
@@ -654,21 +665,18 @@ class VialTask:
         self.run_traj("left_lift", *pick["lift"], moves)
         jaws["left_after_lift"] = round(self.jaw("left"), 4)
         if jaws["left_after_lift"] < HOLD_MIN["cap"]:
-            self.go_home(moves)
-            return "dropped during lift"
+            return stop("dropped during lift")
         if hand:
             self.grip("right", OPEN_W)
             self.run_traj("both_rendezvous", *hand["meet"], moves)
             self.robot.sleep(SETTLE_S)              # let the tube stop swinging in the cap pinch
             if self.jaw("left") < HOLD_MIN["cap"]:
-                self.go_home(moves)
-                return "dropped during carry"
+                return stop("dropped during carry")
             self.run_traj("right_approach", *hand["approach"], moves)
             jaws["right_closed"] = round(self.grip("right", 0.0, speed=CLOSE_SPEED), 4)
             if jaws["right_closed"] < HOLD_MIN["body"]:
                 self.say(f"right jaws closed to {jaws['right_closed'] * 1000:.1f} mm: handover grasp missed")
-                self.go_home(moves)
-                return "handover failed (right jaws empty)"
+                return stop("handover failed (right jaws empty)")
             jaws["left_released"] = round(self.grip("left", RELEASE_CAP, settle=0.5), 4)
             self.run_traj("left_retreat", *hand["retreat"], moves)
             self.run_traj("left_home", *hand["left_home"], moves)
@@ -676,13 +684,11 @@ class VialTask:
             self.grip("left", 0.0)
             jaws["right_after_handover"] = round(self.jaw("right"), 4)
             if jaws["right_after_handover"] < HOLD_MIN["body"]:
-                self.go_home(moves)
-                return "dropped during handover"
+                return stop("dropped during handover")
         self.run_traj(f"{arm}_carry", *place["carry"], moves)
         jaws[f"{arm}_at_dish"] = round(self.jaw(arm), 4)
         if jaws[f"{arm}_at_dish"] < HOLD_MIN["body" if hand else "cap"]:
-            self.go_home(moves)
-            return "dropped during carry"
+            return stop("dropped during carry")
         self.run_traj(f"{arm}_down", *place["down"], moves)
         self.robot.sleep(0.5)                       # let the hand settle before letting go
         self.probe(rec, "before_release")
@@ -768,6 +774,9 @@ class VialTask:
                      + (f"handover at {p['handover']['xyz']} tilt {p['handover']['tilt']} ({p['handover']['right_grasp']}), "
                         f"place {p['place']['turn']}" if p["handover"]
                         else "direct place by the left arm"))
+            rec["plan"]["moves"] = plan_summary(p)
+            self.say("plan moves: " + "; ".join(f"{m['move']} {m['duration_s']} s peak {m['peak_rad_s']} margin {m['min_margin_rad']}"
+                                                 for m in rec["plan"]["moves"]))
             if plan_only:
                 outcome = "planned (plan only)"
                 break
@@ -779,7 +788,7 @@ class VialTask:
             rec.update(outcome=outcome, exec_wall_s=round(time.time() - t0, 1))
             self.say(f"{vial['name']}: {outcome} ({rec['exec_wall_s']} s)")
             self.dump()
-            if outcome == "released in the dish" or not outcome.startswith("grasp failed"):
+            if outcome == "released in the dish" or not outcome.startswith("grasp failed") or "(holding)" in outcome:
                 break
         verified = None
         if outcome == "released in the dish":
@@ -803,6 +812,33 @@ class VialTask:
         if summary is not None:
             with open(os.path.join(self.out, "vial_summary.json"), "w") as f:
                 json.dump(jsonable(summary), f, indent=1)
+
+
+def plan_summary(p):
+    """Per planned move in execution order: duration, peak joint speed (finite differences and MoveIt's velocities),
+    smallest distance of any point to a URDF joint limit."""
+    from planning.piperx_moveit.api import traj_points
+    lim = pk.Rig().joints
+    pick, hand, place = p["pick"], p["handover"], p["place"]
+    arm = "right" if hand else "left"
+    seq = [("left_to_pregrasp", pick["to_pre"]), ("left_approach", pick["approach"]), ("left_lift", pick["lift"])]
+    if hand:
+        seq += [("both_rendezvous", hand["meet"]), ("right_approach", hand["approach"]), ("left_retreat", hand["retreat"]),
+                ("left_home", hand["left_home"])]
+    seq += [(f"{arm}_carry", place["carry"]), (f"{arm}_down", place["down"]), (f"{arm}_retreat", place["retreat"]),
+            (f"{arm}_home", place["home"])]
+    out = []
+    for name, (traj, _) in seq:
+        names, t, q, qd = traj_points(traj)
+        fd = np.abs(np.diff(q, axis=0)) / np.maximum(np.diff(t), 1e-9)[:, None]
+        lo = np.array([lim[n]["lower"] for n in names])
+        hi = np.array([lim[n]["upper"] for n in names])
+        m = np.minimum(q - lo, hi - q)
+        j = int(np.argmin(m.min(0)))
+        out.append(dict(move=name, joints=f"{names[0].split('_')[0]}{'+' if len(names) > 6 else ''}", points=len(t),
+                        duration_s=round(float(t[-1]), 2), peak_rad_s=round(float(max(fd.max(), np.abs(qd).max())), 4),
+                        min_margin_rad=round(float(m.min()), 4), min_margin_joint=names[j]))
+    return out
 
 
 def summarize(r):

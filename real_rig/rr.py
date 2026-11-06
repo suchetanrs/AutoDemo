@@ -1,4 +1,4 @@
-"""Shared settings and docker helpers of the real-rig backends (real_rig/backends.py; right arm commanded only).
+"""Shared settings and docker helpers of the real-rig backends (real_rig/backends.py; both arms).
 
 Everything runs on the LAPTOP. ROS 2 talks to the rig over DDS on the LAN (CycloneDDS, cyclone_lan.xml) from a throwaway
 Jazzy container (ROS_IMAGE).
@@ -26,6 +26,7 @@ PEER = os.environ.get("R1_PEER", "192.168.20.59")
 ROS_IMAGE = os.environ.get("R1_ROS_IMAGE", "suchetan-ros2-mock:jazzy")   # ros:jazzy-ros-base + control_msgs + cyclonedds
 CAPTURE = os.environ.get("R1_CAPTURE", "ssh")                        # ssh (rig-side container) | dds (laptop)
 RIG_SSH = os.environ.get("R1_RIG_SSH", "clutterbot@100.103.65.90")
+SSH_OPTS = os.environ.get("R1_SSH_OPTS", "").split()                 # e.g. -i / UserKnownHostsFile inside a container
 RIG_SCRATCH = "/home/clutterbot/suchetan_ws/AutoDemo/r1_capture"     # the only rig path written (and mounted)
 RIG_ROS_IMAGE = os.environ.get("R1_RIG_ROS_IMAGE", "ros2-ws:jazzy")  # already on the rig (rclpy, cyclonedds)
 SEG_IMAGE = "autodemo-perception:latest"
@@ -40,7 +41,7 @@ CAM = "cam_335lg"
 
 # Scene camera extrinsic override (R1: fitted to the table per run starting from these; AprilTag calibration later)
 CAM_PITCH, CAM_ROLL = 50.8, 0.3
-# scene cloud minus right-arm FK at the wrist (fk_grid.py, 2026-11-04); R1's planner subtracted it, RealCamera does not
+# scene cloud minus right-arm FK at the wrist (fk_grid.py, 2026-11-04); RealCamera subtracts it from the camera position
 CAM_OFFSET = [0.02, -0.02, -0.0025]
 
 

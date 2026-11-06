@@ -21,7 +21,7 @@ sys.path.insert(0, HERE)
 import rr  # noqa: E402
 from rr import Refuse  # noqa: E402
 
-SSH = ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"]
+SSH = ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"] + rr.SSH_OPTS
 
 
 def _sh(cmd, timeout, log):
@@ -41,7 +41,7 @@ def capture(raw, n=1, domain=rr.DOMAIN, tag="cap"):
         try:
             rc, out = _sh(SSH + [rr.RIG_SSH, f"mkdir -p {rdir}/out"], 30, log)
             if rc == 0:
-                rc, out = _sh(["scp", "-q", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes",
+                rc, out = _sh(["scp", "-q", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"] + rr.SSH_OPTS + [
                                os.path.join(HERE, "dds_capture.py"), f"{rr.RIG_SSH}:{rdir}/dds_capture.py"], 60, log)
             if rc == 0:
                 inner = (f"source /opt/ros/jazzy/setup.bash; python3 /work/dds_capture.py /work/out --n {n} --period 1.0 "
@@ -53,7 +53,7 @@ def capture(raw, n=1, domain=rr.DOMAIN, tag="cap"):
                 rc, out = _sh(SSH + [rr.RIG_SSH, remote], 150, log)
                 log.write(f"# rig container wall {time.time() - t1:.1f} s\n")
             if rc == 0:
-                rc, out2 = _sh(["scp", "-qr", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes",
+                rc, out2 = _sh(["scp", "-qr", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"] + rr.SSH_OPTS + [
                                 f"{rr.RIG_SSH}:{rdir}/out/.", raw], 120, log)
                 out += out2
         except subprocess.TimeoutExpired as e:

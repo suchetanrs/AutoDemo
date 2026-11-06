@@ -43,6 +43,8 @@ from perception.pose import grasp_pose as gp
 
 PROMPTS = {"cap": ["blue cap"], "rack": ["yellow foam rack"], "dish": ["square paper dish"], "tray": ["black tray"]}
 INSTANCES = {"cap": 6, "dish": 3}
+# real scene camera (zoom=True): caps re-segmented in a 4x crop above the rack, dishes in a 2x crop of the tray
+ZOOM = [("cap", "rack", {}), ("dish", "tray", dict(pad=(0.05, 0.05, 0.05, 0.05), scale=2.0))]
 CAP_MERGE = 0.02            # cap observations closer than this in xy are one cap
 SLOT_TOL = 0.02             # cap centre within this of a hole centre -> the slot holds that tube
 MIN_PTS = {"cap": 12, "rack": 150, "dish": 150, "tray": 300}

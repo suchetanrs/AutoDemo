@@ -6,6 +6,7 @@
 import base64
 import io
 import json
+import os
 import urllib.request
 
 import numpy as np
@@ -60,11 +61,13 @@ def perceive(capture_dir, out_dir, render=True, url=URL, timeout=300):
     return res
 
 
-def perceive_vials(capture_dir, out_dir, url=URL, timeout=300):
-    """Task D: tubes (by their caps), rack slots, dishes, tray of a capture (service in the grasp image)."""
+def perceive_vials(capture_dir, out_dir, url=URL, timeout=300, zoom=None):
+    """Task D: tubes (by their caps), rack slots, dishes, tray of a capture (service in the grasp image). zoom (default
+    $VIAL_ZOOM=1): caps / dishes re-segmented in upscaled crops (real scene camera)."""
+    zoom = os.environ.get("VIAL_ZOOM") == "1" if zoom is None else zoom
     import urllib.error
     try:
-        res = _post("/perceive_vials", {"capture_dir": capture_dir, "out_dir": out_dir}, url, timeout)
+        res = _post("/perceive_vials", {"capture_dir": capture_dir, "out_dir": out_dir, "zoom": zoom}, url, timeout)
     except urllib.error.HTTPError as e:
         res = json.loads(e.read() or b'{"error": "HTTP error"}')
     if "error" in res:

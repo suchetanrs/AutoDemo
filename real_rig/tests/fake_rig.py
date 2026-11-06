@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fake right arm for the executor tests: /right/joint_states at 200 Hz, a FollowJointTrajectory server on
+"""Fake arm (--arm right, default; left: the same with /left/ names) for the executor tests: /right/joint_states at 200 Hz, a FollowJointTrajectory server on
 /right/arm_controller/follow_joint_trajectory and a GripperCommand server on /right/arm_controller/gripper_cmd, with
 injectable faults. ISOLATED: the tests run it on a private ROS_DOMAIN_ID with LOCALHOST discovery, never on the rig's.
 
@@ -10,6 +10,7 @@ track = the arm freezes 30 % into the first trajectory (the goal keeps running);
 Cancel = hold (decelerate_on_cancel false). GOALS.json logs every goal / cancel received.
 """
 import argparse
+import sys
 import json
 import threading
 import time
@@ -23,12 +24,13 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 
-JOINTS = [f"right_joint{i}" for i in range(1, 7)]
+ARM = sys.argv[sys.argv.index("--arm") + 1] if "--arm" in sys.argv else "right"
+JOINTS = [f"{ARM}_joint{i}" for i in range(1, 7)]
 
 
 class Fake(Node):
     def __init__(self, a):
-        super().__init__("fake_right_arm")
+        super().__init__(f"fake_{ARM}_arm")
         self.a = a
         self.q = np.array(json.loads(a.start), float)
         if a.mode == "start_mismatch":
@@ -40,11 +42,11 @@ class Fake(Node):
         self.lock = threading.Lock()
         self.events = []
         cbg = ReentrantCallbackGroup()
-        self.pub = self.create_publisher(JointState, "/right/joint_states", 10)
+        self.pub = self.create_publisher(JointState, f"/{ARM}/joint_states", 10)
         self.create_timer(0.005, self.tick, callback_group=cbg)
-        ActionServer(self, FollowJointTrajectory, "/right/arm_controller/follow_joint_trajectory", self.exec_traj,
+        ActionServer(self, FollowJointTrajectory, f"/{ARM}/arm_controller/follow_joint_trajectory", self.exec_traj,
                      goal_callback=self.goal_traj, cancel_callback=self.cancel, callback_group=cbg)
-        ActionServer(self, GripperCommand, "/right/arm_controller/gripper_cmd", self.exec_grip,
+        ActionServer(self, GripperCommand, f"/{ARM}/arm_controller/gripper_cmd", self.exec_grip,
                      goal_callback=lambda g: self.log("gripper_goal", position=g.command.position) or GoalResponse.ACCEPT,
                      cancel_callback=self.cancel, callback_group=cbg)
         self.n_traj = 0
@@ -60,7 +62,7 @@ class Fake(Node):
         m = JointState()
         m.header.stamp = self.get_clock().now().to_msg()
         with self.lock:
-            m.name = ["right_gripper"] + JOINTS
+            m.name = [f"{ARM}_gripper"] + JOINTS
             m.position = [float(self.grip)] + [float(v) for v in self.q]
         self.pub.publish(m)
 
@@ -146,6 +148,7 @@ def main():
     ap.add_argument("--start", required=True)
     ap.add_argument("--mode", default="ok")
     ap.add_argument("--log", required=True)
+    ap.add_argument("--arm", default="right")
     a = ap.parse_args()
     rclpy.init()
     n = Fake(a)

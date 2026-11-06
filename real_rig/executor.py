@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Laptop-side executor: plays a checked sequence of trajectory / gripper / grip-check steps on the real rig's RIGHT arm
-over DDS (and backs real_rig/backends.RealRobot, one step at a time).
+"""Laptop-side executor: plays a checked sequence of trajectory / gripper / grip-check steps on ONE arm of the real rig
+over DDS (CLI: the right arm; real_rig/backends.RealRobot runs one Executor per arm, one step at a time).
 DRY-RUN BY DEFAULT: everything except sending goals. --execute sends whole FollowJointTrajectory goals to
 /right/arm_controller/follow_joint_trajectory and GripperCommand goals to the gripper action; nothing else, ever.
 
@@ -99,7 +99,8 @@ class Executor:
     def __init__(self, a, seq):
         self.a, self.seq = a, seq
         self.joints = list(seq.get("joint_names") or [f"right_joint{i}" for i in range(1, 7)])
-        self.feed = JointFeed(self.joints, "right_gripper")
+        self.arm = self.joints[0].split("_")[0]
+        self.feed = JointFeed(self.joints, f"{self.arm}_gripper")
         self.stop = threading.Event()
         self.node = self.ex = None
         self.active = None              # active goal handle
@@ -108,31 +109,38 @@ class Executor:
         self.goals_sent = 0
 
     # ------------------------------------------------------------------ ROS
-    def start_ros(self, domain=None):
-        import rclpy
-        from rclpy.callback_groups import ReentrantCallbackGroup
-        from rclpy.executors import MultiThreadedExecutor
+    def start_ros(self, domain=None, share=None):
+        """Own rclpy context (MoveIt's rclpy may run on another domain in the same process); share = another arm's
+        Executor whose node / spinner this one reuses."""
         from rclpy.qos import qos_profile_sensor_data
-        from rclpy.signals import SignalHandlerOptions
         from sensor_msgs.msg import JointState
-        kw = {} if domain is None else dict(domain_id=int(domain))
-        rclpy.init(signal_handler_options=SignalHandlerOptions.NO, **kw)   # our SIGINT handler: the cancel must go out
-        self.node = rclpy.create_node(f"suchetan_r1_executor_{os.getpid()}")
-        self.cbg = ReentrantCallbackGroup()
+        if share is None:
+            import rclpy
+            from rclpy.callback_groups import ReentrantCallbackGroup
+            from rclpy.executors import MultiThreadedExecutor
+            from rclpy.signals import SignalHandlerOptions
+            kw = {} if domain is None else dict(domain_id=int(domain))
+            self.ctx = rclpy.Context()
+            rclpy.init(context=self.ctx, signal_handler_options=SignalHandlerOptions.NO, **kw)   # our SIGINT handler
+            self.node = rclpy.create_node(f"suchetan_r1_executor_{os.getpid()}", context=self.ctx)
+            self.cbg = ReentrantCallbackGroup()
+            self.ex = MultiThreadedExecutor(num_threads=6, context=self.ctx)
+            self.ex.add_node(self.node)
+            self.spin = threading.Thread(target=self.ex.spin, daemon=True)
+            self.spin.start()
+            self.owner = True
+        else:
+            self.node, self.cbg, self.ex, self.ctx, self.owner = share.node, share.cbg, share.ex, share.ctx, False
         self.node.create_subscription(JointState, self.a.joint_states, lambda m: self.feed.update(list(m.name), list(m.position)),
                                       qos_profile_sensor_data, callback_group=self.cbg)
-        self.ex = MultiThreadedExecutor(num_threads=4)
-        self.ex.add_node(self.node)
-        self.spin = threading.Thread(target=self.ex.spin, daemon=True)
-        self.spin.start()
 
     def shutdown(self):
-        if self.node is None:
+        if self.node is None or not getattr(self, "owner", True):
             return
         import rclpy
         self.ex.shutdown(timeout_sec=2.0)
         self.node.destroy_node()
-        rclpy.try_shutdown()
+        rclpy.try_shutdown(context=self.ctx)
 
     # ------------------------------------------------------------------ state
     def q_fresh(self):
@@ -187,10 +195,11 @@ class Executor:
 
     # ------------------------------------------------------------------ checks
     def check_names(self):
+        other = "left" if self.arm == "right" else "right"
         for k in ("joint_states", "traj_action", "gripper_action"):
             v = getattr(self.a, k)
-            if not v.startswith("/right/") or "left" in v or "leader" in v:
-                raise Fail("preflight_failed", f"{k} {v}: must start with /right/ and not name left/leader")
+            if not v.startswith(f"/{self.arm}/") or other in v or "leader" in v:
+                raise Fail("preflight_failed", f"{k} {v}: must start with /{self.arm}/ and not name {other}/leader")
 
     def check_plan(self):
         problems, last = [], np.asarray(self.seq["start_q"], float)
@@ -228,8 +237,8 @@ class Executor:
             print(f"[graph] action {name}: {acts.get(name, [])}")
             if typ not in acts.get(name, []):
                 problems.append(("server_unavailable", f"action {name} ({typ}) not in the graph"))
-        others = sorted(n for n, t in acts.items() if n.startswith("/right/"))
-        print(f"[graph] /right/ actions: {others}")
+        others = sorted(n for n, t in acts.items() if n.startswith(f"/{self.arm}/"))
+        print(f"[graph] /{self.arm}/ actions: {others}")
         return problems
 
     def check_start(self, s, q_now):

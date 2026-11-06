@@ -85,7 +85,9 @@ def false_colour(d, near, far):
     return rgb
 
 
-def convert(raw, out, undistort=False, pitch_deg=None, rig=None, units=None, roll_deg=0.0):
+def convert(raw, out, undistort=False, pitch_deg=None, rig=None, units=None, roll_deg=0.0, offset=None):
+    """offset: the scene camera's world position minus this (rr.CAM_OFFSET: scene cloud minus right-arm FK), so its
+    points land on the arm frame."""
     units = units or DEPTH_UNIT
     rig = rig or Rig()
     m = json.load(open(os.path.join(raw, "meta_raw.json")))
@@ -127,6 +129,9 @@ def convert(raw, out, undistort=False, pitch_deg=None, rig=None, units=None, rol
         if T_dc is None:            # no /tf_static in the capture: the generated URDF has the driver's depth->colour
             T_dc = np.linalg.inv(T[f"{cam}_depth"]) @ T[f"{cam}_color"]
         T_wc = T[f"{cam}_depth"] @ T_dc
+        if offset is not None and cam == "cam_335lg":
+            T_wc = T_wc.copy()
+            T_wc[:3, 3] -= np.asarray(offset, float)
         Tg = T_wc @ R_OPT_GZ
         ci = {"stamp": kinds["color"]["stamp"], "source": "real rig ROS camera_info + URDF FK",
               "color": {"width": ci_c["width"], "height": ci_c["height"], "K": Kc.tolist(),
@@ -139,7 +144,8 @@ def convert(raw, out, undistort=False, pitch_deg=None, rig=None, units=None, rol
               "T_color_depth": np.linalg.inv(T_dc).tolist(),
               "T_world_optical": {"pose7_xyz_wxyz": list(Tg[:3, 3]) + quat_wxyz(Tg[:3, :3]),
                                   "note": "colour sensor, gz convention (x fwd, y left, z up); optical = R_OPT_GZ"},
-              "pitch_override_deg": pitch_deg, "roll_override_deg": roll_deg}
+              "pitch_override_deg": pitch_deg, "roll_override_deg": roll_deg,
+              "offset_subtracted": None if offset is None or cam != "cam_335lg" else list(offset)}
         json.dump(ci, open(os.path.join(d_out, "camera_info.json"), "w"), indent=1)
         cams.append(cam)
     order = [c for c in ("cam_335lg", "cam_305g", "cam_305g_b") if c in cams]

@@ -63,12 +63,42 @@ def save_result(out_dir, cam, rgb, dets, timings, model):
     return js
 
 
-def segment_capture(seg, capture, out_dir, prompts=None, cams=None, instances=None):
+def zoom_instances(seg, rgb, dets, around, prompts, instances, pad=(0.5, 1.0, 0.5, 0.2), scale=4.0, max_frac=0.3):
+    """Re-segment the objects of `prompts` in an upscaled crop around detection `around` (pad = margins left / top /
+    right / bottom in units of its box size) and return them as full-image detections. Real scene camera: the
+    vial caps are ~15 px wide and Grounding DINO finds 1 of 3 in the full image. Masks larger than max_frac of
+    `around`'s mask are dropped (the whole rack labelled "cap"). {} when `around` is missing."""
+    import dataclasses
+    if around not in dets:
+        return {}
+    H, W = rgb.shape[:2]
+    x1, y1, x2, y2 = dets[around].box
+    w, h = x2 - x1, y2 - y1
+    X1, Y1 = int(max(0, x1 - pad[0] * w)), int(max(0, y1 - pad[1] * h))
+    X2, Y2 = int(min(W, x2 + pad[2] * w)), int(min(H, y2 + pad[3] * h))
+    crop = Image.fromarray(rgb[Y1:Y2, X1:X2]).resize((int((X2 - X1) * scale), int((Y2 - Y1) * scale)), Image.BICUBIC)
+    out = {}
+    for k, d in seg.segment(np.array(crop), prompts, instances).items():
+        m = np.zeros((H, W), bool)
+        m[Y1:Y2, X1:X2] = np.array(Image.fromarray(d.mask).resize((X2 - X1, Y2 - Y1), Image.NEAREST))
+        if m.sum() > max_frac * dets[around].mask.sum():
+            continue
+        b = d.box
+        k = f"{k.rsplit('_', 1)[0]}_{sum(1 for o in out if o.rsplit('_', 1)[0] == k.rsplit('_', 1)[0]) + 1}"
+        out[k] = dataclasses.replace(d, mask=m, box=(X1 + b[0] / scale, Y1 + b[1] / scale, X1 + b[2] / scale, Y1 + b[3] / scale))
+    return out
+
+
+def segment_capture(seg, capture, out_dir, prompts=None, cams=None, instances=None, zoom=()):
     """Segment every camera of a capture dir; writes <out>/<cam>/{<obj>_mask.png,detections.json,overlay.png}.
     instances: {obj: max_n} -> masks <obj>_1.. (Segmenter.segment)."""
     res = {}
     for cam in cams or capture_cams(capture):
         rgb = load_rgb(capture, cam)
         dets = seg.segment(rgb, prompts, instances) if instances else seg.segment(rgb, prompts)
+        for obj, around, kw in zoom:          # [(object, around, zoom_instances kwargs)]: keep the zoom if it finds more
+            z = zoom_instances(seg, rgb, dets, around, {obj: prompts[obj]}, {obj: instances[obj]}, **kw)
+            if len(z) > sum(k.rsplit("_", 1)[0] == obj for k in dets):
+                dets = {k: v for k, v in dets.items() if k.rsplit("_", 1)[0] != obj} | z
         res[cam] = save_result(out_dir, cam, rgb, dets, dict(seg.timings), seg.name)
     return res

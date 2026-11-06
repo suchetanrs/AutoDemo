@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""RealRobot (real_rig/backends.py) against the fake right arm (fake_rig.py): fake + test in ONE container, --net none,
+"""RealRobot (real_rig/backends.py) against two fake arms (fake_rig.py --arm right / left): fake + test in ONE container, --net none,
 a private ROS_DOMAIN_ID, LOCALHOST discovery (never the rig's network).
 
   python3 real_rig/tests/test_backends.py OUT_DIR        (host; needs rr.ROS_IMAGE)
-Checks: dry run sends nothing; execute plays a MoveIt-like (t, q) trajectory and a gripper goal; left-arm commands are
-refused; a too-fast trajectory fails with speed_cap and every later command is refused.
+Checks: dry run sends nothing; execute plays a MoveIt-like (t, q) trajectory on the right arm, a both-arm trajectory (two
+goals together) and a left gripper goal; a partial-arm trajectory is refused; a too-fast trajectory fails with speed_cap
+and every later command is refused.
 """
 import json
 import os
@@ -19,7 +20,7 @@ START = [-0.0221, 0.6776, -0.4293, -0.0413, -0.0491, 0.007]
 def inner(log):
     import numpy as np
     sys.path.insert(0, ROOT)
-    from real_rig.backends import RealRobot, RIGHT
+    from real_rig.backends import RealRobot, RIGHT, LEFT
     res = {}
 
     def traj(dq, T, n=30, q0=START):
@@ -34,21 +35,26 @@ def inner(log):
     r = dry.execute(*traj([0.1, 0.05, 0, 0, 0, 0], 3.0))
     res["dry_not_moved"] = r["final_joint_err"] > 0.05
     dry.close()
-    goals_after_dry = [e for e in json.load(open(log)) if e["kind"] in ("traj_goal", "gripper_goal")]
+    goals_after_dry = [e for f in (log, log.replace(".json", "_left.json")) for e in json.load(open(f))
+                       if e["kind"] in ("traj_goal", "gripper_goal")]
     res["dry_sent_nothing"] = not goals_after_dry
 
-    import rclpy
-    rclpy.try_shutdown()
     rob = RealRobot(execute=True, discovery_s=6)
     r = rob.execute(*traj([0.1, 0.05, 0, 0, 0, 0], 3.0))
     res["exec_reached"] = r["final_joint_err"] < 0.03
     rob.gripper("right", 0.05)
     res["gripper_open"] = abs(rob.state()["arms"]["right"]["grip"] - 0.05) < 0.006
+    _, t, qr, vr = traj([0.05, 0, 0, 0, 0, 0], 3.0, q0=rob.state()["arms"]["right"]["q"])
+    _, _, ql, vl = traj([-0.05, 0.05, 0, 0, 0, 0], 3.0, q0=rob.state()["arms"]["left"]["q"])
+    r = rob.execute(LEFT + RIGHT, t, np.hstack([ql, qr]), np.hstack([vl, vr]))
+    res["both_reached"] = r["final_joint_err"] < 0.03 and set(r["final_q"]) == {"left", "right"}
+    rob.gripper("left", 0.04)
+    res["left_gripper_open"] = abs(rob.state()["arms"]["left"]["grip"] - 0.04) < 0.006
     try:
-        rob.execute(["left_joint%d" % i for i in range(1, 7)], [0, 1], [START, START])
-        res["left_refused"] = False
+        rob.execute(LEFT[:3], [0, 1], [START[:3], START[:3]])
+        res["partial_refused"] = False
     except ValueError:
-        res["left_refused"] = True
+        res["partial_refused"] = True
     try:
         rob.execute(*traj([0.5, 0, 0, 0, 0, 0], 0.5, q0=rob.state()["arms"]["right"]["q"]))
         res["speed_cap"] = False
@@ -69,8 +75,10 @@ def main():
     sys.path.insert(0, os.path.join(ROOT, "real_rig"))
     import rr
     script = (f"python3 /demo/real_rig/tests/fake_rig.py --start '{json.dumps(START)}' --mode ok --log /work/fake.json & "
-              "FAKE=$!; sleep 2.5; python3 /demo/real_rig/tests/test_backends.py --inner /work/fake.json; RC=$?; "
-              "kill $FAKE; wait $FAKE 2>/dev/null; exit $RC")
+              "FAKE=$!; "
+              f"python3 /demo/real_rig/tests/fake_rig.py --arm left --start '{json.dumps(START)}' --mode ok --log /work/fake_left.json & "
+              "FAKEL=$!; sleep 2.5; python3 /demo/real_rig/tests/test_backends.py --inner /work/fake.json; RC=$?; "
+              "kill $FAKE $FAKEL; wait $FAKE $FAKEL 2>/dev/null; exit $RC")
     cmd = ["docker", "run", "--rm", "--init", "--name", f"suchetan_rr_backends_{os.getpid()}", "--net", "none",
            "-u", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-e", "ROS_DOMAIN_ID=92",
            "-e", "ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST", "-e", "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp",
