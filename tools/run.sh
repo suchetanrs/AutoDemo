@@ -78,7 +78,7 @@ SCENE=piperx_rig
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
-if [[ "$MODE" == rig-gui || ( "$MODE" == moveit-sim && "${2:-}" == gui ) ]]; then
+if [[ "$MODE" == rig-gui || ( "$MODE" == moveit-sim && "${2:-}" == gui ) || ( "$MODE" == vials-sim && "${3:-}" == gui ) ]]; then
   xhost +SI:localuser:"$(id -un)" >/dev/null
 fi
 
@@ -346,7 +346,7 @@ if [[ "$MODE" == vials-task ]]; then
     'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim vials "$@"' vials "${@:2}"
 fi
 if [[ "$MODE" == planner ]]; then
-  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY $MOVEIT_IMAGE bash -c \
+  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY -e AUTODEMO_SCENE $MOVEIT_IMAGE bash -c \
     'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
 fi
 if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials ]]; then
@@ -422,7 +422,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
       python3 simulation/rig/gen_piperx_rig.py --scene $GEN_SCENE --layout $L ${SKILL_JITTER:+--jitter $SKILL_JITTER}
       cd output/skill_sim && rm -f MUJOCO_LOG.TXT
       python3 /demo/simulation/bridge/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
-      exec gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1" >/dev/null
+      exec $( [[ "${3:-}" == gui ]] && echo "gz sim -v 3" || echo "gz sim -s --headless-rendering -v 3" ) /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1" >/dev/null
     echo "$MODE ready (layout $L): ./run.sh skill list | ./run.sh skill call describe_scene"
     docker wait tc_sim_$TAG >/dev/null &
     wait $!
