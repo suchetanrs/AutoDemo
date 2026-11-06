@@ -9,12 +9,18 @@ The tube body is clear: real depth drops out or reads through it, so nothing her
      (RANSAC) from the scene camera outside every mask;
   2. caps: per (camera, mask) the top band of the cloud (5 mm under its 95th-percentile height) -> centre = circle fit of
      that band (mean if the fit is implausible); observations within 2 cm in xy are one cap (all cameras fused).
-     Tube pose = upright (it stands in a hole or on a dish), bottom centre = (cap centre xy, cap top - tube length);
+     Upright or lying (V2: tubes are laid flat on the dishes) from the cap height above its support (table, or the dish
+     floor under it): cap top = r_cap (1 + cos t) + 97.5 mm sin t for an axis tilt t from horizontal, inverted on a grid;
+     tubes in a rack slot are upright. Upright: bottom centre = (cap centre xy, cap top - tube length). Lying: axis
+     direction in xy = the short horizontal extent of the cap cloud (a lying cap is 35 mm across, 13 mm along the axis),
+     the body's side = more depth points along that side above the support (sim depth sees the clear body; real depth
+     mostly not), else the side toward the nearest dish centre; axis r_cap over the support;
   3. rack: its cloud without the points near a cap (tube bodies), PCA box -> planar ICP of the rack mesh on the table
      plane (x, y, yaw; 4-fold symmetric) -> the 4 hole centres = slots, occupied by the cap within 2 cm;
   4. dishes: one cloud per dish mask (scene camera; wrist masks only if the scene camera has none), points above the
      dish height (a tube standing in it) dropped, yaw-grid + planar ICP of the dish mesh on the tray (base from its rim
-     height) -> centre, yaw, footprint; a dish holding a cap inside its inner floor is occupied;
+     height) -> centre, yaw, footprint (refitted without the points along a lying tube); a dish whose inner floor holds a
+     tube (upright: its cap; lying: its centre) is occupied;
   5. tray: PCA box + planar ICP of the tray mesh (planning-scene obstacle).
 Names are positional, stable for a static scene: slots rack_{far,near}_{left,right} (far = +x, left = +y), dishes
 dish_far / dish_near_left / dish_near_right (any other count: dish_1.. by x), tubes vial_<slot> / vial_in_<dish> /
@@ -40,6 +46,7 @@ INSTANCES = {"cap": 6, "dish": 3}
 CAP_MERGE = 0.02            # cap observations closer than this in xy are one cap
 SLOT_TOL = 0.02             # cap centre within this of a hole centre -> the slot holds that tube
 MIN_PTS = {"cap": 12, "rack": 150, "dish": 150, "tray": 300}
+LYING_MAX_DEG = 20.0        # axis tilt from horizontal below which a tube counts as lying
 
 
 def load_instance_masks(masks, cam, h, w):
@@ -66,6 +73,7 @@ class VialScene:
     def __init__(self, capture, masks, scene_cam="cam_335lg"):
         self.scene_cam = scene_cam
         self.obs = []                    # (cam, key, world points)
+        self.free = np.zeros((0, 3))     # scene camera points outside every cap mask (body-side evidence of lying tubes)
         floor = None
         for c in gp.capture_cams(capture):
             cam = gp.load_cam(capture, c)
@@ -81,6 +89,12 @@ class VialScene:
                 if sel.sum() >= MIN_PTS[kind(key)]:
                     self.obs.append((c, key, Pw[sel]))
             if c == scene_cam:
+                capm = np.zeros(len(P), bool)
+                for key, m in ms.items():
+                    if kind(key) == "cap":
+                        capm |= ndimage.binary_dilation(m, iterations=3)[uv[:, 1], uv[:, 0]]
+                F = Pw[~capm & np.isfinite(Pw).all(1)]
+                self.free = F[:: max(1, len(F) // 60000)]
                 L = gp.LIGHTBOX
                 fl = (~any_mask & (Pw[:, 0] > L["x"][0]) & (Pw[:, 0] < L["x"][1]) & (Pw[:, 1] > L["y"][0])
                       & (Pw[:, 1] < L["y"][1]) & (np.abs(Pw[:, 2]) < 0.05))
@@ -123,7 +137,7 @@ def caps(sc):
         ctr, r = gp.fit_circle(band[:, :2]) if len(band) >= 15 else (band[:, :2].mean(0), 0.0)
         if not (0.008 < r < 0.03) or np.linalg.norm(ctr - band[:, :2].mean(0)) > 0.015:
             ctr = band[:, :2].mean(0)
-        found.append(dict(xy=ctr, top_z=top, n=len(P), view=f"{c}:{key}:{len(P)}"))
+        found.append(dict(xy=ctr, top_z=top, n=len(P), view=f"{c}:{key}:{len(P)}", P=P))
     merged = []
     for f in sorted(found, key=lambda f: -f["n"]):
         for m in merged:
@@ -137,8 +151,47 @@ def caps(sc):
         w = np.array([o["n"] for o in m["obs"]], float)
         xy = (np.array([o["xy"] for o in m["obs"]]) * w[:, None]).sum(0) / w.sum()
         top = float((np.array([o["top_z"] for o in m["obs"]]) * w).sum() / w.sum())
-        out.append(dict(xy=xy, top_z=top, n_points=int(w.sum()), views=[o["view"] for o in m["obs"]]))
+        out.append(dict(xy=xy, top_z=top, n_points=int(w.sum()), views=[o["view"] for o in m["obs"]],
+                        P=np.vstack([o["P"] for o in m["obs"]])))
     return out
+
+
+def tilt_from_cap(h_top, r_cap):
+    """Axis tilt from horizontal [deg] of a tube resting on a support whose cap top is h_top above it (model in the
+    module docstring; 0 = lying, 90 = upright)."""
+    t = np.radians(np.arange(0.0, 90.01, 0.5))
+    f = r_cap * (1 + np.cos(t)) + 0.0975 * np.sin(t)
+    return float(np.degrees(t[np.argmin(np.abs(f - h_top))]))
+
+
+def lying_axis(c, sc, dish_list, L, cap_h):
+    """Unit xy direction from the cap of a lying tube toward its bottom, and how it was found."""
+    P = c["P"][:, :2] - c["P"][:, :2].mean(0)
+    ev, V = np.linalg.eigh(np.cov(P.T)) if len(P) >= 8 else (np.ones(2), np.eye(2))
+    if ev[0] > 0 and math.sqrt(ev[1] / ev[0]) > 1.4:
+        cand, how = [V[:, 0], -V[:, 0]], "cap extent"
+    else:                                         # cap seen end-on / too few points: try 12 directions
+        cand = [np.array([math.cos(a), math.sin(a)]) for a in np.radians(np.arange(0, 360, 30))]
+        how = "12 directions"
+    support = c["top_z"] - 2 * c["r_cap"]
+    counts = []
+    for d in cand:
+        rel = sc.free[:, :2] - c["xy"]
+        s = rel @ d
+        perp = np.abs(rel @ np.array([-d[1], d[0]]))
+        counts.append(int(np.sum((s > 0.012) & (s < L - cap_h) & (perp < 0.016) & (sc.free[:, 2] > support + 0.008))))
+    best = int(np.argmax(counts))
+    rest = [n for i, n in enumerate(counts) if i != best]
+    if counts[best] >= 20 and counts[best] >= 2 * max(rest + [0]):
+        return cand[best], f"{how} + body points {counts}"
+    if dish_list:                                 # no body evidence: the body lies toward the nearest dish centre
+        dc = min((np.array(d["T_obj"])[:2, 3] for d in dish_list), key=lambda x: np.linalg.norm(x - c["xy"]))
+        if np.linalg.norm(dc - c["xy"]) < 0.15:
+            to = (dc - c["xy"]) / max(np.linalg.norm(dc - c["xy"]), 1e-6)
+            if how == "12 directions":
+                return to, "toward the dish centre"
+            return max(cand, key=lambda d: d @ to), f"{how} + toward the dish centre"
+    return cand[best], f"{how} (weak: body points {counts})"
 
 
 def rack(sc, cap_list):
@@ -190,7 +243,8 @@ def slot_names(xys):
     return names
 
 
-def dishes(sc, cap_list):
+def dishes(sc, cap_list, avoid=()):
+    """avoid: [(p0, p1)] axis segments of lying tubes: their points are not the dish."""
     mdl = gp.model("dish")
     obs = sc.of("dish", cams=[sc.scene_cam]) or sc.of("dish")
     H = mdl.meta["size"][2]
@@ -198,6 +252,8 @@ def dishes(sc, cap_list):
     for c, key, P in obs:
         z_tab = sc.table_z(*P[:, :2].mean(0))
         P = P[P[:, 2] < z_tab + 0.012 + H]           # a tube standing in the dish is not the dish (tray 4 mm + dish)
+        for p0, p1 in avoid:
+            P = P[seg_dist(P, p0, p1) > 0.02]
         if len(P) < MIN_PTS["dish"]:
             continue
         P = gp.clean_cloud(P)
@@ -218,6 +274,13 @@ def dishes(sc, cap_list):
         held = [c for c in cap_list if footprint_inside(T, np.array(d["inner_floor"]) / 2, c["xy"])]
         d.update(name=n, occupied=bool(held))
     return sorted(out, key=lambda d: d["name"])
+
+
+def seg_dist(P, p0, p1):
+    """Distance of each point of P to the segment p0-p1."""
+    d = p1 - p0
+    t = np.clip((P - p0) @ d / max(d @ d, 1e-9), 0, 1)
+    return np.linalg.norm(P - (p0 + t[:, None] * d), axis=1)
 
 
 def dish_names(xys):
@@ -251,21 +314,47 @@ def estimate(capture, masks):
     """The vial scene of one capture (see the module docstring)."""
     t0 = time.time()
     sc = VialScene(capture, masks)
-    L = gp.model("vial").meta["length"]
+    vm = gp.model("vial").meta
+    L, cap_h, r_cap = vm["length"], vm["cap_height"], vm["cap_radius"]
     cl = caps(sc)
     rk = rack(sc, cl)
     ds = dishes(sc, cl)
     tr = tray(sc)
+    slots = {}
+    for c in cl:
+        c["r_cap"] = r_cap
+        near = [s for s in rk.get("slots", []) if np.linalg.norm(np.array(s["xy"]) - c["xy"]) < SLOT_TOL] if rk.get("ok") \
+            else []
+        slots[id(c)] = near[0]["name"] if near else None
+    # pose of every tube: upright, or lying (cap height over its support: the dish floor under the cap, else the table)
+    floor = gp.model("dish").meta["floor"]
+    for c in cl:
+        under = next((d for d in ds if footprint_inside(np.array(d["T_obj"]), np.array(d["size"][:2]) / 2, c["xy"])), None)
+        support = (np.array(under["T_obj"])[2, 3] + floor) if under else sc.table_z(*c["xy"])
+        c["tilt"] = 90.0 if slots[id(c)] else tilt_from_cap(c["top_z"] - support, r_cap)
+        c["lying"] = c["tilt"] < LYING_MAX_DEG
+        if c["lying"]:
+            d, c["axis_from"] = lying_axis(c, sc, ds, L, cap_h)
+            ctr = np.array([c["xy"][0], c["xy"][1], c["top_z"] - r_cap])
+            z = -np.array([d[0], d[1], 0.0])                  # tube z: bottom -> cap
+            x = np.cross([0.0, 0.0, 1.0], z)
+            T = np.eye(4)
+            T[:3, :3] = np.column_stack([x, np.cross(z, x), z])
+            T[:3, 3] = ctr - z * (L - cap_h / 2)
+            c["T"] = T
+        else:
+            c["T"] = yaw_T(c["xy"][0], c["xy"][1], c["top_z"] - L, 0.0)
+    avoid = [(c["T"][:3, 3], c["T"][:3, 3] + c["T"][:3, 2] * L) for c in cl if c["lying"]]
+    if avoid:                                       # refit the dishes without the lying tubes' points
+        ds = dishes(sc, cl, avoid) or ds
     vials, k_table = [], 0
     for c in sorted(cl, key=lambda c: (-c["xy"][0], -c["xy"][1])):
-        xy, z = c["xy"], c["top_z"] - L
-        T = yaw_T(xy[0], xy[1], z, 0.0)
-        slot = None
-        if rk.get("ok"):
-            near = [s for s in rk["slots"] if np.linalg.norm(np.array(s["xy"]) - xy) < SLOT_TOL]
-            slot = near[0]["name"] if near else None
-        dish = next((d["name"] for d in ds if footprint_inside(np.array(d["T_obj"]), np.array(d["inner_floor"]) / 2, xy)),
-                    None)
+        T, xy = c["T"], c["xy"]
+        ctr = (T @ np.array([0, 0, L / 2, 1.0]))[:3]
+        key_xy = ctr[:2] if c["lying"] else xy        # what must be inside a dish's inner floor
+        slot = slots[id(c)]
+        dish = next((d["name"] for d in ds if footprint_inside(np.array(d["T_obj"]), np.array(d["inner_floor"]) / 2,
+                                                                key_xy)), None)
         if slot:
             loc, name = "rack", f"vial_{slot}"
         elif dish:
@@ -274,8 +363,12 @@ def estimate(capture, masks):
             k_table += 1
             loc, name = "table", f"vial_on_table_{k_table}"
         vials.append(dict(name=name, location=loc, slot=slot, dish=dish, T_obj=T.round(6).tolist(),
-                          pose=dict(x=round(float(xy[0]), 4), y=round(float(xy[1]), 4), z=round(float(z), 4)),
-                          cap_top_z=round(c["top_z"], 4), n_points=c["n_points"], views=c["views"]))
+                          pose=dict(x=round(float(T[0, 3]), 4), y=round(float(T[1, 3]), 4), z=round(float(T[2, 3]), 4)),
+                          centre=ctr.round(4).tolist(), lying=bool(c["lying"]), tilt_deg=round(c["tilt"], 1),
+                          axis_from=c.get("axis_from"), cap_top_z=round(c["top_z"], 4), n_points=c["n_points"],
+                          views=c["views"]))
+    for d in ds:
+        d["occupied"] = any(v["dish"] == d["name"] for v in vials)
     z_tab = sc.table_z(*(np.array(rk["T_obj"])[:2, 3] if rk.get("ok") else (0.5, 0.0)))
     return dict(vials=vials, rack=rk, dishes=ds, tray=tr, table_z=round(z_tab, 4),
                 floor=None if sc.floor is None else dict(normal=sc.floor["normal"].round(5).tolist(), d=round(sc.floor["d"], 5)),
