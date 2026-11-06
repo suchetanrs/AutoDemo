@@ -165,7 +165,8 @@ def tilt_from_cap(h_top, r_cap):
 
 
 def lying_axis(c, sc, dish_list, L, cap_h):
-    """Unit xy direction from the cap of a lying tube toward its bottom, and how it was found."""
+    """Unit xy direction from the cap of a lying tube toward its bottom, how it was found, and whether that rests on
+    evidence (cap extent or body points; False = a guess)."""
     P = c["P"][:, :2] - c["P"][:, :2].mean(0)
     ev, V = np.linalg.eigh(np.cov(P.T)) if len(P) >= 8 else (np.ones(2), np.eye(2))
     if ev[0] > 0 and math.sqrt(ev[1] / ev[0]) > 1.4:
@@ -183,15 +184,15 @@ def lying_axis(c, sc, dish_list, L, cap_h):
     best = int(np.argmax(counts))
     rest = [n for i, n in enumerate(counts) if i != best]
     if counts[best] >= 20 and counts[best] >= 2 * max(rest + [0]):
-        return cand[best], f"{how} + body points {counts}"
+        return cand[best], f"{how} + body points {counts}", True
     if dish_list:                                 # no body evidence: the body lies toward the nearest dish centre
         dc = min((np.array(d["T_obj"])[:2, 3] for d in dish_list), key=lambda x: np.linalg.norm(x - c["xy"]))
         if np.linalg.norm(dc - c["xy"]) < 0.15:
             to = (dc - c["xy"]) / max(np.linalg.norm(dc - c["xy"]), 1e-6)
             if how == "12 directions":
-                return to, "toward the dish centre"
-            return max(cand, key=lambda d: d @ to), f"{how} + toward the dish centre"
-    return cand[best], f"{how} (weak: body points {counts})"
+                return to, "toward the dish centre (guess)", False
+            return max(cand, key=lambda d: d @ to), f"{how} + toward the dish centre", True
+    return cand[best], f"{how} (weak: body points {counts})", how == "cap extent"
 
 
 def rack(sc, cap_list):
@@ -247,6 +248,11 @@ def dishes(sc, cap_list, avoid=()):
     """avoid: [(p0, p1)] axis segments of lying tubes: their points are not the dish."""
     mdl = gp.model("dish")
     obs = sc.of("dish", cams=[sc.scene_cam]) or sc.of("dish")
+    # the verifier labels a dish crop holding a lying tube's blue cap "cap" (sim 2026-11-06): dish-sized cap masks are dishes
+    for c, key, P in sc.of("cap", cams=[sc.scene_cam]):
+        ext = np.percentile(P[:, :2], 98, axis=0) - np.percentile(P[:, :2], 2, axis=0)
+        if 0.08 < ext.max() < 0.22:
+            obs.append((c, key, P))
     H = mdl.meta["size"][2]
     out = []
     for c, key, P in obs:
@@ -334,7 +340,7 @@ def estimate(capture, masks):
         c["tilt"] = 90.0 if slots[id(c)] else tilt_from_cap(c["top_z"] - support, r_cap)
         c["lying"] = c["tilt"] < LYING_MAX_DEG
         if c["lying"]:
-            d, c["axis_from"] = lying_axis(c, sc, ds, L, cap_h)
+            d, c["axis_from"], c["axis_known"] = lying_axis(c, sc, ds, L, cap_h)
             ctr = np.array([c["xy"][0], c["xy"][1], c["top_z"] - r_cap])
             z = -np.array([d[0], d[1], 0.0])                  # tube z: bottom -> cap
             x = np.cross([0.0, 0.0, 1.0], z)
@@ -351,7 +357,8 @@ def estimate(capture, masks):
     for c in sorted(cl, key=lambda c: (-c["xy"][0], -c["xy"][1])):
         T, xy = c["T"], c["xy"]
         ctr = (T @ np.array([0, 0, L / 2, 1.0]))[:3]
-        key_xy = ctr[:2] if c["lying"] else xy        # what must be inside a dish's inner floor
+        # what must be inside a dish's inner floor: a lying tube's centre when its axis rests on evidence, else its cap
+        key_xy = ctr[:2] if c["lying"] and c.get("axis_known") else xy
         slot = slots[id(c)]
         dish = next((d["name"] for d in ds if footprint_inside(np.array(d["T_obj"]), np.array(d["inner_floor"]) / 2,
                                                                 key_xy)), None)
