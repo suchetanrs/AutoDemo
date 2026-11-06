@@ -86,7 +86,8 @@ class VialGeometry:
     # table, where the right arm needs pitch >= 45 deg (>= 30 deg from 9 cm up)
     # (2026-11-06: at 4.5-7.5 cm the closed right fingers reached the left fingers on the cap in every handover;
     # in the dish the right fingertips stay inside the dish's inner floor, so a low grasp only has to clear the floor)
-    BODY = ((0.04, 45), (0.05, 45), (0.04, 60), (0.03, 60), (0.05, 60), (0.03, 75))
+    BODY = ((0.05, 45), (0.05, 60), (0.045, 45), (0.045, 60), (0.04, 45), (0.04, 60))   # at / above the CoM (4 cm, water-filled):
+                                                                                     # below it the tube fell over in the hand
     # left hand's heading offsets at the handover, best first (sim search 2026-11-06: turns toward -y leave room for the
     # right hand coming from the right; 0 / +-20 had no left IK, +40 / +60 no right IK)
     HANDOVER_TURNS = (-40, -60, -20, 0, 20, 40, 60)

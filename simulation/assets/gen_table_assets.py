@@ -368,10 +368,17 @@ def build(name, out):
     # mass properties from the convex pieces (overlaps at segment joints are tiny)
     vol = sum(p.volume for p in pieces)
     rho = MASS[name] / vol
-    com = sum(p.volume * p.center_mass for p in pieces) / vol
+    dens = [rho] * len(pieces)
+    if name == "vial":      # a 13 g shell (uniform) + 47 g of water in the body up to 7 cm: CoM ~4 cm up, not ~6 (uniform
+        # pieces make the cap end heavy; a tube held below that CoM is an inverted pendulum and fell over in the hand)
+        wet = [i for i, p in enumerate(pieces) if p.bounds[1][2] <= 0.0705]
+        v_wet = sum(pieces[i].volume for i in wet)
+        dens = [0.013 / vol + (0.047 / v_wet if i in wet else 0.0) for i in range(len(pieces))]
+    m_tot = sum(dn * p.volume for dn, p in zip(dens, pieces))
+    com = sum(dn * p.volume * p.center_mass for dn, p in zip(dens, pieces)) / m_tot
     I = np.zeros((3, 3))
-    for p in pieces:
-        p.density = rho
+    for dn, p in zip(dens, pieces):
+        p.density = dn
         r = p.center_mass - com
         I += p.moment_inertia + p.mass * (r @ r * np.eye(3) - np.outer(r, r))
     lo, hi = visual.bounds
