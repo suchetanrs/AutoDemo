@@ -1,7 +1,0 @@
-# Same cup, collisions from CoACD of the render mesh instead of the shipped hulls.
-# Exercises the CoACD path of the pipeline (none of the 4 ReplicaCAD inputs needs it).
-name: replicacad_cup_01_coacd
-description: ReplicaCAD apartment cup 01, CoACD collisions. ReplicaCAD licence, local use only.
-up_axis: y
-collision_from_visual: always
-coacd: {threshold: 0.05, max_convex_hull: 12, seed: 0}

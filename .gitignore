@@ -18,6 +18,3 @@ MUJOCO_LOG.TXT
 # Python
 __pycache__/
 *.pyc
-
-# Downloaded third-party assets (archive/: ReplicaCAD, PartNet). Never commit these (licences, size).
-/assets/

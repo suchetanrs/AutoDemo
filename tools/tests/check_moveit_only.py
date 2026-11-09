@@ -5,7 +5,7 @@ MoveIt in the pipeline (execution/, planning/, tasks/, perception/, real_rig/, s
   python3 tools/tests/check_moveit_only.py        exit 0 = PASS
 
 Rules (comments and docstrings are ignored):
-  1. no planning/piperx_ik.py and no reference to piperx_ik anywhere (archive/ excepted);
+  1. no planning/piperx_ik.py and no reference to piperx_ik anywhere;
   2. no definitions of hand-rolled motion helpers (IK solvers, Cartesian / joint path generators, min-jerk / retiming,
      point-vs-box clearance or path checks, waypoint / lift / drop searches with their own IK);
   3. no quintic (min-jerk) or smoothstep time-scaling polynomials;
