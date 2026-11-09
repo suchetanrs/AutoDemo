@@ -6,7 +6,7 @@
   describe_scene               perception only: objects, poses, sizes, confidences, on_top_of relations.
   go_home                      action: right arm to the home pose (MoveIt), gripper closed.
   pick_vial_place_in_dish      (task D / V2) action: left arm picks a tube from the rack by the cap, hands it to the
-                               right arm (perpendicular grasp of the body's lower half), the right arm lays it flat on a
+                               right arm (perpendicular grasp of the body at its CoM), the right arm lays it flat on a
                                free dish (execution/vial_task.VialTask.run), verified by a fresh capture. describe_scene in the vial scene (ctx.scene "vials") reports tubes,
                                rack slots and dishes.
 """
@@ -183,7 +183,7 @@ def pick_vial(ctx, vial="next", dish="next", max_attempts=2):
 register(Skill(
     name="pick_vial_place_in_dish",
     description=("Take one tube (50 mL, blue cap) out of the yellow rack by its cap with the LEFT arm, hand it over to the "
-                 "RIGHT arm in front of the robot (the right hand grasps the lower half of the body across the tube), and "
+                 "RIGHT arm in front of the robot (the right hand grasps the body across the tube, at its centre of mass), and "
                  "lay it flat on a free paper dish on the black tray (one tube per dish, centred, along the dish diagonal); "
                  "both arms return home and a fresh capture checks that the tube lies on that dish. vial: a tube name or "
                  "rack slot from describe_scene, or 'next'; dish: a dish name or 'next' (the first free dish the arms can "

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Task D / V2: one tube from the rack into a free dish, LYING FLAT: the LEFT arm picks it by the cap, hands it over to the
-RIGHT arm, which grasps the lower half of the body perpendicular to the tube axis and lays the tube on the dish. Perception only (perception/pose/vial_pose.py through the service), MoveIt only (planning/piperx_moveit).
+RIGHT arm, which grasps the body (below the cap, at the CoM) perpendicular to the tube axis and lays the tube on the dish. Perception only (perception/pose/vial_pose.py through the service), MoveIt only (planning/piperx_moveit).
 
 Runs in the MoveIt image with a CameraSource and a RobotExecutor (execution/interfaces.py; sim or real backend). Never
 talks to Gazebo; never reads a sim pose.
@@ -10,7 +10,7 @@ talks to Gazebo; never reads a sim pose.
     A  left:  OMPL to the pre-grasp, Pilz LIN approach to the cap (fingers may touch the tube), tube attached,
               Pilz LIN lift out of the hole (the tube may touch the rack while it leaves the hole)
     B  both:  handover search (tube centre in front of both arms x left heading turn x tube tilt about k = axis x left jaw
-              (k stays horizontal: no swing about the cap pinch) x right-arm perpendicular grasps of the body's lower half:
+              (k stays horizontal: no swing about the cap pinch) x right-arm perpendicular grasps of the body at the CoM:
               IK with the other arm, closed jaws and the attached tube in the scene), ONE both_arms
               OMPL plan to the rendezvous (left holding the tube, right at its pre-grasp), right Pilz LIN approach;
               tube moved to the right hand; left Pilz LIN retreat + OMPL home
@@ -42,8 +42,10 @@ from planning.piperx_moveit.api import PiperXMoveIt, pose7
 
 HOLD_MIN = {"cap": 0.02, "body": 0.015}     # jaw opening [m] above which the tube is between the fingers
 OPEN_W = 0.055                              # right approach / release opening (body 29 mm; real gripper max ~70 mm)
-RELEASE_CAP = 0.040                         # left lets go of the cap at the handover (2.5 mm a side: the right hand is near)
-OPEN_CAP = 0.045                            # left approach to a cap (35 mm): fingers clear the neighbour caps at 55 mm
+RELEASE_CAP = 0.005                         # left lets go of the cap at the handover: cap + 2.5 mm a side (right hand near)
+OPEN_CAP = 0.010                            # left approach to a cap: cap + 5 mm a side (clears the neighbour caps)
+GRIP_EFFORT = 2.0                           # squeeze [N per finger]: the sim's default 10 N sank the fingers ~7 mm into
+                                            # the 12.5 g tube's cap (MuJoCo contacts are soft for light bodies): it slipped
 SETTLE_S = 2.0                              # pause after the rendezvous before the right approach
 CLOSE_SPEED = 0.02                          # slow close (task C: step closes push / tunnel light objects)
 PLAN_BUDGET_S = float(os.environ.get("VIAL_PLAN_BUDGET_S", 180))
@@ -86,10 +88,10 @@ class VialGeometry:
     # 2026-11-07: 0/96 lying places at 6 and 10 mm, 13-15/96 at 15 mm, 24-37/96 at 20 mm)
     PLACE_CLEAR = (0.015, 0.020)
     LEFT_PITCH = (45, 30, 60, 15, 75)
-    # V2 handover: the RIGHT hand grasps the BOTTOM HALF of the body perpendicular to the tube axis (approach and jaws both
-    # perpendicular to it). Grasp heights from the tube bottom, best first: 4 cm = the water-filled CoM (a pinch is a hinge
-    # about the jaw axis: at the CoM the tube does not swing in the hand), all inside the lower half (body 0-10.2 cm).
-    BODY_Z = (0.04, 0.035, 0.045)
+    # V2 handover: the RIGHT hand grasps the body below the cap perpendicular to the tube axis (approach and jaws both
+    # perpendicular to it), at the tube's CoM (vial model.json; the empty conical tube: 75 mm over the tip) + these offsets,
+    # best first: a pinch is a hinge about the jaw axis (no torsional friction in MuJoCo), held off the CoM the tube swings
+    BODY_DZ = (0.0, -0.005, 0.005)
     # grasp depth (both grasps): the tube axis crosses the approach axis at the finger pads' mid-length (planning/piperx_kin
     # Rig.finger_pad, from the finger mesh: pad z -16.2..+18.0 mm in the TCP frame, mid +0.9 mm), so the whole cross-section
     # (body 29 mm, cap 35 mm vs a 34.2 mm pad) sits between the pads, not at the fingertips (V2 had the body axis 12 mm deep)
@@ -116,6 +118,9 @@ class VialGeometry:
         m = self.models["vial"].meta
         self.L, self.cap_z = m["length"], m["length"] - m["cap_height"] / 2
         self.r_cap, self.r_body = m["cap_radius"], m["body_radius"]
+        self.on_cap, self.on_body = 2 * self.r_cap - 0.001, 2 * self.r_body - 0.001   # jaws closed on it (planning scene)
+        self.open_cap, self.release_cap = 2 * self.r_cap + OPEN_CAP, 2 * self.r_cap + RELEASE_CAP
+        self.body_z = [m["com"][2] + dz for dz in self.BODY_DZ]
         self.pad = pk.Rig().finger_pad("left")      # same finger on both arms
         self.depth = self.pad["z_mid"]              # tube axis this far along the approach past the TCP
         self.base = {a: np.array(pk.GEOMETRY["arm_base"][a][:2]) for a in ("left", "right")}
@@ -215,13 +220,12 @@ class VialGeometry:
         return out
 
     def body_grasps(self, T_vial, arm="right"):
-        """Perpendicular grasps of the lower body half: the axis at the pad centre (self.depth past the TCP) at height BODY_Z, approach
-        perpendicular to the axis
-        (12 directions around it, the BODY_PHI closest to the arm's natural reach first, none pointing up), jaws
+        """Perpendicular grasps of the body: the axis at the pad centre (self.depth past the TCP) at the heights body_z, approach
+        perpendicular to the axis (12 directions around it, the BODY_PHI closest to the arm's natural reach first, none pointing up), jaws
         perpendicular to both (either sign: the 180-deg twin is another wrist branch)."""
         sh = np.append(self.base[arm], 0.25)                      # roughly the shoulder
         out = []
-        for z in self.BODY_Z:
+        for z in self.body_z:
             p = (T_vial @ np.array([0, 0, z, 1.0]))[:3]
             nat = p - sh
             nat[2] -= 0.6 * np.linalg.norm(nat[:2])                # reach out and ~30 deg down
@@ -313,10 +317,10 @@ class VialTask:
     def jaw(self, arm):
         return float(self.st()["arms"][arm]["grip"])
 
-    def grip(self, arm, w, speed=None, settle=0.0):
+    def grip(self, arm, w, speed=None, settle=0.0, effort=None):
         """Direct gripper command, then 1 s of robot time (+ travel at speed + settle) before the opening is read."""
         t = 1.0 + (abs(w - self.jaw(arm)) / speed if speed else 0.0) + settle
-        self.rig.gripper(arm, w, speed=speed, wait=False)
+        self.rig.gripper(arm, w, speed=speed, wait=False, effort=effort)
         self.robot.sleep(t)
         return self.jaw(arm)
 
@@ -376,10 +380,10 @@ class VialTask:
                 why.append("budget")
                 break
             rig.set_state(st)
-            rig.set_jaws("left", 0.034)                    # the grasp with the jaws closed on the cap
+            rig.set_jaws("left", g.on_cap)                 # the grasp with the jaws closed on the cap
             rig.allow(vial, hand)
             q_g = self.solve("left", T_g, (None, pk.HOME))
-            rig.set_jaws("left", OPEN_CAP)
+            rig.set_jaws("left", g.open_cap)
             if q_g is None:
                 rig.allow(vial, hand, False)
                 continue
@@ -402,7 +406,7 @@ class VialTask:
             T_g = T_of(rig.fk("left", q_g))
             T_tcp_v = np.linalg.inv(T_g) @ T_v
             self.plan_state(left=q_g)
-            rig.set_jaws("left", 0.035)
+            rig.set_jaws("left", g.on_cap)
             rig.attach(vial, "left", meshes=self.held_meshes(T_tcp_v))
             rig.allow(vial, ["rack"])
             T_l = T_g.copy()
@@ -483,7 +487,7 @@ class VialTask:
                 rig.set_jaws("right", OPEN_W)
                 for label, T_gR in g.body_grasps(T_vh):
                     rig.allow(vial, hR)
-                    rig.set_jaws("right", 0.028)            # the grasp with the jaws closed on the body
+                    rig.set_jaws("right", g.on_body)        # the grasp with the jaws closed on the body
                     q_r = self.solve("right", T_gR, (None,) if q_ok is None else (q_ok, None), timeout=None)
                     rig.set_jaws("right", OPEN_W)
                     q_rp = None if q_r is None else self.solve("right", g.back(T_gR, g.PRE), (q_r, q_r))
@@ -518,13 +522,13 @@ class VialTask:
                     q_rg = rig.end_q(app[0], "right")
                     # transfer in the scene: the tube goes to the right hand where it is
                     self.plan_state(right=q_rg)
-                    rig.set_jaws("right", 0.028)
+                    rig.set_jaws("right", g.on_body)
                     rig.detach(vial, "left", remove=False)
                     T_gR_end = T_of(rig.fk("right", q_rg))
                     T_tcpR_v = np.linalg.inv(T_gR_end) @ T_vh
                     rig.attach(vial, "right", meshes=self.held_meshes(T_tcpR_v))
                     rig.allow(vial, hL + hR)
-                    rig.set_jaws("left", RELEASE_CAP)
+                    rig.set_jaws("left", g.release_cap)
                     T_l = T_of(rig.fk("left", q_l))
                     ret = (None, None)
                     for T_r in g.retreats(T_l):
@@ -555,7 +559,7 @@ class VialTask:
                     self.plan_state(left=q_l, right=q_rg)
                     rig.attach(vial, "left", meshes=self.held_meshes(np.linalg.inv(T_of(rig.fk("left", q_l))) @ T_vh))
                     rig.allow(vial, hR, False)
-                    rig.set_jaws("left", 0.035)
+                    rig.set_jaws("left", g.on_cap)
                     self.plan_state(left=q_l, right=q_r0)
         if not stats.get("found"):
             raise NoPlan(f"handover: no feasible rendezvous ({tried} handover poses with both IKs, rendezvous / approach / "
@@ -695,16 +699,16 @@ class VialTask:
             return outcome
         pick, hand, place = p["pick"], p["handover"], p["place"]
         arm = "right" if hand else "left"
-        self.grip("left", OPEN_CAP)
+        self.grip("left", self.g.open_cap)
         self.run_traj("left_to_pregrasp", *pick["to_pre"], moves)
         self.run_traj("left_approach", *pick["approach"], moves)
-        jaws["left_closed"] = round(self.grip("left", 0.0, speed=CLOSE_SPEED), 4)
+        jaws["left_closed"] = round(self.grip("left", 0.0, speed=CLOSE_SPEED, effort=GRIP_EFFORT), 4)
         self.probe(rec, "left_grasp", GRASP_FRAMES)
         if jaws["left_closed"] < HOLD_MIN["cap"]:
             self.say(f"left jaws closed to {jaws['left_closed'] * 1000:.1f} mm: cap missed")
             if hold:
                 return stop("grasp failed (empty jaws)")
-            self.grip("left", OPEN_CAP)
+            self.grip("left", self.g.open_cap)
             self.rig.set_state()
             self.rig.allow(rec["vial"], self.rig.hand_links("left"))
             traj, info = self.rig.plan("left", pose7(self.g.back(pick["T_g"], self.g.PRE)), planner="lin", kind="retreat")
@@ -723,12 +727,12 @@ class VialTask:
             if self.jaw("left") < HOLD_MIN["cap"]:
                 return stop("dropped during carry")
             self.run_traj("right_approach", *hand["approach"], moves)
-            jaws["right_closed"] = round(self.grip("right", 0.0, speed=CLOSE_SPEED), 4)
+            jaws["right_closed"] = round(self.grip("right", 0.0, speed=CLOSE_SPEED, effort=GRIP_EFFORT), 4)
             self.probe(rec, "right_grasp", GRASP_FRAMES)
             if jaws["right_closed"] < HOLD_MIN["body"]:
                 self.say(f"right jaws closed to {jaws['right_closed'] * 1000:.1f} mm: handover grasp missed")
                 return stop("handover failed (right jaws empty)")
-            jaws["left_released"] = round(self.grip("left", RELEASE_CAP, settle=0.5), 4)
+            jaws["left_released"] = round(self.grip("left", self.g.release_cap, settle=0.5), 4)
             self.run_traj("left_retreat", *hand["retreat"], moves)
             self.run_traj("left_home", *hand["left_home"], moves)
             self.probe(rec, "after_handover")
