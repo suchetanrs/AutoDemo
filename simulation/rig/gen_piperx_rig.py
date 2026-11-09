@@ -107,14 +107,37 @@ CUP_ON_PLATE = (0.03, -0.042)
 OBJECT_MU = {"plate": 0.6, "bowl": 0.5, "bin": 0.5, "cup": 0.5, "vial": 0.5, "rack": 0.8, "dish": 0.5, "tray": 0.5}
 # Task D (vials), arm frame (x, y, yaw_deg), from the 2026-11-05 captures (VIALS_FEASIBILITY.md, scene_measure.json):
 # rack top centre (0.50, 0.20) +- 1 cm and caps at (0.529, 0.249), (0.473, 0.252), (0.543, 0.195) -> rack (0.505, 0.222);
-# tray x 0.34-0.69 / y -0.44..-0.01 (~0.40 x 0.44); dishes far (0.616, -0.236), near-left (0.434, -0.094), near-right
-# (0.453, -0.336). Rack, tray and dishes are static (the dishes rest on the tray floor).
-VIAL_POSES = {"rack": (0.505, 0.222, 0.0), "tray": (0.52, -0.225, 0.0),
-              "dish_1": (0.616, -0.236, 0.0), "dish_2": (0.434, -0.094, 0.0), "dish_3": (0.453, -0.336, 0.0)}
+# tray centre (0.52, -0.225). The dishes sit on the tray at perception/object_models/vial_scene.yaml dish_layout (tray
+# frame), lift_on_tray above its floor. Rack, tray and dishes are static.
+VIAL_SPEC = yaml.safe_load((OBJ_MODELS / "vial_scene.yaml").read_text())
+VIAL_POSES = {"rack": (0.505, 0.222, 0.0), "tray": (0.52, -0.225, 0.0)}
 STATIC = ("rack", "tray", "dish")
-# rack holes holding a vial, in the rack frame (the real rig: far+Y, near+Y, far-Y filled; near-Y empty)
-VIAL_LAYOUTS = {"vials1": ((0.0275, 0.0275),), "vials2": ((0.0275, 0.0275), (-0.0275, 0.0275)),
-                "vials3": ((0.0275, 0.0275), (-0.0275, 0.0275), (0.0275, -0.0275))}
+# rack holes holding a vial, by name (rack/model.json "holes" sorted far+Y, far-Y, near+Y, near-Y; the real rig: far+Y,
+# near+Y, far-Y filled; near-Y empty)
+VIAL_LAYOUTS = {"vials1": ("far_left",), "vials2": ("far_left", "near_left"), "vials3": ("far_left", "near_left", "far_right")}
+RACK_HOLE = {"far_left": 0, "far_right": 1, "near_left": 2, "near_right": 3}
+
+
+def tube_rest_z(rack, vial):
+    """Height of a conical tube's tip over the rack bottom when it sits upright in a hole: the lowest tip height at which
+    the tube's silhouette (tip radius -> body radius over the cone, then the body) clears the hole profile r(z) (both
+    piecewise linear, so checking the vertices of each against the other suffices)."""
+    r_tip, r_b, h_c = vial["tip_radius"], vial["body_radius"], vial["cone_length"]
+    zp, rp = np.array(rack["profile"]).T
+
+    def tube_r(h):                      # tube radius at height h over its tip
+        return np.where(h < 0, -1.0, np.minimum(r_b, r_tip + (r_b - r_tip) * h / h_c))
+    tip = 0.0
+    for z, r in zip(zp, rp):           # profile vertices vs the tube silhouette
+        if r < r_b:
+            tip = max(tip, z - (max(r, r_tip) - r_tip) * h_c / (r_b - r_tip))
+    for rt, ht in ((r_tip, 0.0), (r_b, h_c)):   # tube vertices vs the profile segments
+        k = np.nonzero((rp[:-1] <= rt) & (rp[1:] > rt))[0]
+        if len(k):
+            i = k[0]
+            tip = max(tip, zp[i] + (rt - rp[i]) / (rp[i + 1] - rp[i]) * (zp[i + 1] - zp[i]) - ht)
+    assert (tube_r(zp - tip) <= rp + 1e-6).all()
+    return float(tip)
 
 
 def keep_inside_lightbox(name, x, y, yaw, clear=0.003):
@@ -585,6 +608,10 @@ def vials_scene(layout, rng, models_dir, world_path):
     """Task D world objects (SDF includes) + <world>_gt.json (scorer only). rng: jitter rack / dishes +-1 cm, +-8 deg
     (tray +-1 cm), the same offset for the tray and its dishes."""
     poses = dict(VIAL_POSES)
+    tx, ty, tyaw = poses["tray"]
+    ct, st = math.cos(math.radians(tyaw)), math.sin(math.radians(tyaw))
+    for n, (u, v, yaw) in VIAL_SPEC["dish_layout"].items():
+        poses[n] = (tx + ct * u - st * v, ty + st * u + ct * v, tyaw + yaw)
     if rng is not None:
         def jit(p, d=0.01, yaw=8.0):
             return (p[0] + rng.uniform(-d, d), p[1] + rng.uniform(-d, d), p[2] + rng.uniform(-yaw, yaw))
@@ -597,14 +624,18 @@ def vials_scene(layout, rng, models_dir, world_path):
             poses[n] = jit(poses[n], 0.006, 6.0)
         print("jitter: " + ", ".join(f"{n} ({x:.4f}, {y:.4f}, {yaw:.1f})" for n, (x, y, yaw) in poses.items()))
     tray_floor = json.load(open(OBJ_MODELS / "tray" / "model.json"))["floor"]
+    dish = json.load(open(OBJ_MODELS / "dish" / "model.json"))
     rack = json.load(open(OBJ_MODELS / "rack" / "model.json"))
+    vial = json.load(open(OBJ_MODELS / "vial" / "model.json"))
     out = {}
-    for n, (x, y, yaw) in poses.items():
-        out[n] = (x, y, TABLE_Z + (tray_floor if n.startswith("dish") else 0.0) + 0.0002, yaw)
+    for n, (x, y, yaw) in poses.items():     # dishes: static, lift_on_tray over the tray floor (the real trays' 5 mm)
+        out[n] = (x, y, TABLE_Z + 0.0002 + (tray_floor + dish["lift_on_tray"] if n.startswith("dish") else 0.0), yaw)
     rx, ry, rz, ryaw = out["rack"]
     c, s_ = math.cos(math.radians(ryaw)), math.sin(math.radians(ryaw))
-    for k, (u, v) in enumerate(VIAL_LAYOUTS[layout]):
-        out[f"vial_{k + 1}"] = (rx + c * u - s_ * v, ry + s_ * u + c * v, rz + rack["hole_floor"] + 0.0005, 0.0)
+    z_tip = tube_rest_z(rack, vial)
+    for k, hole in enumerate(VIAL_LAYOUTS[layout]):
+        u, v = rack["holes"][RACK_HOLE[hole]]
+        out[f"vial_{k + 1}"] = (rx + c * u - s_ * v, ry + s_ * u + c * v, rz + z_tip + 0.0003, 0.0)
     objects = ""
     for n, (x, y, z, yaw) in out.items():
         object_model(n.split("_")[0], models_dir, n)
