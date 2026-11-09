@@ -2,35 +2,35 @@
  "name": "dish",
  "generator": "simulation/assets/gen_table_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
- "mass": 0.01,
- "density_effective": 124.92,
+ "mass": 0.012,
+ "density_effective": 136.5,
  "com": [
-  0.0,
   -0.0,
-  0.005998
+  -0.0,
+  0.008573
  ],
  "inertia": {
-  "ixx": 2.24057e-05,
-  "iyy": 2.24057e-05,
-  "izz": 4.41797e-05,
+  "ixx": 2.89158e-05,
+  "iyy": 2.89158e-05,
+  "izz": 5.63084e-05,
   "ixy": 0.0,
   "ixz": 0.0,
   "iyz": 0.0
  },
  "bbox_min": [
-  -0.0725,
-  -0.0725,
+  -0.075,
+  -0.075,
   0.0
  ],
  "bbox_max": [
-  0.0725,
-  0.0725,
-  0.018
+  0.075,
+  0.075,
+  0.025
  ],
  "colour_rgb": [
-  0.88,
-  0.84,
-  0.72
+  0.9,
+  0.87,
+  0.78
  ],
  "visual": "dish.obj",
  "visual_watertight": true,
@@ -70,17 +70,20 @@
   "collision/dish_c32.obj"
  ],
  "size": [
-  0.145,
-  0.145,
-  0.018
+  0.15,
+  0.15,
+  0.025
  ],
  "floor": 0.002,
- "wall": 0.0025,
- "flare": 0.008,
+ "wall": 0.002,
+ "flare": 0.011,
+ "bottom": 0.128,
  "inner_floor": [
-  0.12399999999999999,
-  0.12399999999999999
+  0.124,
+  0.124
  ],
  "corner_radius": 0.02,
- "material": "moulded paper"
+ "lift_on_tray": 0.005,
+ "source": "perception/object_models/vial_scene.yaml",
+ "material": "beige moulded paper"
 }

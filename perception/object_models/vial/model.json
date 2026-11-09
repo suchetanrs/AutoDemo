@@ -2,30 +2,30 @@
  "name": "vial",
  "generator": "simulation/assets/gen_table_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
- "mass": 0.06,
- "density_effective": 770.78,
+ "mass": 0.0125,
+ "density_effective": 157.76,
  "com": [
-  -0.0,
-  -0.0,
-  0.040417
+  0.0,
+  0.0,
+  0.075154
  ],
  "inertia": {
-  "ixx": 4.38902e-05,
-  "iyy": 4.38902e-05,
-  "izz": 6.24268e-06,
+  "ixx": 1.81503e-05,
+  "iyy": 1.81503e-05,
+  "izz": 2.47536e-06,
   "ixy": 0.0,
   "ixz": 0.0,
   "iyz": 0.0
  },
  "bbox_min": [
-  -0.0175,
-  -0.0175,
+  -0.0174,
+  -0.0174,
   0.0
  ],
  "bbox_max": [
-  0.0175,
-  0.0175,
-  0.115
+  0.0174,
+  0.0174,
+  0.1195
  ],
  "colour_rgb": [
   0.85,
@@ -42,19 +42,29 @@
   "collision/vial_c04.obj",
   "collision/vial_c05.obj",
   "collision/vial_c06.obj",
-  "collision/vial_c07.obj"
+  "collision/vial_c07.obj",
+  "collision/vial_c08.obj",
+  "collision/vial_c09.obj"
  ],
  "size": [
-  0.035,
-  0.035,
-  0.115
+  0.03479,
+  0.03479,
+  0.1195
  ],
- "body_radius": 0.0145,
- "body_length": 0.102,
- "cap_radius": 0.0175,
- "cap_height": 0.013000000000000012,
- "length": 0.115,
- "material": "clear polypropylene body, dark-blue HDPE cap",
+ "length": 0.1195,
+ "length_no_cap": 0.11634,
+ "body_radius": 0.014575,
+ "body_inner_radius": 0.0137,
+ "body_length": 0.1025,
+ "cap_radius": 0.017395,
+ "cap_height": 0.017,
+ "cone_length": 0.0163,
+ "tip_radius": 0.003,
+ "cone_half_angle_deg": 35.38,
+ "cap_mass": 0.0035,
+ "self_standing": false,
+ "source": "perception/object_models/vial_scene.yaml (LabXprt 50 mL product drawing)",
+ "material": "clear polypropylene body, blue screw cap, empty",
  "visuals": [
   {
    "mesh": "vial_body.obj",
@@ -68,9 +78,9 @@
   {
    "mesh": "vial_cap.obj",
    "colour_rgb": [
-    0.04,
-    0.1,
-    0.62
+    0.06,
+    0.18,
+    0.8
    ]
   }
  ]

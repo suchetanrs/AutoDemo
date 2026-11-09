@@ -3,34 +3,34 @@
  "generator": "simulation/assets/gen_table_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.5,
- "density_effective": 527.69,
+ "density_effective": 479.33,
  "com": [
-  0.0,
   -0.0,
-  0.003696
+  0.0,
+  0.006605
  ],
  "inertia": {
-  "ixx": 0.0097206,
-  "iyy": 0.00818259,
-  "izz": 0.0178903,
+  "ixx": 0.0108815,
+  "iyy": 0.00703896,
+  "izz": 0.0178701,
   "ixy": 0.0,
   "ixz": 0.0,
   "iyz": 0.0
  },
  "bbox_min": [
-  -0.2,
-  -0.22,
+  -0.175,
+  -0.225,
   0.0
  ],
  "bbox_max": [
-  0.2,
-  0.22,
-  0.015
+  0.175,
+  0.225,
+  0.025
  ],
  "colour_rgb": [
-  0.07,
-  0.07,
-  0.08
+  0.1,
+  0.1,
+  0.11
  ],
  "visual": "tray.obj",
  "visual_watertight": false,
@@ -75,17 +75,20 @@
   "collision/tray_c37.obj",
   "collision/tray_c38.obj",
   "collision/tray_c39.obj",
-  "collision/tray_c40.obj",
-  "collision/tray_c41.obj",
-  "collision/tray_c42.obj"
+  "collision/tray_c40.obj"
  ],
  "size": [
-  0.4,
-  0.44,
-  0.015
+  0.35,
+  0.45,
+  0.025
  ],
  "floor": 0.004,
  "wall": 0.006,
  "corner_radius": 0.04,
+ "inner": [
+  0.33799999999999997,
+  0.438
+ ],
+ "source": "perception/object_models/vial_scene.yaml",
  "material": "black plastic"
 }
