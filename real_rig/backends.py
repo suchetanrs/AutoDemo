@@ -219,9 +219,9 @@ class RealRobot(RobotExecutor):
                      next(iter(errs.values())))
             raise e if isinstance(e, rx.Fail) else rx.Fail("unexpected_error", repr(e))
 
-    def gripper(self, arm, width, speed=None):
+    def gripper(self, arm, width, speed=None, effort=None):
         """Blocks until the GripperCommand result. speed: not settable through GripperCommand (the rig's gripper
-        controller moves at its own speed)."""
+        controller moves at its own speed); effort: not sent (arms_ll ignores GripperCommand max_effort)."""
         ex = self._ex(arm)
         q_now, _ = ex.q_fresh()
         self.n += 1

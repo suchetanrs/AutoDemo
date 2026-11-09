@@ -156,8 +156,9 @@ class SimRobot(RobotExecutor):
         except Exception:  # noqa: BLE001 - status lines are best effort
             pass
 
-    def gripper(self, arm, width, speed=None):
-        self.bridge.send({"cmd": "grip", "arm": arm, "w": float(width), **({"v": float(speed)} if speed else {})})
+    def gripper(self, arm, width, speed=None, effort=None):
+        self.bridge.send({"cmd": "grip", "arm": arm, "w": float(width), **({"v": float(speed)} if speed else {}),
+                          **({"f": float(effort)} if effort else {})})
 
     def send_joints_raw(self, arm, q):
         """Sim only (T3 physics-contact test): joint target straight to the controller, no planning / checks."""

@@ -11,6 +11,7 @@ networking). This process is the only gz-side piece of task 3.
     {"cmd": "joint", "arm": "left", "q": [6]}          -> /piperx/left/joint_cmd
     {"cmd": "grip",  "arm": "left", "w": 0.05}         -> /piperx/left/gripper_cmd
     {"cmd": "grip",  "arm": "left", "w": 0.0, "v": 0.04}  -> /piperx/left/gripper_move (jaws move at v m/s)
+    {"cmd": "grip",  "arm": "left", "w": 0.0, "v": 0.02, "f": 2.0}  -> ... and squeeze with at most f N per finger
     {"cmd": "traj",  "id": 7, "arms": {"left": {"t": [..], "q": [[6], ..]}, ...}}
         time-parameterised trajectory (t relative to its start) -> /piperx/joint_traj,
         played in-loop by the controller against sim time (piperx_rig_system.py).
@@ -81,9 +82,9 @@ class Bridge:
                 kind = c.get("cmd")
                 if kind == "joint":
                     self.joint(c["arm"], c["q"])
-                elif kind == "grip" and c.get("v"):
+                elif kind == "grip" and (c.get("v") or c.get("f")):
                     m = Double_V()
-                    m.data.extend([float(c["w"]), float(c["v"])])
+                    m.data.extend([float(c["w"]), float(c.get("v") or 0.0), float(c.get("f") or 0.0)])
                     self.pub_gm[c["arm"]].publish(m)
                 elif kind == "grip":
                     m = Double()

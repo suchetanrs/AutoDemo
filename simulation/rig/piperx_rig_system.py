@@ -5,8 +5,9 @@ Command interface (gz transport; any process on the same GZ_PARTITION):
   /piperx/<arm>/joint_cmd    gz.msgs.Double_V   6 joint targets [rad] (joint1..joint6)
   /piperx/<arm>/gripper_cmd  gz.msgs.Double     gripper opening [m], 0 (closed) .. 0.1
       (the rig's <arm>_gripper joint: total jaw opening; each finger moves half)
-  /piperx/<arm>/gripper_move gz.msgs.Double_V   [opening m, speed m/s]: the jaw target moves there at that
-      speed (0 = at once, like gripper_cmd); a slow close keeps a small curved wall (the cup) from being hit hard
+  /piperx/<arm>/gripper_move gz.msgs.Double_V   [opening m, speed m/s(, force N)]: the jaw target moves there at that
+      speed (0 = at once, like gripper_cmd); a slow close keeps a small curved wall (the cup) from being hit hard;
+      force caps each finger's squeeze until the next command (default FINGER_FMAX)
   <arm> = left | right. Targets are clipped to the URDF limits. The servo setpoint
   moves toward the target at <= PIPERX_MAX_JOINT_VEL rad/s (default 2.5), so a far
   target is a smooth move and a densely streamed trajectory is followed as is.
@@ -75,6 +76,7 @@ class Arm:
         self.sp = self.target.copy()
         self.grip_target = HOME_GRIP
         self.grip_goal, self.grip_speed = HOME_GRIP, 0.0      # gripper_move: grip_target slews to grip_goal
+        self.grip_fmax = FINGER_FMAX
         self.tau_g = np.zeros(8)
         for j, q0 in zip(self.joints + self.fingers, list(self.sp) + [HOME_GRIP / 2, -HOME_GRIP / 2]):
             j.enable_position_check(ecm)
@@ -148,13 +150,14 @@ class PiperXRig:
         with self.lock:
             a = self.arms[arm]
             a.grip_target = a.grip_goal = float(np.clip(msg.data, 0.0, 0.1))
-            a.grip_speed = 0.0
+            a.grip_speed, a.grip_fmax = 0.0, FINGER_FMAX
 
     def on_grip_move(self, arm, msg):
-        w, v = list(msg.data)[:2]
+        w, v, f = (list(msg.data) + [0.0])[:3]
         with self.lock:
             a = self.arms[arm]
             a.grip_goal, a.grip_speed = float(np.clip(w, 0.0, 0.1)), max(0.0, float(v))
+            a.grip_fmax = float(np.clip(f, 0.0, FINGER_FMAX)) if f > 0 else FINGER_FMAX
             if a.grip_speed == 0.0:
                 a.grip_target = a.grip_goal
 
@@ -182,7 +185,7 @@ class PiperXRig:
             with self.lock:
                 if a.grip_speed > 0.0:
                     a.grip_target += float(np.clip(a.grip_goal - a.grip_target, -a.grip_speed * dt, a.grip_speed * dt))
-                target, grip = a.target.copy(), a.grip_target
+                target, grip, fmax = a.target.copy(), a.grip_target, a.grip_fmax
             step = np.clip(target - a.sp, -MAX_VEL * dt, MAX_VEL * dt)
             a.sp = a.sp + step
             qd_sp = step / dt if dt > 0 else 0 * step
@@ -198,7 +201,7 @@ class PiperXRig:
             off, off_v = (fq[0] + fq[1]) / 2, (fv[0] + fv[1]) / 2
             f_c = -CENTER_KP * off - CENTER_KD * off_v
             for k, (qf, vf, tgt) in enumerate(zip(fq, fv, (grip / 2, -grip / 2))):
-                sq = float(np.clip(FINGER_KP * (tgt - qf) - FINGER_KD * vf, -FINGER_FMAX, FINGER_FMAX))
+                sq = float(np.clip(FINGER_KP * (tgt - qf) - FINGER_KD * vf, -fmax, fmax))
                 a.fingers[k].set_force(ecm, [sq + f_c + float(a.tau_g[6 + k])])
         self.step += 1
 

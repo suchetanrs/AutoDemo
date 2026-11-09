@@ -438,11 +438,11 @@ class PiperXMoveIt:
             info.update(self.execute(traj))
         return info
 
-    def gripper(self, arm, width, speed=None, wait=True, tol=0.003, timeout=2.0):
-        """Jaw opening [m] 0..0.1 (a direct command; speed [m/s] where the backend supports it). With wait, returns
-        the opening reached (it stops early on an object: then the result is the object's width) after at most
-        timeout s of robot time."""
-        self.robot.gripper(arm, width, speed)
+    def gripper(self, arm, width, speed=None, wait=True, tol=0.003, timeout=2.0, effort=None):
+        """Jaw opening [m] 0..0.1 (a direct command; speed [m/s], effort [N per finger] where the backend supports
+        them). With wait, returns the opening reached (it stops early on an object: then the result is the object's
+        width) after at most timeout s of robot time."""
+        self.robot.gripper(arm, width, speed, effort)
         if not wait:
             return None
         t0 = self.state()["t"]

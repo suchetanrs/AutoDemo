@@ -36,9 +36,9 @@ class RobotExecutor(ABC):
         history (states during the move if record, else [])}. Raises on a refused / failed trajectory."""
 
     @abstractmethod
-    def gripper(self, arm, width, speed=None):
-        """Command a jaw opening [m] (returns at once; watch state()["arms"][arm]["grip"]); speed [m/s]: jaw speed
-        where the backend supports it (None = as fast as the gripper goes)."""
+    def gripper(self, arm, width, speed=None, effort=None):
+        """Command a jaw opening [m] (returns at once; watch state()["arms"][arm]["grip"]); speed [m/s]: jaw speed,
+        effort [N]: squeeze force per finger, where the backend supports them (None = the gripper's own)."""
 
     def add_listener(self, cb):
         """cb(state) on every new state (optional)."""
