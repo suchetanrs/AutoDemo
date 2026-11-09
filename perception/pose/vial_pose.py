@@ -10,7 +10,7 @@ The tube body is clear: real depth drops out or reads through it, so nothing her
   2. caps: per (camera, mask) the top band of the cloud (5 mm under its 95th-percentile height) -> centre = circle fit of
      that band (mean if the fit is implausible); observations within 2 cm in xy are one cap (all cameras fused).
      Upright or lying (V2: tubes are laid flat on the dishes) from the cap height above its support (table, or the dish
-     floor under it): cap top = r_cap (1 + cos t) + 97.5 mm sin t for an axis tilt t from horizontal, inverted on a grid;
+     floor under it): cap top = r_cap (1 + cos t) + (L - r_cap) sin t for an axis tilt t from horizontal, inverted on a grid;
      tubes in a rack slot are upright. Upright: bottom centre = (cap centre xy, cap top - tube length). Lying: axis
      direction in xy = the short horizontal extent of the cap cloud (a lying cap is 35 mm across, 13 mm along the axis),
      the body's side = more depth points along that side above the support (sim depth sees the clear body; real depth
@@ -18,8 +18,8 @@ The tube body is clear: real depth drops out or reads through it, so nothing her
   3. rack: its cloud without the points near a cap (tube bodies), PCA box -> planar ICP of the rack mesh on the table
      plane (x, y, yaw; 4-fold symmetric) -> the 4 hole centres = slots, occupied by the cap within 2 cm;
   4. dishes: one cloud per dish mask (scene camera; wrist masks only if the scene camera has none), points above the
-     dish height (a tube standing in it) dropped, yaw-grid + planar ICP of the dish mesh on the tray (base from its rim
-     height) -> centre, yaw, footprint (refitted without the points along a lying tube); a dish whose inner floor holds a
+     dish height (a tube standing in it) dropped, yaw-grid + planar ICP of the dish mesh on the tray (base from its inner
+     floor) -> centre, yaw, footprint (refitted without the points along a lying tube); a dish whose inner floor holds a
      tube (upright: its cap; lying: its centre) is occupied;
   5. tray: PCA box + planar ICP of the tray mesh (planning-scene obstacle).
 Names are positional, stable for a static scene: slots rack_{far,near}_{left,right} (far = +x, left = +y), dishes
@@ -158,11 +158,11 @@ def caps(sc):
     return out
 
 
-def tilt_from_cap(h_top, r_cap):
-    """Axis tilt from horizontal [deg] of a tube resting on a support whose cap top is h_top above it (model in the
-    module docstring; 0 = lying, 90 = upright)."""
+def tilt_from_cap(h_top, r_cap, L):
+    """Axis tilt from horizontal [deg] of a tube (length L) resting on a support whose cap top is h_top above it (model
+    in the module docstring; 0 = lying, 90 = upright)."""
     t = np.radians(np.arange(0.0, 90.01, 0.5))
-    f = r_cap * (1 + np.cos(t)) + 0.0975 * np.sin(t)
+    f = r_cap * (1 + np.cos(t)) + (L - r_cap) * np.sin(t)
     return float(np.degrees(t[np.argmin(np.abs(f - h_top))]))
 
 
@@ -256,10 +256,11 @@ def dishes(sc, cap_list, avoid=()):
         if 0.08 < ext.max() < 0.22:
             obs.append((c, key, P))
     H = mdl.meta["size"][2]
+    lift = gp.model("tray").meta["floor"] + mdl.meta["lift_on_tray"]      # dish bottom over the table
     out = []
     for c, key, P in obs:
         z_tab = sc.table_z(*P[:, :2].mean(0))
-        P = P[P[:, 2] < z_tab + 0.012 + H]           # a tube standing in the dish is not the dish (tray 4 mm + dish)
+        P = P[P[:, 2] < z_tab + lift + H + 0.003]    # a tube standing in the dish is not the dish
         for p0, p1 in avoid:
             P = P[seg_dist(P, p0, p1) > 0.02]
         if len(P) < MIN_PTS["dish"]:
@@ -269,6 +270,11 @@ def dishes(sc, cap_list, avoid=()):
         if not (0.08 < max(ext) < 0.22):              # a mask over two dishes, or a sliver
             continue
         T, st = fit_planar(P, mdl, float(np.percentile(P[:, 2], 97)) - H, ctr)
+        # base height from the inner floor (the thin rim: base from the 97th percentile came out 4-5 mm low)
+        loc = np.abs((P[:, :2] - T[:2, 3]) @ T[:2, :2])
+        fl = P[(loc < np.array(mdl.meta["inner_floor"]) / 2 - 0.015).all(1), 2]
+        if len(fl) >= 50:
+            T[2, 3] = float(np.percentile(fl, 25)) - mdl.meta["floor"]
         yaw_deg = (math.degrees(gp.yaw_of(T[:3, :3])) + 45) % 90 - 45
         T = yaw_T(T[0, 3], T[1, 3], T[2, 3], math.radians(yaw_deg))
         if any(np.linalg.norm(np.array(d["T_obj"])[:2, 3] - T[:2, 3]) < 0.05 for d in out):
@@ -339,7 +345,7 @@ def estimate(capture, masks):
     for c in cl:
         under = next((d for d in ds if footprint_inside(np.array(d["T_obj"]), np.array(d["size"][:2]) / 2, c["xy"])), None)
         support = (np.array(under["T_obj"])[2, 3] + floor) if under else sc.table_z(*c["xy"])
-        c["tilt"] = 90.0 if slots[id(c)] else tilt_from_cap(c["top_z"] - support, r_cap)
+        c["tilt"] = 90.0 if slots[id(c)] else tilt_from_cap(c["top_z"] - support, r_cap, L)
         c["lying"] = c["tilt"] < LYING_MAX_DEG
         if c["lying"]:
             d, c["axis_from"], c["axis_known"] = lying_axis(c, sc, ds, L, cap_h)
