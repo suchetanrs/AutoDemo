@@ -56,7 +56,7 @@
 #                       tools/vials_score.py): VIALS_EPISODES="name|layout|seed|gen;..." (default one vials1 nominal),
 #                       output/test_vials/<name>/ (summary, frames/), resumable like test-full
 # Regression tiers (tools/README.md "Regression"): no video (SIM_VIDEO=1 records the episodes; + SIM_CLOSEUP=1: a video-only close-up camera at the vials handover), sim profile at 2x speed
-#   ./run.sh test-quick  ~3.5 min, no episodes: static checks (layers, MoveIt-only, GT-free), mock planner + skill registry,
+#   ./run.sh test-quick  ~3.5 min, no episodes: static checks (layers, MoveIt-only, vial assets, GT-free), mock planner + skill registry,
 #                       real_rig fake-arm tests, perception offline on tools/fixtures (T5 + T6 vs sim GT, real/vials
 #                       sanity), T2 rig, T3 moveit-test -> output/test_quick/summary.txt
 #   ./run.sh test-e2e    one scored cup_on_plate planner episode (E2E_SEED, default 601; mock planner -> skills -> MoveIt
@@ -316,7 +316,7 @@ if [[ "$MODE" == test-quick ]]; then
     perception/{pose/grasp_pose,pose/vial_pose,service/server,service/client,capture_io,segmentation/segmenter}.py
     tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py)
   host() {   # CPU-only checks, concurrent with the GPU perception step
-    step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]}"
+    step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_vial_assets.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]}"
     step mock bash -c "python3 -m tools.tests.test_mock && python3 -m tools.tests.test_registry"
     step real_rig bash -c "python3 real_rig/tests/test_backends.py $OUT/real_backends && python3 real_rig/tests/test_executor.py $OUT/real_executor"
   }
