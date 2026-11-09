@@ -6,12 +6,13 @@
   bin    dark navy open tub, 57 x 40 cm at the lip, opening 55 x 35.4 cm, 31.3 cm to the rim
   cup    red plastic (party) cup, 8.6 cm across the rim, 9.5 cm tall (task S: the red cup in
          screenshot 2026-11-02 22-24-46; may stand on the plate)
-  vial   50 mL Falcon-style tube (task D): clear body 29 mm x 102 mm, dark-blue screw cap 35 mm x 13 mm
-  rack   yellow foam 2x2 tube rack, 110 x 110 x 80 mm, 33 mm holes at 55 mm pitch, 5 mm floor (static)
-  dish   square beige paper dish, 145 x 145 x 18 mm (static)
-  tray   black tray, 400 x 440 x 15 mm, 4 mm floor (static)
+  vial   LabXprt 50 mL conical centrifuge tube, empty: body 29.15 mm, cap 34.79 x 17 mm, 119.5 mm with the cap
+  rack   the real 2x2 tube rack from its STL (rack/centrifuge_vial_rack_v6.stl), 120 x 120 x 79 mm (static)
+  dish   beige moulded-paper tray, 150 x 150 x 25 mm (static)
+  tray   black tray, 350 x 450 mm, 25 mm side walls (static)
 
-Vial-task sizes: the 2026-11-05 rig captures (tools/fixtures/real/vials_cap1, cap4; VIALS_FEASIBILITY.md).
+Vial-scene objects (vial, rack, dish, tray): every dimension comes from perception/object_models/vial_scene.yaml
+(the single source, real objects; the rack's from its STL), checked by tools/tests/check_vial_assets.py.
 Plate, bowl and bin dimensions: real_rig/description/measured.yaml (depth fits of the real objects,
 2026-11-03/04); the cup's are estimates from the 2026-11-02 screenshots. Masses are typical for
 such items (see MASS). Writes, per object, to perception/object_models/<name>/:
@@ -20,7 +21,8 @@ such items (see MASS). Writes, per object, to perception/object_models/<name>/:
   collision/<name>_cNN.obj  convex pieces, one file each (gz-physics#1162: collisions
                         must not share a mesh file). Exact by construction: thin walls are
                         lofted rings, cut into azimuth segments whose hulls are convex,
-                        so no CoACD/V-HACD approximation is needed.
+                        so no CoACD/V-HACD approximation is needed (the rack: its STL's hole
+                        profile, measured from sections, lofted the same way).
   model.json            dimensions, mass, centre of mass, inertia, colour, frame notes
 
 These are the "known object models" for later tasks (they would exist for the real
@@ -39,6 +41,8 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MEASURED = yaml.safe_load((ROOT / "real_rig" / "description" / "measured.yaml").read_text())["objects"]
+OBJ_DIR = ROOT / "perception" / "object_models"
+SPEC = yaml.safe_load((OBJ_DIR / "vial_scene.yaml").read_text())     # vial, rack, dish, tray (+ dish_layout)
 
 # Real-object estimates. Plate: bagasse/fibre 3-compartment plates of this size weigh
 # 30-80 g (melamine ones ~250 g; the screenshots look like fibre). Bowl: thin PP bowl
@@ -46,13 +50,11 @@ MEASURED = yaml.safe_load((ROOT / "real_rig" / "description" / "measured.yaml").
 # Cup: 120 g, a heavy reusable tumbler rather than a 10-15 g party cup: light objects get very soft
 # contacts in the MuJoCo plugin and at 40 g / 3 mm wall a closing finger sank into the wall and hooked
 # the cup (task S dev run 1; BRIEF T4).
-# Vial: 60 g = a 50 mL tube holding ~45 mL of water (an empty 13 g tube gets very soft contacts, see the cup).
-# Rack, dish and tray are static in the sim (masses only for model.json).
-MASS = {"plate": 0.07, "bowl": 0.13, "bin": 1.4, "cup": 0.12, "vial": 0.06, "rack": 0.08, "dish": 0.01, "tray": 0.5}
+# Vial-scene masses / colours: vial_scene.yaml (rack, dish and tray are static in the sim).
+MASS = {"plate": 0.07, "bowl": 0.13, "bin": 1.4, "cup": 0.12, **{n: SPEC[n]["mass"] for n in ("vial", "rack", "dish", "tray")}}
 COLOUR = {"plate": (0.80, 0.77, 0.66), "bowl": (0.98, 0.16, 0.56), "bin": (0.06, 0.09, 0.30),
-          "cup": (0.78, 0.07, 0.09), "vial": (0.85, 0.88, 0.90), "rack": (0.98, 0.84, 0.12),
-          "dish": (0.88, 0.84, 0.72), "tray": (0.07, 0.07, 0.08)}
-VIAL_CAP = (0.04, 0.10, 0.62)
+          "cup": (0.78, 0.07, 0.09), "vial": tuple(SPEC["vial"]["colour_body"]),
+          **{n: tuple(SPEC[n]["colour"]) for n in ("rack", "dish", "tray")}}
 
 
 def rounded_rect(hx, hy, r, n_corner=5, n_side=(0, 0)):
@@ -264,51 +266,177 @@ def make_bin():
     return visual, pieces, meta
 
 
+def solid_props(pieces, mass, minus=()):
+    """Mass, CoM, inertia about the CoM of a solid = union(pieces) - union(minus) (each list non-overlapping) with
+    `mass` spread uniformly."""
+    vol = sum(p.volume for p in pieces) - sum(p.volume for p in minus)
+    rho = mass / vol
+    m, mc, I0 = 0.0, np.zeros(3), np.zeros((3, 3))
+    parts = [(p, 1.0) for p in pieces] + [(p, -1.0) for p in minus]
+    for p, sgn in parts:
+        q = p.copy()
+        q.density = rho
+        m += sgn * q.mass
+        mc += sgn * q.mass * q.center_mass
+        r = q.center_mass
+        I0 += sgn * (q.moment_inertia + q.mass * (r @ r * np.eye(3) - np.outer(r, r)))   # about the origin
+    com = mc / m
+    return m, com, I0 - m * (com @ com * np.eye(3) - np.outer(com, com))
+
+
+def frustum(r0, r1, z0, z1, n):
+    return trimesh.convex.convex_hull(np.vstack([loop3(circle(r0, n), z0), loop3(circle(r1, n), z1)]))
+
+
 def make_vial():
-    """50 mL Falcon-style tube standing on its base. The real tubes (cap4 wrist view) have a conical bottom and
-    cannot stand on a flat dish; the sim tube has the self-standing (skirted) form of the same size, so the
-    user's upright placement is physically possible (PROGRESS task D). Collision: the body in 6 height bands and the
-    cap in 2 (MuJoCo: one contact per convex pair; a pad needs several pieces under it, BRIEF T4)."""
-    r_body, r_cap, L_body, L = 0.0145, 0.0175, 0.102, 0.115
+    """LabXprt 50 mL conical centrifuge tube, empty (vial_scene.yaml). Origin = the cone tip (bottom centre), z = axis.
+    It cannot stand on a flat surface: it stands only in the rack, held by its cone in the rack's seat.
+    Collision: the cone in 2 bands, the body in 6, the cap in 2 (MuJoCo: one contact per convex pair; a pad needs several
+    pieces under it, BRIEF T4). Mass: a 0.875 mm PP shell (body) + a hollow cap, CoM from those (empty tube)."""
+    v = SPEC["vial"]
+    L, L_tube, r_b, r_i, r_c = v["length"], v["length_no_cap"], v["body_od"] / 2, v["body_id"] / 2, v["cap_od"] / 2
+    h_cone, r_tip, h_cap = v["cone_length"], v["tip_diameter"] / 2, v["cap_height"]
+    z_cap = L - h_cap                                   # cap skirt (bottom of the cap)
     n = 16
-    bands = (0.0, 0.02, 0.04, 0.055, 0.07, 0.085, L_body)
-    pieces = [prism(circle(r_body, n), z0, z1) for z0, z1 in zip(bands[:-1], bands[1:])]
-    pieces += [prism(circle(r_cap, n), L_body, 0.1085), prism(circle(r_cap, n), 0.1085, L)]
-    body = prism(circle(r_body, 32), 0.0, L_body)
-    cap = prism(circle(r_cap, 32), L_body, L)
+    k = 1 / math.cos(math.pi / n)       # circumscribed 16-gons: the faces touch the true circle (jaw width, rack seat height)
+    bands = np.linspace(h_cone, z_cap, 7)
+    r_mid = r_tip + (r_b - r_tip) / 2
+    pieces = [frustum(k * r_tip, k * r_mid, 0.0, h_cone / 2, n), frustum(k * r_mid, k * r_b, h_cone / 2, h_cone, n)]
+    pieces += [prism(circle(k * r_b, n), z0, z1) for z0, z1 in zip(bands[:-1], bands[1:])]
+    pieces += [prism(circle(k * r_c, n), z_cap, z_cap + h_cap / 2), prism(circle(k * r_c, n), z_cap + h_cap / 2, L)]
+    nv = 48
+    body = loft([loop3(circle(r_tip, nv), 0.0), loop3(circle(r_b, nv), h_cone), loop3(circle(r_b, nv), z_cap)],
+                cap_first=True, cap_last=True)
+    cap = prism(circle(r_c, nv), z_cap, L)
     visual = trimesh.util.concatenate([body, cap])
-    meta = dict(size=[2 * r_cap, 2 * r_cap, L], body_radius=r_body, body_length=L_body, cap_radius=r_cap,
-                cap_height=L - L_body, length=L, material="clear polypropylene body, dark-blue HDPE cap",
-                visuals=[dict(mesh="vial_body.obj", colour_rgb=list(COLOUR["vial"]), transparency=0.6),
-                         dict(mesh="vial_cap.obj", colour_rgb=list(VIAL_CAP))])
-    return visual, pieces, meta, {"vial_body.obj": body, "vial_cap.obj": cap}
+    # mass model: body shell (outer - inner, wall (OD - ID) / 2, open at the rim) + cap (1.2 mm wall, 1.5 mm top)
+    w = r_b - r_i
+    outer = [frustum(r_tip, r_b, 0.0, h_cone, 32), prism(circle(r_b, 32), h_cone, L_tube)]
+    inner = [frustum(max(r_tip - w, 1e-4), r_i, w, h_cone, 32), prism(circle(r_i, 32), h_cone, L_tube)]
+    m_body, c_body, I_body = solid_props(outer, v["mass"] - v["cap_mass"], inner)
+    m_cap, c_cap, I_cap = solid_props([prism(circle(r_c, 32), z_cap, L)], v["cap_mass"],
+                                      [prism(circle(r_c - 0.0012, 32), z_cap, L - 0.0015)])
+    com = (m_body * c_body + m_cap * c_cap) / (m_body + m_cap)
+    I = sum(Ip + mp * ((cp - com) @ (cp - com) * np.eye(3) - np.outer(cp - com, cp - com))
+            for mp, cp, Ip in ((m_body, c_body, I_body), (m_cap, c_cap, I_cap)))
+    meta = dict(size=[2 * r_c, 2 * r_c, L], length=L, length_no_cap=L_tube, body_radius=r_b, body_inner_radius=r_i,
+                body_length=z_cap, cap_radius=r_c, cap_height=h_cap, cone_length=h_cone, tip_radius=r_tip,
+                cone_half_angle_deg=round(math.degrees(math.atan((r_b - r_tip) / h_cone)), 2), cap_mass=v["cap_mass"],
+                self_standing=False, source="perception/object_models/vial_scene.yaml (LabXprt 50 mL product drawing)",
+                material="clear polypropylene body, blue screw cap, empty",
+                visuals=[dict(mesh="vial_body.obj", colour_rgb=list(v["colour_body"]), transparency=v["body_transparency"]),
+                         dict(mesh="vial_cap.obj", colour_rgb=list(v["colour_cap"]))])
+    return visual, pieces, meta, {"vial_body.obj": body, "vial_cap.obj": cap}, (com, I)
+
+
+def rack_slices(m, z):
+    """Closed loops of the section of mesh m at height z: list of (N x 2) point sets (unordered), no shapely needed."""
+    seg = trimesh.intersections.mesh_plane(m, [0, 0, 1], [0, 0, z])
+    if len(seg) == 0:
+        return []
+    pts = np.round(seg.reshape(-1, 3)[:, :2], 7)
+    uniq, inv = np.unique(pts, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    par = np.arange(len(uniq))
+
+    def find(a):
+        while par[a] != a:
+            par[a] = par[par[a]]
+            a = par[a]
+        return a
+    for a, b in inv.reshape(-1, 2):
+        par[find(a)] = find(b)
+    roots = np.array([find(i) for i in range(len(uniq))])
+    return [uniq[roots == r] for r in np.unique(roots)]
+
+
+def simplify(z, r, tol):
+    """Douglas-Peucker on the profile r(z): indices of the kept samples."""
+    def dp(i, j):
+        if j <= i + 1:
+            return [i]
+        t = (z[i + 1:j] - z[i]) / (z[j] - z[i])
+        err = np.abs(r[i + 1:j] - (r[i] + t * (r[j] - r[i])))
+        k = int(np.argmax(err))
+        return dp(i, i + 1 + k) + dp(i + 1 + k, j) if err[k] > tol else [i]
+    return dp(0, len(z) - 1) + [len(z) - 1]
 
 
 def make_rack():
-    """2x2 foam rack: a 5 mm floor slab + 4 cells (55 x 55 mm square around a 33 mm round hole), each cell lofted from
-    its square outline to the hole circle (16 rays, corners included) and cut into 16 convex segments."""
-    S, H, pitch, r, floor = 0.11, 0.08, 0.055, 0.0165, 0.005
+    """The real rack from its STL (vial_scene.yaml): visual = the STL in metres, origin moved to the bottom centre.
+    Collision: MuJoCo collides with the convex hull of each mesh, so the holes are rebuilt from convex pieces: each hole's
+    cell (the square quadrant around it) x 16 azimuth segments x height bands of the hole profile r(z) measured from STL
+    sections (Douglas-Peucker, 0.3 mm). Hole polygons circumscribe the measured circles (exact at the segment middles,
+    where a tube touches them)."""
+    v = SPEC["rack"]
+    m = trimesh.load(OBJ_DIR / "rack" / v["stl"])
+    m.apply_scale(v["stl_unit"])
+    lo, hi = m.bounds
+    m.apply_translation([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    S, H = float(m.extents[0]), float(m.extents[2])
+    # hole centres + profile from sections
+    Ls = rack_slices(m, H / 2)
+    holes = sorted([(L.min(0) + L.max(0)) / 2 for L in Ls if np.ptp(L[:, 0]) < 0.8 * S], key=lambda c: (-c[0], -c[1]))
+    zs, prof = [], []
+    for z in np.arange(0.00025, H - 0.0001, 0.0001):
+        Ls = [L for L in rack_slices(m, z) if np.ptp(L[:, 0]) < 0.8 * S
+              and np.linalg.norm((L.min(0) + L.max(0)) / 2 - holes[0]) < 0.002]
+        if Ls:                                          # (a section exactly through a vertex ring can come back empty)
+            zs.append(z)
+            prof.append(float(np.linalg.norm(Ls[0] - holes[0], axis=1).mean()))
+    zs, prof = np.array(zs), np.array(prof)
+    zs = np.concatenate([[0.0], zs, [H]])
+    prof = np.concatenate([[prof[0]], prof, [prof[-1]]])
+    j = int(np.argmax(np.diff(prof)))                  # the step: top of the conical seat -> shelf -> bore
+    keep = simplify(zs, prof, 0.0003)
+    # fewer bands: drop breakpoints whose chord only UNDER-fills the material (hole wider, <= 3 mm) where no tube
+    # touches it: the through hole under the seat and the entry flare above the bore; the seat and the bore stay exact
+    bore_r = float(np.median(prof[j + 1:][prof[j + 1:] < prof[j + 1] + 0.0002]))
+    i = 1
+    while i < len(keep) - 1:
+        a0, a1 = keep[i - 1], keep[i + 1]
+        z, r = zs[a0:a1 + 1], prof[a0:a1 + 1]
+        under = prof[a0] + (z - zs[a0]) / (zs[a1] - zs[a0]) * (prof[a1] - prof[a0]) - r
+        touch = ((z > zs[j] - 0.002) & (r < bore_r + 0.0002))       # seat edge + bore
+        if under.min() > -1e-5 and under.max() < 0.003 and not (under[touch] > 0.0002).any():
+            keep.pop(i)
+        else:
+            i += 1
+    zb, rb = zs[keep], prof[keep]
     n = 16
-    a = np.arange(n) * 2 * math.pi / n
-    holes = [(sx * pitch / 2, sy * pitch / 2) for sx in (1, -1) for sy in (1, -1)]
-    pieces = [box_between((-S / 2, -S / 2, 0.0), (S / 2, S / 2, floor))]
-    cells = []
+    a = np.arange(n) * 2 * math.pi / n                  # polygon vertices at k * 22.5 deg (the cell corners at 45 deg)
+    pitch = float(abs(holes[0][0] - holes[-1][0]))
+    pieces = []
     for hx, hy in holes:
         d = (pitch / 2) / np.maximum(np.abs(np.cos(a)), np.abs(np.sin(a)))
         sq = np.column_stack([hx + d * np.cos(a), hy + d * np.sin(a)])
-        ci = np.column_stack([hx + r * np.cos(a), hy + r * np.sin(a)])
-        loops = [loop3(sq, floor), loop3(sq, H), loop3(ci, H), loop3(ci, floor)]
-        pieces += segment_pieces(loops)
-        cells.append(loft(loops, closed=True))
-    visual = trimesh.util.concatenate([pieces[0]] + cells)
-    meta = dict(size=[S, S, H], holes=[[round(x, 4), round(y, 4)] for x, y in holes], hole_radius=r, hole_floor=floor,
-                pitch=pitch, material="yellow foam")
-    return visual, pieces, meta
+        for (z0, r0), (z1, r1) in zip(zip(zb[:-1], rb[:-1]), zip(zb[1:], rb[1:])):
+            k = 1 / math.cos(math.pi / n)                   # circumscribed polygon
+            c0 = np.column_stack([hx + k * r0 * np.cos(a), hy + k * r0 * np.sin(a)])
+            c1 = np.column_stack([hx + k * r1 * np.cos(a), hy + k * r1 * np.sin(a)])
+            pieces += segment_pieces([loop3(sq, z0), loop3(sq, z1), loop3(c1, z1), loop3(c0, z0)])
+    # seat: the conical part of the profile and the shelf where it ends (where a conical tube rests)
+    dr = np.gradient(prof, zs)
+    cone = (zs < zs[j] - 0.0015) & (dr > 0.3) & (dr < 1.5)
+    zc, rc = zs[cone], prof[cone]
+    slope = float(np.polyfit(zc, rc, 1)[0])
+    meta = dict(size=[round(S, 5), round(float(m.extents[1]), 5), round(H, 5)],
+                holes=[[round(float(x), 5), round(float(y), 5)] for x, y in holes], pitch=round(pitch, 5),
+                hole_radius=round(bore_r, 5), through_hole_radius=round(float(prof[1]), 5),
+                seat=dict(half_angle_deg=round(math.degrees(math.atan(slope)), 2), top_radius=round(float(prof[j]), 5),
+                          top_z=round(float(zs[j]), 5),
+                          note="conical seat (r grows with z) up to top_radius at top_z, then a flat shelf out to the bore"),
+                profile=[[round(float(z), 5), round(float(r), 5)] for z, r in zip(zb, rb)],
+                source=f"perception/object_models/rack/{v['stl']} (exact STL, mm -> m, origin moved to the bottom centre)",
+                material="3D-printed, pale yellow")
+    return m, pieces, meta
 
 
 def make_dish():
-    """Square paper dish: rounded square, walls flaring out, 2 mm floor."""
-    S, H, t, tf, flare, rc = 0.145, 0.018, 0.0025, 0.002, 0.008, 0.02
+    """Beige moulded-paper tray (vial_scene.yaml "dish"): rounded square, walls sloping out from the bottom to the rim."""
+    v = SPEC["dish"]
+    S, H, t, tf, rc = v["size"], v["height"], v["wall"], v["floor"], v["corner_radius"]
+    flare = (S - v["bottom"]) / 2
     nc = 4
     ns = (int((S - 2 * rc) / 0.025), int((S - 2 * rc) / 0.025))
     ob = offset_rr(S / 2 - flare, S / 2 - flare, rc, 0, nc, ns)
@@ -318,14 +446,16 @@ def make_dish():
     loops = [loop3(ob, 0.0), loop3(ot, H), loop3(it, H), loop3(ib, tf)]
     pieces = [prism(ob, 0.0, tf)] + segment_pieces(loops)
     visual = trimesh.util.concatenate([loft(loops, closed=True), pieces[0]])
-    meta = dict(size=[S, S, H], floor=tf, wall=t, flare=flare, inner_floor=[S - 2 * (flare + t)] * 2,
-                corner_radius=rc, material="moulded paper")
+    meta = dict(size=[S, S, H], floor=tf, wall=t, flare=round(flare, 5), bottom=v["bottom"],
+                inner_floor=[round(v["bottom"] - 2 * t, 5)] * 2, corner_radius=rc, lift_on_tray=v["lift_on_tray"],
+                source="perception/object_models/vial_scene.yaml", material="beige moulded paper")
     return visual, pieces, meta
 
 
 def make_tray():
-    """Black serving tray: 4 mm floor and a 15 mm rim."""
-    L, W, H, t, tf, rc = 0.40, 0.44, 0.015, 0.006, 0.004, 0.04
+    """Black serving tray (vial_scene.yaml "tray"): floor + vertical side walls, rounded corners."""
+    v = SPEC["tray"]
+    (L, W), H, t, tf, rc = v["size"], v["height"], v["wall"], v["floor"], v["corner_radius"]
     nc = 5
     ns = (int((L - 2 * rc) / 0.06), int((W - 2 * rc) / 0.06))
     o = offset_rr(L / 2, W / 2, rc, 0, nc, ns)
@@ -333,15 +463,21 @@ def make_tray():
     loops = [loop3(o, 0.0), loop3(o, H), loop3(i, H), loop3(i, tf)]
     pieces = [prism(o, 0.0, tf)] + segment_pieces(loops)
     visual = trimesh.util.concatenate([loft(loops, closed=True), pieces[0]])
-    meta = dict(size=[L, W, H], floor=tf, wall=t, corner_radius=rc, material="black plastic")
+    meta = dict(size=[L, W, H], floor=tf, wall=t, corner_radius=rc, inner=[L - 2 * t, W - 2 * t],
+                source="perception/object_models/vial_scene.yaml", material="black plastic")
     return visual, pieces, meta
 
 
 def write_obj(path, m, normals):
+    """normals: True (smooth, per vertex), "face" (flat, one per face: sharp-edged meshes without duplicating vertices)
+    or False."""
     m = m.copy()
     lines = [f"# {path.name}: generated by simulation/assets/gen_table_assets.py (metres)\n"]
     lines += [f"v {x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in m.vertices]
-    if normals:
+    if normals == "face":
+        lines += [f"vn {x:.4f} {y:.4f} {z:.4f}\n" for x, y, z in m.face_normals]
+        lines += [f"f {a + 1}//{k + 1} {b + 1}//{k + 1} {c + 1}//{k + 1}\n" for k, (a, b, c) in enumerate(m.faces)]
+    elif normals:
         lines += [f"vn {x:.5f} {y:.5f} {z:.5f}\n" for x, y, z in m.vertex_normals]
         lines += [f"f {a + 1}//{a + 1} {b + 1}//{b + 1} {c + 1}//{c + 1}\n" for a, b, c in m.faces]
     else:
@@ -357,10 +493,10 @@ def build(name, out):
     (d / "collision").mkdir(parents=True, exist_ok=True)
     for old in (d / "collision").glob("*.obj"):
         old.unlink()
-    if name in ("rack", "tray"):             # boxy: per-face vertices, so the vertex normals are the face normals
+    if name == "tray":                       # boxy: per-face vertices, so the vertex normals are the face normals
         visual = visual.copy()
         visual.unmerge_vertices()
-    write_obj(d / f"{name}.obj", visual, normals=True)
+    write_obj(d / f"{name}.obj", visual, normals="face" if name == "rack" else True)
     for fn, m in (made[3] if len(made) > 3 else {}).items():     # extra visuals (one material each, e.g. vial cap)
         write_obj(d / fn, m, normals=True)
     for i, p in enumerate(pieces):
@@ -369,11 +505,6 @@ def build(name, out):
     vol = sum(p.volume for p in pieces)
     rho = MASS[name] / vol
     dens = [rho] * len(pieces)
-    if name == "vial":      # a 13 g shell (uniform) + 47 g of water in the body up to 7 cm: CoM ~4 cm up, not ~6 (uniform
-        # pieces make the cap end heavy; a tube held below that CoM is an inverted pendulum and fell over in the hand)
-        wet = [i for i, p in enumerate(pieces) if p.bounds[1][2] <= 0.0705]
-        v_wet = sum(pieces[i].volume for i in wet)
-        dens = [0.013 / vol + (0.047 / v_wet if i in wet else 0.0) for i in range(len(pieces))]
     m_tot = sum(dn * p.volume for dn, p in zip(dens, pieces))
     com = sum(dn * p.volume * p.center_mass for dn, p in zip(dens, pieces)) / m_tot
     I = np.zeros((3, 3))
@@ -381,6 +512,8 @@ def build(name, out):
         p.density = dn
         r = p.center_mass - com
         I += p.moment_inertia + p.mass * (r @ r * np.eye(3) - np.outer(r, r))
+    if len(made) > 4:       # the object's own mass model (vial: an empty PP shell + cap, not the solid collision pieces)
+        com, I = made[4]
     lo, hi = visual.bounds
     meta = dict(name=name, generator="simulation/assets/gen_table_assets.py",
                 frame="origin at the centre of the bottom face, z up, metres",
