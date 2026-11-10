@@ -1,0 +1,6 @@
+# Dockerfile.pose builds with the repo root as context (./run.sh pose-build): send only what it COPYs / mounts.
+*
+!perception/docker/requirements.txt
+!ThirdParty/foundationpose/src
+!ThirdParty/nvdiffrast/src
+!ThirdParty/pytorch3d/src

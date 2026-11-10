@@ -1,6 +1,8 @@
 # Generic pose image: the task 5/6 perception stack (segmenter + Open3D) + FoundationPose (NVlabs, model-based registration)
 # for sm_89 (tokyo04 L4, rig RTX 6000 Ada) and sm_86. NOT built for the laptop (Blackwell sm_120 unsupported upstream).
-# Build: `./run.sh pose-build` (context perception/docker). Weights are NOT baked in: tools/run.sh mounts
+# Build: `./run.sh pose-build`: runs `ThirdParty/fetch.sh foundationpose nvdiffrast pytorch3d` (pinned clones + our patches in
+# ThirdParty/<module>/src), then builds with the REPO ROOT as context; Dockerfile.pose.dockerignore lets only
+# requirements.txt and those three src/ trees in (BuildKit). Pins: ThirdParty/<module>/MANIFEST. Weights are NOT baked in: tools/run.sh mounts
 # perception/.cache/foundationpose (2023-10-28-18-33-37 refiner, 2024-01-11-20-02-45 scorer) at /opt/FoundationPose/weights.
 FROM pytorch/pytorch:2.7.1-cuda12.8-cudnn9-devel
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 HF_HUB_DISABLE_TELEMETRY=1 DEBIAN_FRONTEND=noninteractive \
@@ -8,18 +10,21 @@ ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 HF_HUB_DISABLE_TELEMETRY=1 DEBIAN_FRON
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake build-essential ninja-build \
       libboost-system-dev libboost-program-options-dev libeigen3-dev libgl1 libegl1 libgomp1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
-COPY requirements.txt /tmp/requirements.txt
+COPY perception/docker/requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt open3d==0.19.0 trimesh==4.5.3 transformations ruamel.yaml==0.18.6 \
       kornia==0.8.1 omegaconf==2.3.0 psutil opencv-python-headless==4.11.0.86 imageio==2.37.0 pandas matplotlib \
       scikit-image scikit-learn h5py joblib pybind11==2.13.6 "pyglet<2" pyrender==0.1.45 PyOpenGL==3.1.0
-# pytorch3d (FoundationPose's Utils.py imports its transforms/renderer at module level; built CPU-only: no GPU in docker build)
-RUN pip install --no-build-isolation "git+https://github.com/facebookresearch/pytorch3d.git@33824be3cbc87a7dd1db0f6a9a9de9ac81b2d0ba"
-# nvdiffrast v0.4.0 (CUDA rasteriser used for render-and-compare)
-RUN pip install --no-build-isolation "git+https://github.com/NVlabs/nvdiffrast.git@253ac4fcea7de5f396371124af597e6cc957bfae"
-# FoundationPose, pinned (NVIDIA Source Code License, non-commercial: allowed per the user decision)
-ARG FP_COMMIT=a1b694b83e633c2cb6115b9063d940a687759392
-RUN git clone https://github.com/NVlabs/FoundationPose.git /opt/FoundationPose && cd /opt/FoundationPose \
-    && git checkout ${FP_COMMIT} && cd mycpp && mkdir -p build && cd build \
+# pytorch3d 33824be3 (FoundationPose's Utils.py imports its transforms/renderer at module level; built CPU-only: no GPU in
+# docker build). Sources bind-mounted from ThirdParty/pytorch3d/src (rw = scratch for the in-tree build, not kept in the image)
+RUN --mount=type=bind,source=ThirdParty/pytorch3d/src,target=/src/pytorch3d,rw \
+    pip install --no-build-isolation /src/pytorch3d
+# nvdiffrast v0.4.0 253ac4fc (CUDA rasteriser used for render-and-compare), from ThirdParty/nvdiffrast/src
+RUN --mount=type=bind,source=ThirdParty/nvdiffrast/src,target=/src/nvdiffrast,rw \
+    pip install --no-build-isolation /src/nvdiffrast
+# FoundationPose a1b694b8 (NVIDIA Source Code License, non-commercial: allowed per the user decision), the pinned clone
+# ThirdParty/foundationpose/src (incl. .git and any ThirdParty/foundationpose/patches applied by fetch.sh)
+COPY ThirdParty/foundationpose/src /opt/FoundationPose
+RUN cd /opt/FoundationPose/mycpp && mkdir -p build && cd build \
     && cmake .. -DPYTHON_EXECUTABLE=$(which python) -Dpybind11_DIR=$(python -c "import pybind11;print(pybind11.get_cmake_dir())") \
     && make -j8
 # NVIDIA warp: FoundationPose's depth erode / bilateral filter kernels (Utils.py, import guarded upstream)

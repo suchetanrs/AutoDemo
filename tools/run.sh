@@ -25,7 +25,7 @@
 #                       benchmarks more models (first = under test); SIM_METRICS_DIR /
 #                       SIM_DATA_DIR copy metrics / overlays
 #   ./run.sh pose-build  build THE perception image autodemo-perception-pose (perception/docker/Dockerfile.pose: segmenter +
-#                       FoundationPose, sm_86/89 only: tokyo04 / rig GPUs, NOT the laptop); weights in
+#                       FoundationPose from ThirdParty/fetch.sh clones, sm_86/89 only: tokyo04 / rig GPUs, NOT the laptop); weights in
 #                       perception/.cache/foundationpose (README "EC2")
 #   ./run.sh pose-capture OUT [table_clean|vials] [LAYOUT] [JITTER]  one capture with scorer-only gt/ (object_poses.json
 #                       incl. static models) of any layout (vials_lying: + a tube lying in a dish)
@@ -259,7 +259,9 @@ fi
 
 # ---- Pose image build, captures with GT of any layout, pose-GT test ----
 if [[ "$MODE" == pose-build ]]; then
-  exec docker build -t $POSE_IMAGE -f perception/docker/Dockerfile.pose perception/docker
+  # pinned sources (+ our patches) into ThirdParty/<module>/src, then build from the repo root (Dockerfile.pose.dockerignore)
+  ThirdParty/fetch.sh foundationpose nvdiffrast pytorch3d
+  DOCKER_BUILDKIT=1 exec docker build -t $POSE_IMAGE -f perception/docker/Dockerfile.pose .
 fi
 if [[ "$MODE" == pose-capture ]]; then
   out=${2:?usage: ./run.sh pose-capture OUT [table_clean|vials] [LAYOUT] [JITTER]}; GS=${3:-table_clean}; L=${4:-}; J=${5:-}
