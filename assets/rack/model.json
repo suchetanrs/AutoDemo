@@ -1,6 +1,6 @@
 {
  "name": "rack",
- "generator": "simulation/assets/gen_table_assets.py",
+ "generator": "assets/gen_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.3,
  "density_effective": 343.36,
@@ -482,6 +482,6 @@
    0.02333
   ]
  ],
- "source": "perception/object_models/rack/centrifuge_vial_rack_v6.stl (exact STL, mm -> m, origin moved to the bottom centre)",
+ "source": "assets/rack/centrifuge_vial_rack_v6.stl (exact STL, mm -> m, origin moved to the bottom centre)",
  "material": "3D-printed, pale yellow"
 }

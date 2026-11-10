@@ -1,6 +1,6 @@
 {
  "name": "dish",
- "generator": "simulation/assets/gen_table_assets.py",
+ "generator": "assets/gen_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.012,
  "density_effective": 136.5,
@@ -84,6 +84,6 @@
  ],
  "corner_radius": 0.02,
  "lift_on_tray": 0.005,
- "source": "perception/object_models/vial_scene.yaml",
+ "source": "assets/specs.yaml",
  "material": "beige moulded paper"
 }

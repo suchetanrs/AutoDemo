@@ -1,6 +1,6 @@
 {
  "name": "vial",
- "generator": "simulation/assets/gen_table_assets.py",
+ "generator": "assets/gen_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.0125,
  "density_effective": 157.76,
@@ -63,7 +63,7 @@
  "cone_half_angle_deg": 35.38,
  "cap_mass": 0.0035,
  "self_standing": false,
- "source": "perception/object_models/vial_scene.yaml (LabXprt 50 mL product drawing)",
+ "source": "assets/specs.yaml (LabXprt 50 mL product drawing)",
  "material": "clear polypropylene body, blue screw cap, empty",
  "visuals": [
   {

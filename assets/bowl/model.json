@@ -1,6 +1,6 @@
 {
  "name": "bowl",
- "generator": "simulation/assets/gen_table_assets.py",
+ "generator": "assets/gen_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.13,
  "density_effective": 715.44,

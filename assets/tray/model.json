@@ -1,6 +1,6 @@
 {
  "name": "tray",
- "generator": "simulation/assets/gen_table_assets.py",
+ "generator": "assets/gen_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.5,
  "density_effective": 479.33,
@@ -89,6 +89,6 @@
   0.33799999999999997,
   0.438
  ],
- "source": "perception/object_models/vial_scene.yaml",
+ "source": "assets/specs.yaml",
  "material": "black plastic"
 }
