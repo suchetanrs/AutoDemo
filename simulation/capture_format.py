@@ -1,5 +1,5 @@
 """The capture directory format perception reads (perception/capture_io.py), shared by the scorer-only gz-side capture
-(simulation/bridge/capture_frames.py --gt) and the pipeline's ROS 2 camera (simulation/backends.SimCamera).
+(system_tests/capture_frames.py --gt) and the pipeline's ROS 2 camera (simulation/backends.SimCamera).
 numpy + yaml only (no gz, no ROS, no PIL).
   DIR/<cam>/color.png        RGB uint8
   DIR/<cam>/depth.npy        float32 metres, 0 = invalid (outside near..far, like the Orbbec)

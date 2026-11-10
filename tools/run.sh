@@ -16,7 +16,7 @@
 #   ./run.sh moveit-shell      a shell in the MoveIt container (python3 -m planning.piperx_moveit...)
 #   ./run.sh seg-capture [DIR]  table_clean sim (headless) -> one synchronized RGB/depth/
 #                       camera_info set per camera in DIR (default output/seg_capture),
-#                       scorer-only label maps in DIR/gt/ (simulation/bridge/capture_frames.py, gz side).
+#                       scorer-only label maps in DIR/gt/ (system_tests/capture_frames.py, gz side).
 #                       SEG_JITTER=<seed> perturbs object poses (+-2 cm, +-10 deg) and lights
 #   ./run.sh seg-serve  perception HTTP service on 127.0.0.1:47200 (perception/README.md; pose image)
 #   ./run.sh seg-test   task 5 test (pose image): Grounded-SAM2 masks (objects.yaml prompts) on saved captures (default tools/fixtures/sim/seg_cap*,
@@ -219,7 +219,7 @@ seg_capture() {   # seg_capture <out dir under the repo root> [jitter seed] [ext
   docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
     rm -rf $out && mkdir -p $out && cd $out
     exec /demo/simulation/launch_sim.sh --no-ros --scene table_clean --wrist-seg ${jit:+--jitter $jit} $gen -- \
-      timeout 300 python3 /demo/simulation/bridge/capture_frames.py --out /demo/$out --world $SCENE --gt"
+      timeout 300 python3 /demo/system_tests/capture_frames.py --out /demo/$out --world $SCENE --gt"
 }
 if [[ "$MODE" == seg-capture ]]; then
   SCENE=piperx_table_clean
@@ -275,7 +275,7 @@ if [[ "$MODE" == pose-capture ]]; then
   exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
     rm -rf $out && mkdir -p $out && cd $out
     exec /demo/simulation/launch_sim.sh --no-ros --scene $GS ${L:+--layout $L} ${J:+--jitter $J} -- \
-      timeout 300 python3 /demo/simulation/bridge/capture_frames.py --out /demo/$out --world $SCENE --gt"
+      timeout 300 python3 /demo/system_tests/capture_frames.py --out /demo/$out --world $SCENE --gt"
 fi
 if [[ "$MODE" == pose-test ]]; then
   OUT=output/pose_test

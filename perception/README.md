@@ -29,7 +29,7 @@ Why this combination (dev frames, logs/t5_dev_*.log in the session folder; bench
 - The bin phrase "dark blue plastic tub" scored highest of navy bin / blue tub / storage bin / black tub.
 
 ## Pipeline input: captures
-`./run.sh seg-capture [DIR]` (simulation/bridge/capture_frames.py, gz image) writes one synchronized set (same sim stamp)
+`./run.sh seg-capture [DIR]` (system_tests/capture_frames.py, gz image) writes one synchronized set (same sim stamp)
 per camera: `DIR/<cam>/{color.png, depth.npy (float32 m, 0 = invalid), depth_mm.png, camera_info.json}` and
 `DIR/meta.json` (arm joints). `camera_info.json` has the colour and depth K, sizes and the camera pose in the
 world (gz sensor frame; the sim's FK of the rig = URDF FK). `DIR/gt/<cam>_labels.png` are the segmentation

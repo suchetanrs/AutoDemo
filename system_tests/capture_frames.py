@@ -8,13 +8,7 @@ only while subscribed) and keeps the first sim stamp that every stream has.
   capture_frames.py --out DIR [--world piperx_table_clean] [--cams cam_335lg,cam_305g,cam_305g_b]
                     [--settle 1.5] [--gt]
 
-Layout (what perception reads):
-  DIR/<cam>/color.png        RGB uint8
-  DIR/<cam>/depth.npy        float32 metres, 0 = invalid (outside near..far, like the Orbbec)
-  DIR/<cam>/depth_mm.png     uint16 mm (same data), depth_vis.png false colour
-  DIR/<cam>/camera_info.json color/depth intrinsics (K 3x3, size, frame), stamp,
-                             camera pose in the world (the sim's FK of the rig = URDF FK)
-  DIR/meta.json              world, sim time, arm joint positions (proprioception)
+Layout (what perception reads): simulation/capture_format.py.
 Scorer only (--gt, never read by the perception pipeline):
   DIR/gt/<cam>_labels.png    semantic labels (uint8, gen_piperx_rig.LABELS) from the
                              co-located segmentation camera, when the world has one
@@ -38,9 +32,11 @@ from gz.msgs.stringmsg_pb2 import StringMsg
 from gz.msgs.world_control_pb2 import WorldControl
 from gz.transport import Node
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
-from simulation.capture_format import CAMS, R_OPT_GZ, false_colour, write_cam, write_png  # noqa: E402,F401
+from simulation.capture_format import CAMS, write_cam, write_png  # noqa: E402
+
+NAMES = ("plate", "bowl", "bin", "cup")   # table objects; the vials world adds its own (world_gt)
 
 
 def call(node, service, req, req_type, rep_type, tries=40):
@@ -58,7 +54,7 @@ def stamp(m):
 
 
 class Capture:
-    def __init__(self, cams, gt, names=("plate", "bowl", "bin", "cup")):
+    def __init__(self, cams, gt, names=NAMES):
         self.names = set(names)
         self.node = Node()
         self.lock = threading.Lock()
@@ -210,7 +206,7 @@ def main():
     ap.add_argument("--timeout", type=float, default=180)
     a = ap.parse_args()
     cams = a.cams.split(",")
-    cap = Capture(cams, a.gt, ("plate", "bowl", "bin", "cup", *world_gt(a.world).get("poses", {})))
+    cap = Capture(cams, a.gt, (*NAMES, *world_gt(a.world).get("poses", {})))
     if a.gt:
         cap.node.subscribe(Pose_V, f"/world/{a.world}/dynamic_pose/info", cap.on_poses)
     end = time.time() + a.timeout

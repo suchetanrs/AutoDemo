@@ -214,7 +214,7 @@ sm_86-89 GPUs, not the laptop). No sim object poses in the pipeline (tests score
 
 ```bash
 ./run.sh pose-build                  # ThirdParty/fetch.sh (FoundationPose, nvdiffrast, pytorch3d) + autodemo-perception-pose:latest (weights: README of perception/, "EC2")
-./run.sh seg-capture [DIR]           # one synchronized RGB/depth/camera_info set per camera (simulation/bridge/capture_frames.py)
+./run.sh seg-capture [DIR]           # one synchronized RGB/depth/camera_info set per camera (system_tests/capture_frames.py)
 ./run.sh pose-capture OUT vials vials_lying 7   # the same with gt/object_poses.json for any layout
 ./run.sh seg-serve                   # HTTP service 127.0.0.1:47200 (/perceive, /perceive_vials, /estimate, /segment*)
 ./run.sh seg-test                    # masks vs sim labels on tools/fixtures/sim/seg_cap1-3 (SEG_LIVE=1: fresh captures)

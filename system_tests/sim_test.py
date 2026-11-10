@@ -29,7 +29,7 @@ from gz.msgs.world_control_pb2 import WorldControl
 from gz.transport import Node
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from simulation.bridge.capture_frames import call  # noqa: E402
+from system_tests.capture_frames import call  # noqa: E402
 
 
 def record(node, camera, start, path):

@@ -1,4 +1,4 @@
-"""Capture-dir I/O shared by the CLI, the HTTP service and the test (see simulation/bridge/capture_frames.py).
+"""Capture-dir I/O shared by the CLI, the HTTP service and the test (see system_tests/capture_frames.py).
 
 Only <capture>/<cam>/{color.png,depth.npy,camera_info.json} are read here; <capture>/gt/ is for the
 scorer (tools/tests/seg_test.py, pose_gt_test.py) and is never touched by the pipeline.

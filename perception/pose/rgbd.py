@@ -1,6 +1,6 @@
 """Capture I/O for step 1 (any object): calibrated RGB-D cameras of a capture dir -> world points, and the table plane.
 
-A capture dir (simulation/bridge/capture_frames.py, real_rig/convert.py) holds <cam>/{color.png, depth.npy (float32 m) or
+A capture dir (system_tests/capture_frames.py, real_rig/convert.py) holds <cam>/{color.png, depth.npy (float32 m) or
 depth.npz (uint16 0.1 mm), camera_info.json (colour + depth K, sizes, camera pose in the world)} and meta.json. Never
 reads <capture>/gt/ (scorer only).
 """

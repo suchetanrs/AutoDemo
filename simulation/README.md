@@ -12,8 +12,7 @@ tool) talks to the sim or to the rig the same way. Everything runs in ONE contai
 | `ros/bridge.yaml` | ros_gz_bridge topics/services: clock, joint states, trajectory command + progress, cameras (lazy), status, world control |
 | `ros/sim_rig.py` | the rig's interface on top: FollowJointTrajectory + GripperCommand per arm, `/left|right/joint_states`, compressed camera topics |
 | `backends.py` | the pipeline's sim backend (`execution/interfaces.py`): a thin ROS 2 client of that interface (MoveIt image) |
-| `capture_format.py` | the perception capture directory format (shared by `backends.SimCamera` and `bridge/capture_frames.py`) |
-| `bridge/capture_frames.py` | gz-side capture WITH scorer-only ground truth (`--gt`: label maps, object poses), for `pose-capture` / `seg-capture` / `rig_test` |
+| `capture_format.py` | the perception capture directory format (shared by `backends.SimCamera` and the test-only `system_tests/capture_frames.py`) |
 | `gz/build_gz.sh` | builds Kura (`ThirdParty/gazebo/ws`) and ros_gz (`ThirdParty/ros_gz/ws`) from source; `image` builds the two image stages |
 
 ## Build (once; see `gz/RUN.md`)
