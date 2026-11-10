@@ -37,7 +37,8 @@ Inside the container `simulation/launch_sim.sh [--gui] [--run] [--no-ros] --scen
 [-- CMD]` does the bring-up; the world starts PAUSED (unpause: `ros2 service call /world/<world>/control
 ros_gz_interfaces/srv/ControlWorld "{world_control: {pause: false}}"`, or `simulation/backends.py` does it).
 ROS settings (`tools/run.sh`): `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`, `ROS_DOMAIN_ID=73`,
-`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, host network. The MoveIt image has no CycloneDDS / control_msgs:
+host network, CycloneDDS config `dds_configs/cyclonedds_local.xml` (`CYCLONEDDS_URI`: loopback only, big
+receive buffer + 64 KB fragments for camera frames; `ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT`, the XML decides). The MoveIt image has no CycloneDDS / control_msgs:
 `run.sh` copies them once from the sim image (`~/.cache/autodemo/ros_extras_<image>`) and mounts them.
 
 Generated models + worlds live in `$SIM_GEN_DIR` (`/tmp/autodemo_sim` in the container): nothing generated goes into

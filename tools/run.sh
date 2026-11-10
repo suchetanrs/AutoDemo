@@ -94,7 +94,10 @@ fi
 TTY=(); [[ -t 0 ]] && TTY=(-it)
 SIM_CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/autodemo/sim_collision   # CoACD pieces of the rig links (first launch ~80 s)
 mkdir -p "$SIM_CACHE"
-ROS_ENV=(-e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-73}" -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST -e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp)
+# DDS: one loopback CycloneDDS config for sim + perception (+ MoveIt), dds_configs/cyclonedds_local.xml (repo at /demo);
+# SYSTEM_DEFAULT = the rmw adds no discovery settings of its own, the XML decides
+ROS_ENV=(-e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-73}" -e ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT -e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+  -e CYCLONEDDS_URI=file:///demo/dds_configs/cyclonedds_local.xml)
 DOCKER_ARGS=(
   --rm "${TTY[@]}" --gpus all --net host --ipc host
   -e DISPLAY="${DISPLAY:-:0}"
@@ -208,7 +211,7 @@ SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+siglip
 [[ "$MODE" == seg-* || "$MODE" == pose-* || "$MODE" == table-clean* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-* || "$MODE" == vials* ]] && mkdir -p perception/.cache
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-  -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo
+  -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo "${ROS_ENV[@]}"
   -v "$PWD/perception/.cache/foundationpose":/opt/FoundationPose/weights:ro)
 saved_captures() {   # saved_captures "DIR DIR ..." -> CAPS + read-only mounts RO (offline seg-test / pose-test, no sim)
   local k=0 c; CAPS=(); RO=()
