@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Task geometry for picking table objects into the tub (numpy only; no IK, no paths, no collision checks).
 
-Grasp candidates from the known object models (task 4's rim / divider pinches), the pre-grasp and lift poses,
-the object predicted rigidly in the hand, and drop candidates (TCP poses with the whole carried object over the
-tub opening, a few cm above the rim). Every feasibility check of these candidates (IK, collisions, paths) is
-MoveIt's: execution/table_clean_loop.py plans them with planning/piperx_moveit.
+Pre-grasp and lift poses for a grasp T_g (the grasps themselves are the objects' generated grasps,
+planning/grasps/candidates.py), the object predicted rigidly in the hand, and drop candidates (TCP poses with the whole
+carried object over the tub opening, a few cm above the rim). Every feasibility check of these candidates (IK,
+collisions, paths) is MoveIt's: execution/table_clean_loop.py plans them with planning/piperx_moveit.
 
     g = TaskGeometry()
-    for label, T_g, n_w in g.grasps("plate", T_obj): ...
     for T_d in g.drop_candidates("plate", T_g, T_to, T_bin): ...
 """
 import itertools
@@ -21,13 +20,6 @@ from planning import piperx_kin as pk
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARM = "right"
-# jaw opening for the approach [m]: small for the plate (fingers go between its walls; a hand
-# tilted to a rim wall would put its outer finger (w/2 + finger) * sin(13 deg) lower)
-OPEN_W = {"plate": 0.04, "bowl": 0.07, "cup": 0.04}
-# bowl / cup rim pinch: fingertips this far below the lip (task S: the cup like the bowl, one finger inside;
-# 0.04 m of jaw opening leaves ~2 cm per side to the 3 mm wall, well inside the 0.1 m stroke)
-RIM_GRASP_DEPTH = {"bowl": 0.04, "cup": 0.035}
-PLATE_TIP_CLEAR = 0.002         # fingertips this far above the plate floor: pads cover both divider bands
 TIP = 0.018                     # fingertips are 1.8 cm beyond the TCP (URDF: tcp 0.12, tips 0.138)
 # pre-grasp retreat along the approach axis [m]: 8 cm, else 5 cm (a top-down plate pinch 8 cm up needs J4 within
 # the 0.10 rad joint-limit margin of MoveIt's bounds)
@@ -41,7 +33,6 @@ DROP_UP = (-0.08, -0.04, 0.03, 0.05)
 SWING_DEG = 12.0                # the carried object's collision geometry covers this swing in the jaws
 DROP_SPREAD = 0.12              # m between the centres of objects dropped one after the other
 LIGHTBOX = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}   # inner faces (generated)
-TABLE_Z = pk.GEOMETRY["bowl_table_z"]       # lightbox floor top
 
 
 def q2R(w, x, y, z):
@@ -54,15 +45,6 @@ def pose_matrix(xyz, R):
     T = np.eye(4)
     T[:3, :3], T[:3, 3] = R, xyz
     return T
-
-
-def approach_R(z_axis, x_hint):
-    """TCP frame with approach axis z_axis and closing axis as close to x_hint as possible."""
-    z = np.asarray(z_axis, float)
-    z /= np.linalg.norm(z)
-    x = np.asarray(x_hint, float) - z * (z @ x_hint)
-    x /= np.linalg.norm(x)
-    return np.column_stack([x, np.cross(z, x), z])
 
 
 def flip(T):
@@ -102,56 +84,6 @@ class TaskGeometry:
         self.models = {n: ObjModel(n) for n in ("plate", "bowl", "cup", "bin")}
         self.bin_meta = self.models["bin"].meta
         self.shoulder = pk.Rig().fk()[f"{ARM}_link2"][:3, 3]     # reach proxy for sorting drop poses
-
-    # --- grasps -----------------------------------------------------------
-    def grasps(self, name, T_obj):
-        """Candidate TCP grasp poses (world), dividers first, then rims facing the robot. Each: (label, T_tcp, n_w)."""
-        m = self.models[name].meta
-        out = []
-        if name == "plate":
-            L, W, H = m["size"]
-            d, t = m["foot_inset"], m["wall"]
-            h_tip = m["floor"] + PLATE_TIP_CLEAR
-            # edges: outward normal n (local), along-edge axis e, half lengths; the long
-            # divider meets the +y edge at x = 0: grasp beside it there
-            edges = [((0, -1, 0), (1, 0, 0), W / 2, [0.0, 0.04, -0.04]),
-                     ((0, 1, 0), (1, 0, 0), W / 2, [0.04, -0.04]),
-                     ((-1, 0, 0), (0, 1, 0), L / 2, [0.0, 0.03, -0.03]),
-                     ((1, 0, 0), (0, 1, 0), L / 2, [0.0, 0.03, -0.03])]
-            # first choice: the long divider (vertical, through the middle, so the plate
-            # hangs level and the moment on the jaws is small), beside the T-junction at x = 0
-            dv = m["dividers"]["long"]
-            for xo in (0.02, -0.02, 0.04, -0.04, 0.07, -0.07):
-                out.append((f"divider{xo:+.2f}", np.array([xo, dv["y"], h_tip]), np.array([0, 0, -1.0]),
-                            np.array([0, 1.0, 0])))
-            for n, e, half, offs in edges:
-                n, e = np.array(n, float), np.array(e, float)
-                for off in offs:
-                    # wall mid-surface: from the foot (inset d) to the top edge (inset 0); approach parallel to the
-                    # 13-deg wall so the pads lie flat on it (a vertical hand lets the plate roll out, T4)
-                    foot = n * (half - d - t / 2) + e * off
-                    top = n * (half - t / 2) + e * off + np.array([0, 0, H])
-                    app = (foot - top) / np.linalg.norm(foot - top)
-                    tip = top + app * (H - h_tip) / (-app[2])
-                    out.append((f"edge{tuple(int(v) for v in n)}{off:+.2f}", tip, app, n))
-        else:   # bowl / cup: rim points around the circumference
-            Rt, Rb, H = m["rim_outer_radius"], m["foot_radius"], m["depth"]
-            t = m["wall"]
-            h_tip = H - RIM_GRASP_DEPTH[name]
-            for az in range(0, 360, 15):
-                a = math.radians(az)
-                n = np.array([math.cos(a), math.sin(a), 0.0])
-                top = n * (Rt - t / 2) + np.array([0, 0, H])
-                foot = n * (Rb - t / 2)
-                app = (foot - top) / np.linalg.norm(foot - top)
-                tip = top + app * (H - h_tip) / (-app[2])
-                out.append((f"az{az}", tip, app, n))
-        res = []
-        for label, tip, app, n in out:
-            T_l = pose_matrix(tip - app * TIP, approach_R(app, n))     # jaws close along the wall normal
-            res.append((label, T_obj @ T_l, T_obj[:3, :3] @ n))
-        res.sort(key=lambda r: (not r[0].startswith("divider"), r[2][0]))
-        return res
 
     @staticmethod
     def pre_grasp(T_g, d=PRE[0]):

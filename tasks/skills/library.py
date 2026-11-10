@@ -20,9 +20,9 @@ from .registry import RESULT_BASE, Skill, register
 
 # what a planner needs to know about each pickable object (sizes from perception/object_models/<name>/model.json)
 OBJECTS = {
-    "bowl": ("the pink bowl (21.8 cm across, 8.5 cm deep)", "pinching its front wall"),
-    "plate": ("the beige 3-compartment plate (25 x 20 x 2.2 cm)", "pinching its long divider"),
-    "cup": ("the red plastic cup (9 cm across, 9.5 cm tall; also when it stands on the plate)", "pinching its front wall"),
+    "bowl": "the pink bowl (21.8 cm across, 8.5 cm deep)",
+    "plate": "the beige 3-compartment plate (25 x 20 x 2.2 cm)",
+    "cup": "the red plastic cup (9 cm across, 9.5 cm tall; also when it stands on the plate)",
 }
 # task 7 loop outcome of the last attempt -> failure code
 OUTCOME_CODES = {
@@ -124,10 +124,10 @@ def pick_place(ctx, obj, max_attempts=3):
     return res
 
 
-def _make_pick(obj, what, grasp):
+def _make_pick(obj, what):
     return Skill(
         name=f"pick_{obj}_place_in_tub",
-        description=(f"Pick up {what} from the table with the right arm ({grasp}) and drop it into the tub (dark blue bin), "
+        description=(f"Pick up {what} from the table with the right arm (one of its generated grasps) and drop it into the tub (dark blue bin), "
                      "then return the arm home and check with the cameras that it is no longer on the table. "
                      "Runs perception, grasp + drop planning, motion planning and execution itself and retries "
                      "a failed attempt (re-perceiving first). Takes ~2-4 minutes in simulation."),
@@ -339,8 +339,8 @@ def go_home(ctx):
                 joint_error_rad=round(err, 4), planner=m.get("planner"))
 
 
-for _o, (_what, _grasp) in OBJECTS.items():
-    register(_make_pick(_o, _what, _grasp))
+for _o, _what in OBJECTS.items():
+    register(_make_pick(_o, _what))
 
 register(Skill(
     name="go_home", description="Move the right arm to its home pose (collision-aware MoveIt plan) and close the gripper.",
