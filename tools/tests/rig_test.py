@@ -36,8 +36,7 @@ from gz.transport import Node
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from planning import piperx_kin as pk  # noqa: E402
-from simulation.capture_format import CAMS, R_OPT_GZ, false_colour, write_png  # noqa: E402
-from system_tests.capture_frames import call  # noqa: E402
+from system_tests.capture_frames import CAMS, R_OPT_GZ, call, false_colour, write_png  # noqa: E402
 from system_tests.sim_test import log_problems  # noqa: E402
 
 WORLD = "piperx_rig"
