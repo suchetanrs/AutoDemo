@@ -2,7 +2,8 @@
 """Smoke test of the planning node's API on a perceived scene (./run.sh planning-smoke [LAYOUT]; perception has run).
 Pure client (planning/client.py, no MoveIt): load the scene from perception, choose a left grasp for one object of
 class --object from its committed grasps (planning/grasps/candidates.py, rule --rule as JSON), open to the grasp
-width, free move to the pre-grasp and back home, open / close both grippers. -> OUT/smoke.json; exit 0 = PASS.
+width + 1 cm, free move to the pre-grasp, straight approach to the grasp and back (jaws open), home, open / close both
+grippers. -> OUT/smoke.json; exit 0 = PASS.
 
   python3 -m tools.tests.planning_smoke --out /demo/output/planning_smoke/vials3
 """
@@ -52,10 +53,15 @@ def main():
             w = pc.open(a.arm, min(g["width"] + 0.01, 0.1))
             check(f"{a.arm} open to the grasp width + 1 cm", w is not None and abs(w - g["width"] - 0.01) < 0.005,
                   f"{(w or 0) * 1000:.1f} mm")
-            r = pc.move_joints(a.arm, g["pre_grasp_joints"])
-            check(f"{a.arm} to the pre-grasp", r["ok"] and r["executed"] and r["final_joint_error"] < 0.05
-                  and r["executed_collisions"] == 0, f"{r['message']}, err {r.get('final_joint_error', -1):.4f} rad, "
-                  f"{r.get('executed_collisions')} colliding of {r.get('executed_states')}")
+            for label, r in ((f"{a.arm} to the pre-grasp (free, pose goal)", lambda: pc.move_ee(a.arm, g["pre_grasp"])),
+                             (f"{a.arm} straight approach to the grasp (open)", lambda: pc.move_ee(
+                                 a.arm, g["grasp"], linear=True, touch=[oid])),
+                             (f"{a.arm} straight back to the pre-grasp", lambda: pc.move_ee(
+                                 a.arm, g["pre_grasp"], linear=True, speed="retreat", touch=[oid]))):
+                r = r()
+                check(label, r["ok"] and r["executed"] and r["final_joint_error"] < 0.05 and r["executed_collisions"] == 0,
+                      f"{r['message']}, err {r.get('final_joint_error', -1):.4f} rad, "
+                      f"{r.get('executed_collisions')} colliding of {r.get('executed_states')}")
             r = pc.home(a.arm)
             check(f"{a.arm} back home", r["ok"] and r["executed"] and r["executed_collisions"] == 0, r["message"])
     for arm in ("left", "right"):

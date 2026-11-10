@@ -7,7 +7,7 @@ the sim is checked against).
 
   rig = Rig()                         # parses the URDF
   T = rig.fk({"left_joint1": 0.1})    # 4x4 world transform of every link
-  rig.gravity_torques("left", q6, grip_width)
+  ArmGravity(rig, "left").torques(q8)   # gravity compensation of one arm (in-sim controller)
 """
 import json
 import math
@@ -208,27 +208,6 @@ class Rig:
         q[f"{arm}_gripper"] = float(grip)
         return q
 
-    def gravity_torques(self, arm, q6, grip=0.0, T=None):
-        """Torques (6 arm joints) and forces (2 fingers) that cancel gravity."""
-        q = self.joint_values(self.arm_q(arm, q6, grip))
-        T = T if T is not None else self.fk(q, arm=arm)
-        out = []
-        for n in ARM_JOINTS + list(FINGERS):
-            j = self.joints[f"{arm}_{n}"]
-            Tj = T[j["child"]]                       # joint frame = child link frame
-            a = Tj[:3, :3] @ (j["axis"] / np.linalg.norm(j["axis"]))
-            g = 0.0
-            for ln in self.subtree(j["child"]):
-                inr = self.inertial(ln)
-                if inr is None:
-                    continue
-                m, com, _ = inr
-                c = T[ln][:3, :3] @ com + T[ln][:3, 3]
-                F = m * GRAVITY
-                g += (np.cross(a, c - Tj[:3, 3]) @ F) if j["type"] == "revolute" else a @ F
-            out.append(-g)
-        return np.array(out)
-
     def fk_static(self, link):
         """World transform of a link at zero joints (cached)."""
         if not hasattr(self, "_T0"):
@@ -291,7 +270,7 @@ class Rig:
 
 class ArmGravity:
     """Fast gravity compensation for one arm (6 joints + 2 fingers), from the
-    merged bodies: ~20x faster than Rig.gravity_torques, for the 1 kHz loop."""
+    merged bodies (fast enough for the 1 kHz loop)."""
 
     def __init__(self, rig, arm):
         bodies = rig.bodies()
