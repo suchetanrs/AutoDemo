@@ -8,8 +8,6 @@ only while subscribed) and keeps the first sim stamp that every stream has.
 
   capture_frames.py --out DIR [--world piperx_table_clean] [--cams cam_335lg,cam_305g,cam_305g_b]
                     [--settle 1.5] [--gt]
-  capture_frames.py --convert OLD_DIR      one-time: an old capture dir (<cam>/color.png, depth.npy|npz,
-                                           camera_info.json, meta.json) -> OLD_DIR/raw/ (old files left for git rm)
 
 Layout (= real_rig/dds_capture.py's raw grab, so real and sim fixtures play the same way):
   DIR/raw/<cam>_color.jpg      the CompressedImage payload (JPEG q95, what simulation/ros/sim_rig.py sends)
@@ -32,16 +30,13 @@ import threading
 import time
 
 import numpy as np
-try:      # gz side (the capture); --convert runs anywhere with numpy + PIL
-    from gz.msgs.boolean_pb2 import Boolean
-    from gz.msgs.camera_info_pb2 import CameraInfo
-    from gz.msgs.image_pb2 import Image
-    from gz.msgs.pose_v_pb2 import Pose_V
-    from gz.msgs.stringmsg_pb2 import StringMsg
-    from gz.msgs.world_control_pb2 import WorldControl
-    from gz.transport import Node
-except ImportError:
-    Node = None
+from gz.msgs.boolean_pb2 import Boolean
+from gz.msgs.camera_info_pb2 import CameraInfo
+from gz.msgs.image_pb2 import Image
+from gz.msgs.pose_v_pb2 import Pose_V
+from gz.msgs.stringmsg_pb2 import StringMsg
+from gz.msgs.world_control_pb2 import WorldControl
+from gz.transport import Node
 
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -125,27 +120,6 @@ def write_raw(out, stamp, cams, arms):
     meta["depth_unit_m"] = {c: DEPTH_UNIT[c] for c in cams}
     with open(os.path.join(d_out, "meta_raw.json"), "w") as fh:
         json.dump(meta, fh, indent=1)
-
-
-def convert(old):
-    """One-time: old capture dir -> old/raw/ (topic form). Depth: depth.npy (float32 m) or depth.npz (uint16 0.1 mm)."""
-    from PIL import Image as PILImage
-    meta = json.load(open(os.path.join(old, "meta.json")))
-    cams = {}
-    for cam in meta["cams"]:
-        d = os.path.join(old, cam)
-        ci = json.load(open(os.path.join(d, "camera_info.json")))
-        rgb = np.array(PILImage.open(os.path.join(d, "color.png")).convert("RGB"))
-        if os.path.exists(os.path.join(d, "depth.npy")):
-            z = np.load(os.path.join(d, "depth.npy")).astype(np.float64)
-        elif os.path.exists(os.path.join(d, "depth.npz")):
-            z = np.load(os.path.join(d, "depth.npz"))["depth_0p1mm"].astype(np.float64) * 1e-4
-        else:
-            z = None
-        info = {k: (ci[k]["width"], ci[k]["height"], ci[k]["K"]) for k in ("color", "depth") if ci.get(k)}
-        cams[cam] = (rgb, z, info)
-    write_raw(old, float(meta.get("sim_time", 0.0)), cams, meta.get("arms", {}))
-    return f"converted {old} -> {old}/raw ({list(cams)})"
 
 
 def call(node, service, req, req_type, rep_type, tries=40):
@@ -308,16 +282,12 @@ def static_gt(world):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out")
-    ap.add_argument("--convert", metavar="OLD_DIR", help="one-time: old capture dir -> OLD_DIR/raw/ (no sim)")
     ap.add_argument("--world", default="piperx_table_clean")
     ap.add_argument("--cams", default=",".join(CAMS))
     ap.add_argument("--settle", type=float, default=1.5, help="sim seconds before capturing")
     ap.add_argument("--gt", action="store_true", help="also save scorer-only label maps to OUT/gt/")
     ap.add_argument("--timeout", type=float, default=180)
     a = ap.parse_args()
-    if a.convert:
-        print(convert(a.convert), flush=True)
-        return 0
     cams = a.cams.split(",")
     cap = Capture(cams, a.gt, (*NAMES, *world_gt(a.world).get("poses", {})))
     if a.gt:

@@ -11,7 +11,7 @@ tool) talks to the sim or to the rig the same way. Everything runs in ONE contai
 | `rig/piperx_rig_system.py` | in-sim controller (gz Python system, 1 kHz): torque servo + gravity compensation, finger force control (per-command effort cap, centring), trajectory playback against sim time |
 | `ros/bridge.yaml` | ros_gz_bridge topics/services: clock, joint states, trajectory command + progress, cameras (lazy), status, world control |
 | `ros/sim_rig.py` | the rig's interface on top: FollowJointTrajectory + GripperCommand per arm, `/left|right/joint_states`, compressed camera topics |
-| `backends.py` | the pipeline's sim backend (`execution/interfaces.py`): a thin ROS 2 client of that interface (MoveIt image) |
+| `backends.py` | the pipeline's sim robot backend (`execution/interfaces.py`): a thin ROS 2 client of that interface (MoveIt image); no camera backend (perception reads the camera topics) |
 | `ros/rvl.py` | the rig's compressedDepth RVL encoder + raw depth unit per camera (sim_rig, test fixtures) |
 | `gz/build_gz.sh` | builds Kura (`ThirdParty/gazebo/ws`) and ros_gz (`ThirdParty/ros_gz/ws`) from source; `image` builds the two image stages |
 
@@ -29,7 +29,7 @@ ros_gz has no release for Kura: it is the `jazzy` branch built from source with 
 
 ```bash
 ./run.sh moveit-sim [gui]           # rig world, headless (or GUI), idle: drive it over ROS 2 (below)
-./run.sh skill-sim [LAYOUT]         # table_clean world (+ perception service); vials-sim vials1|2|3: the vials world
+./run.sh skill-sim [LAYOUT]         # table_clean world (+ perception node); vials-sim vials1|2|3: the vials world
 ./run.sh rig-gui                    # rig world with the Gazebo GUI, running
 ./run.sh moveit-shell               # a ROS 2 shell (MoveIt image) on the same domain: ros2 action list, ...
 ```
@@ -58,7 +58,7 @@ the repo tree, and it is gone with the container. `SIM_KEEP_GENERATED=1 ./run.sh
 | `/cam_hal/<cam>/color/compressed` | sensor_msgs/CompressedImage | JPEG, "bgr8; jpeg compressed bgr8", frame `<cam>_color`; encoded only while subscribed | same |
 | `/cam_hal/<cam>/depth/compressedDepth` | sensor_msgs/CompressedImage | "16UC1; compressedDepth rvl", raw unit cam_335lg 1 mm, cam_305g* 0.1 mm, frame `<cam>_depth` | same |
 | `/cam_hal/<cam>/{color,depth}/camera_info` | sensor_msgs/CameraInfo | intrinsics of `planning/robot_description/cameras.yaml` (= the rig's), no distortion | same (+ distortion) |
-| `/cam_hal/<cam>/{color,depth}/image_raw` | sensor_msgs/Image | sim extra: rgb8 / 32FC1 [m], rendered only while subscribed (the pipeline's capture uses these) | not used |
+| `/cam_hal/<cam>/{color,depth}/image_raw` | sensor_msgs/Image | sim internal: rgb8 / 32FC1 [m] from the bridge, rendered only while subscribed (sim_rig compresses them) | not used |
 | `/clock` | rosgraph_msgs/Clock | sim extra | none |
 | `/world/<world>/control` | ros_gz_interfaces/srv/ControlWorld | sim extra: pause / unpause / step | none |
 | `/sim_rig` parameters `left_gripper_speed`, `right_gripper_speed` | double [m/s] | sim extra: jaw speed of the next GripperCommand goals (0 = at once); GripperCommand has no speed field | fixed speed |

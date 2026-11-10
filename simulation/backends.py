@@ -1,13 +1,14 @@
 """Sim backends of execution/interfaces.py: a thin ROS 2 client of the rig interface the sim serves
 (simulation/ros/sim_rig.py: the real rig's action / topic names and types, see simulation/README.md).
 Runs in the MoveIt image (rclpy; control_msgs, ros_gz_interfaces and CycloneDDS mounted by tools/run.sh). One RigClient
-per process (own rclpy context: MoveIt's rclpy may share the process), shared by camera and robot, created on first use.
+per process (own rclpy context: MoveIt's rclpy may share the process), created on first use. No camera backend: perception
+reads the camera topics itself (perception/ros_capture.py).
 
 What stays sim-specific (until one backend serves both, a later batch): robot time = SIM time (joint_states stamps), the
 world unpause (ros_gz ControlWorld), the jaw speed (sim_rig parameter: GripperCommand has no speed field), the scorer's
 status topic, and settle checks against sim time.
 
-    camera, robot = make(unpause=True)
+    _, robot = make(unpause=True)
 """
 import os
 import threading
@@ -15,7 +16,7 @@ import time
 
 import numpy as np
 
-from execution.interfaces import CameraSource, RobotExecutor
+from execution.interfaces import RobotExecutor
 
 ARMS = ("left", "right")
 STATUS_TOPIC = "/table_clean/status"
@@ -162,75 +163,6 @@ class _Link:
             return self.client
 
 
-class SimCamera(CameraSource):
-    """Every rig camera, raw RGB + depth (32FC1 m) + camera_info over ROS 2 (the bridge renders a camera only while
-    someone subscribes), the first sim stamp common to all streams; camera poses = URDF FK at the arms' joint states
-    (like real_rig/convert.py). Writes the perception capture format (simulation/capture_format.py, never gt/)."""
-
-    def __init__(self, link, timeout=180):
-        self.link, self.timeout = link, timeout
-        self.rig = None
-
-    def capture(self, out_dir):
-        from sensor_msgs.msg import CameraInfo, Image
-        from rclpy.qos import QoSProfile, ReliabilityPolicy
-        from planning import piperx_kin as pk
-        from simulation.capture_format import CAMS, optical_p7, write_cam
-        c = self.link()
-        self.rig = self.rig or pk.Rig()
-        lock, buf, info = threading.Lock(), {}, {}
-        keys = [(cam, k) for cam in CAMS for k in ("color", "depth")]
-
-        def on_img(key, m):
-            with lock:
-                d = buf.setdefault(key, {})
-                d[round(_stamp(m.header), 4)] = m
-                if len(d) > 30:
-                    del d[min(d)]
-        # RELIABLE: a best-effort 1-3 MB image is lost whenever one of its UDP fragments is (whole captures failed)
-        qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
-        subs = [c.node.create_subscription(Image, f"/cam_hal/{cam}/{k}/image_raw", lambda m, key=(cam, k): on_img(key, m),
-                                           qos, callback_group=c.cbg) for cam, k in keys]
-        subs += [c.node.create_subscription(CameraInfo, f"/cam_hal/{cam}/{k}/camera_info",
-                                            lambda m, key=(cam, k): info.__setitem__(key, m), qos,
-                                            callback_group=c.cbg) for cam, k in keys]
-        t0 = time.time()
-        try:
-            while True:
-                with lock:
-                    common = (set.intersection(*(set(buf[k]) for k in keys)) if all(k in buf for k in keys) else set())
-                if common and len(info) == len(keys):
-                    ts = min(common)
-                    break
-                if time.time() - t0 > self.timeout:
-                    raise TimeoutError(f"capture: no common stamp across {keys}: have "
-                                       f"{ {f'{a}/{b}': len(buf.get((a, b), {})) for a, b in keys} }, info {len(info)}")
-                time.sleep(0.02)
-        finally:
-            for s in subs:
-                c.node.destroy_subscription(s)       # gz renders a camera only while someone listens
-        t_wait = time.time() - t0
-        st = c.wait(lambda s: s["t"] >= ts - 1e-3, timeout=60)
-        q = {}
-        for a, v in st["arms"].items():
-            q.update(self.rig.arm_q(a, v["q"], v["grip"]))
-        T = self.rig.fk(q)
-        os.makedirs(out_dir, exist_ok=True)
-        for cam in CAMS:
-            m, md = buf[(cam, "color")][ts], buf[(cam, "depth")][ts]
-            rgb = np.frombuffer(m.data, np.uint8).reshape(m.height, m.step // 3, 3)[:, :m.width]
-            d = np.frombuffer(md.data, np.float32).reshape(md.height, md.width)
-            ci = {k: (info[(cam, k)].width, info[(cam, k)].height, np.asarray(info[(cam, k)].k).reshape(3, 3).tolist())
-                  for k in ("color", "depth")}
-            write_cam(out_dir, cam, rgb, d, ts, ci, optical_p7(T[f"{cam}_color"]), optical_p7(T[f"{cam}_depth"]))
-        import json
-        with open(os.path.join(out_dir, "meta.json"), "w") as fh:
-            json.dump({"world": c.world(), "sim_time": ts, "cams": list(CAMS), "gt_cams": [],
-                       "arms": {a: {"q": v["q"], "grip": v["grip"]} for a, v in st["arms"].items()},
-                       "wall_wait_s": round(t_wait, 2)}, fh, indent=1)
-        return out_dir
-
-
 class SimRobot(RobotExecutor):
     """The sim arms through the rig's actions: a MoveIt trajectory = one FollowJointTrajectory goal per arm (sent
     unchanged, both arms' goals together), played in-loop by the controller against sim time; gripper = GripperCommand
@@ -366,5 +298,5 @@ class SimRobot(RobotExecutor):
 
 
 def make(unpause=True, state_timeout=600.0):
-    link = _Link()
-    return SimCamera(link), SimRobot(link, unpause, state_timeout)
+    """-> (None, SimRobot): the (CameraSource, RobotExecutor) pair of tools/entry.py; the sim has no camera backend."""
+    return None, SimRobot(_Link(), unpause, state_timeout)
