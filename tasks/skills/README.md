@@ -59,7 +59,7 @@ tools = registry.tools()                     # -> Anthropic Messages API `tools=
   appended to the description because the tool format has no slot for them; `Skill.spec()` keeps them structured.
 - `tasks/skills/library.py`: the skills. `pick_<obj>_place_in_tub` = `execution/table_clean_loop.Loop.run(order=[obj])`,
   the task 7 loop itself (no forked logic): capture -> perceive -> skip if not on the table / blocked ->
-  MoveIt plans the pick (grasp / drop candidates from `pick_planner`) -> MoveIt trajectories only -> re-capture until the object is off the table or the
+  MoveIt plans the pick (generated grasps via `planning/grasps/candidates.py`, drop candidates from `pick_planner`) -> MoveIt trajectories only -> re-capture until the object is off the table or the
   attempts are used up (task 7b rules: no identical retries on an unchanged scene). The loop summary (verdict,
   attempts, last outcome, first / last perception) is mapped to the result. `./run.sh table-clean` uses the same
   `Loop.run` with the full order (`cup,bowl,plate`).
