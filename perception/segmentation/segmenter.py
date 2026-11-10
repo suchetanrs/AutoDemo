@@ -123,7 +123,8 @@ class Verifier:
 
     @torch.inference_mode()
     def probs(self, crops, texts):
-        inputs = self.proc(text=texts, images=crops, return_tensors="pt", padding="max_length")   # SigLIP was trained with max_length.to(self.device)
+        # SigLIP was trained with max_length padding
+        inputs = self.proc(text=texts, images=crops, return_tensors="pt", padding="max_length").to(self.device)
         if self.device == "cuda":
             inputs["pixel_values"] = inputs["pixel_values"].half()
         return self.model(**inputs).logits_per_image.float().softmax(-1).cpu().numpy()
