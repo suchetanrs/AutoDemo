@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """PASS/FAIL test of task 3: MoveIt plans + the gz sim executes (./run.sh moveit-test).
 
-Needs the rig sim + simulation/bridge/piperx_bridge.py running (run.sh starts both).
+Needs the rig sim running (simulation/launch_sim.sh; run.sh starts it): MoveIt talks to it over the rig's ROS 2
+interface (simulation/backends.py).
   1) per arm, 10 scene poses (top-down pre-grasps over the plate/bowl area, a pose
      over the bin at the back right for the right arm, a tilted pose, home):
      planned (collision-aware IK + OMPL), executed in the sim; final joint error
@@ -15,7 +16,7 @@ Needs the rig sim + simulation/bridge/piperx_bridge.py running (run.sh starts bo
      profile margin (0.10 rad), the real profile caps joints at 0.30 rad/s, TOTG keeps transit moves under the sim
      profile's scaling; physics sanity: a raw (unplanned) joint target that drives the fingers 6 cm into
      the lightbox floor must be stopped by contact (arm is torque-driven, not set
-     kinematically); plus the setpoint-vs-joint lag during planned moves.
+     kinematically); plus the joints' lag behind the planned trajectory during moves.
 Writes OUT/summary.json, OUT/summary.txt; exit code 0 = all checks pass.
 
   python3 -m tools.tests.moveit_test --out /metrics/t3/run1
@@ -112,23 +113,20 @@ def move_checks(rig, label, res, goals):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--video", default="", help="scene-camera MP4 path as seen by the gz container")
     args = ap.parse_args()
     t_wall = time.time()
     _, sim = sim_backends(unpause=True)
     rig = PiperXMoveIt(sim, node_name="piperx_moveit_test")
-    if args.video:
-        sim.bridge.send({"cmd": "record", "start": True, "path": args.video})
     checks, metrics = [], {"moves": []}
     st = rig.state()
-    checks.append(check("bridge: sim state received", st is not None, f"t={st['t']:.2f} s", "state"))
+    checks.append(check("sim: /left|right/joint_states received", st is not None, f"t={st['t']:.2f} s", "state"))
     lags = []
 
     def run(label, fn, goals):
         res = fn()
         hist = res.get("history", [])
         checks.extend(move_checks(rig, label, res, goals))
-        lags.append(res.get("max_sp_lag", 0.0))
+        lags.append(res.get("max_track_err", 0.0))
         row = {k: v for k, v in res.items() if k != "history"}
         row["label"] = label
         metrics["moves"].append(row)
@@ -151,7 +149,7 @@ def main():
                    if moved["left"] and moved["right"] else 0.0)
         checks.append(check("both arms simultaneous: arms move at the same time", overlap > 0.5,
                             f"{overlap:.2f} s overlap", "> 0.5 s"))
-    for arm in ARMS:   # grippers (MoveIt only tracks them; the bridge drives gripper_cmd)
+    for arm in ARMS:   # grippers (MoveIt only tracks them; GripperCommand goals)
         w_open, w_closed = rig.gripper(arm, 0.08), rig.gripper(arm, 0.0)
         metrics.setdefault("gripper", {})[arm] = [w_open, w_closed]
         checks.append(check(f"{arm} gripper open 80 mm / close", abs(w_open - 0.08) < 0.005 and w_closed < 0.005,
@@ -160,11 +158,11 @@ def main():
 
     # 3) rejections / avoidance
     rej = {}
-    tgt_before = np.array(rig.state()["arms"]["left"]["target"])   # commanded joint target
+    goals_before = sim.goals_sent                                   # action goals sent so far
     _, info = rig.plan("left", top_down(0.30, 0.15, -0.03, 0.0))
     rej["inside_table"] = info
     checks.append(check("reject: goal 3 cm inside the table", not info["ok"], info["error"], "no plan"))
-    right_tcp = rig.state()["arms"]["right"]["tcp"]
+    right_tcp = rig.fk("right", rig.q("right"))[:3]
     _, info = rig.plan("left", top_down(right_tcp[0], right_tcp[1], right_tcp[2], 0.0))
     rej["on_right_arm"] = info
     checks.append(check("reject: left goal at the right arm's TCP", not info["ok"], info["error"], "no plan"))
@@ -177,9 +175,8 @@ def main():
                         q_l is not None and q_r is not None and not info["ok"],
                         f"left alone {'ok' if q_l is not None else 'no IK'}, right alone "
                         f"{'ok' if q_r is not None else 'no IK'}, together: {info['error']}", "no plan"))
-    moved = float(np.max(np.abs(np.array(rig.state()["arms"]["left"]["target"]) - tgt_before)))
-    checks.append(check("rejected goals: nothing sent to the arm (joint target unchanged)", moved < 1e-6,
-                        f"{moved:.1e} rad", "0"))
+    sent = sim.goals_sent - goals_before
+    checks.append(check("rejected goals: nothing sent to the arm (no action goal)", sent == 0, f"{sent} goals", "0"))
 
     a_pose, b_pose = top_down(0.30, 0.45, 0.12, 0.0), top_down(0.30, 0.05, 0.12, 0.0)
     r0, _ = run("avoid: to start A", lambda: rig.plan_and_execute("left", a_pose), {"left": a_pose})
@@ -237,28 +234,24 @@ def main():
     ok_ik = rs.set_from_ik("left_arm", rig._pose_msg(top_down(0.30, 0.20, -0.06, 0.0)), "left_tcp", 0.1)
     rs.update()
     q_in = np.array(rs.get_joint_group_positions("left_arm"))
-    sim.send_joints_raw("left", q_in)
-    st = sim.bridge.wait_sim(3.0)
+    sim.send_joints_raw("left", q_in)          # a one-point trajectory goal (accepted, else it raises)
+    st = sim.client.wait_sim(3.0)
     s = st["arms"]["left"]
     jerr = float(np.max(np.abs(np.array(s["q"]) - q_in)))
-    sp_err = float(np.max(np.abs(np.array(s["sp"]) - q_in)))
-    phys = {"ik_into_floor": bool(ok_ik), "target_tcp_z": -0.06, "tcp_z": s["tcp"][2], "joint_err_to_target": jerr,
-            "setpoint_err_to_target": sp_err, "q_target": q_in.tolist(), "q": s["q"]}
+    tcp_z = rig.fk("left", s["q"])[2]
+    phys = {"ik_into_floor": bool(ok_ik), "target_tcp_z": -0.06, "tcp_z": tcp_z, "joint_err_to_target": jerr,
+            "q_target": q_in.tolist(), "q": s["q"]}
     checks.append(check("physics: floor contact stops a raw command 6 cm into the floor",
-                        bool(ok_ik) and s["tcp"][2] > -0.02 and jerr > JOINT_TOL and sp_err < 1e-3,
-                        f"TCP z {s['tcp'][2] * 100:.1f} cm (target -6.0), joint err {jerr:.3f} rad, "
-                        f"setpoint reached target ({sp_err:.1e})", "TCP z > -2 cm, joint err > 0.05"))
+                        bool(ok_ik) and tcp_z > -0.02 and jerr > JOINT_TOL,
+                        f"TCP z {tcp_z * 100:.1f} cm (target -6.0), joint err {jerr:.3f} rad",
+                        "TCP z > -2 cm, joint err > 0.05"))
     sim.send_joints_raw("left", q_pre)
-    sim.bridge.wait_sim(2.0)
+    sim.client.wait_sim(2.0)
     run("physics: back home", lambda: rig.plan_and_execute("left", "home"), {"left": "home"})
     metrics["physics"] = phys
-    metrics["max_sp_lag_rad"] = max(lags) if lags else 0.0
-    checks.append(check("physics: joints lag the servo setpoint while moving (torque-driven, not set)",
-                        metrics["max_sp_lag_rad"] > 1e-3, f"max {metrics['max_sp_lag_rad']:.4f} rad", "> 0.001 rad"))
-
-    if args.video:
-        sim.bridge.send({"cmd": "record", "start": False, "path": args.video})
-        sim.bridge.wait_sim(1.0)
+    metrics["max_track_err_rad"] = max(lags) if lags else 0.0
+    checks.append(check("physics: joints lag the planned trajectory while moving (torque-driven, not set)",
+                        metrics["max_track_err_rad"] > 1e-3, f"max {metrics['max_track_err_rad']:.4f} rad", "> 0.001 rad"))
     moves = [m for m in metrics["moves"] if m.get("ok")]
     metrics["summary"] = {
         "moves": len(metrics["moves"]), "planned": len(moves),

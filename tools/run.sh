@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # AutoDemo modes (Gazebo Kura + MuJoCo sim, MoveIt, perception), each in Docker. Run from the repo root.
 #   ./run.sh shell      interactive shell in the gz container
-#   ./run.sh rig        bimanual PiperX rig (simulation/worlds/piperx_rig.sdf, generated): headless
-#                       PASS/FAIL test (tools/tests/rig_test.py) + camera frames in
-#                       output/piperx_rig/frames/; SIM_FRAMES_DIR=/abs/path copies them
-#   ./run.sh rig-gui    the rig with the Gazebo GUI, idle (drive it over
-#                       /piperx/<arm>/joint_cmd, /piperx/<arm>/gripper_cmd)
+# Every sim mode runs ONE sim container (gz-kura-mujoco: Gazebo Kura + ROS 2 Jazzy + ros_gz) started with
+# simulation/launch_sim.sh: models + worlds generated into a temp folder of the container (SIM_KEEP_GENERATED=1 copies
+# them to output/sim_generated/), gz sim, ros_gz_bridge and the rig's ROS 2 interface (simulation/README.md); the
+# pipeline (MoveIt image) talks to it over ROS 2 (CycloneDDS, ROS_DOMAIN_ID 73, localhost) like to the real rig.
+#   ./run.sh rig        bimanual PiperX rig world, headless: PASS/FAIL test (tools/tests/rig_test.py) + camera
+#                       frames in output/piperx_rig/frames/; SIM_FRAMES_DIR=/abs/path copies them
+#   ./run.sh rig-gui    the rig with the Gazebo GUI, running, + its ROS 2 interface (drive it with the rig's actions)
 #   ./run.sh moveit-build  build the MoveIt 2 Jazzy image (planning/docker/Dockerfile)
-#   ./run.sh moveit-test   rig sim + UDP bridge (headless) + MoveIt test
+#   ./run.sh moveit-test   rig sim (headless) + MoveIt test
 #                          (tools/tests/moveit_test.py): PASS/FAIL in
-#                          output/moveit_test/summary.txt; SIM_METRICS_DIR copies it;
-#                          MOVEIT_VIDEO=1 records output/moveit_test.mp4 (scene camera)
-#   ./run.sh moveit-sim [gui]  rig sim + bridge only (headless, or with the GUI); then use
+#                          output/moveit_test/summary.txt; SIM_METRICS_DIR copies it
+#   ./run.sh moveit-sim [gui]  rig sim only (headless, or with the GUI); then use
 #   ./run.sh moveit-shell      a shell in the MoveIt container (python3 -m planning.piperx_moveit...)
 #   ./run.sh seg-capture [DIR]  table_clean sim (headless) -> one synchronized RGB/depth/
 #                       camera_info set per camera in DIR (default output/seg_capture),
-#                       scorer-only label maps in DIR/gt/ (simulation/bridge/capture_frames.py).
+#                       scorer-only label maps in DIR/gt/ (simulation/bridge/capture_frames.py, gz side).
 #                       SEG_JITTER=<seed> perturbs object poses (+-2 cm, +-10 deg) and lights
 #   ./run.sh seg-serve  perception HTTP service on 127.0.0.1:47200 (perception/README.md; pose image)
 #   ./run.sh seg-test   task 5 test (pose image): Grounded-SAM2 masks (objects.yaml prompts) on saved captures (default tools/fixtures/sim/seg_cap*,
@@ -32,12 +33,12 @@
 #   ./run.sh pose-test   pose-GT test (tools/tests/pose_gt_test.py) on tools/fixtures/sim/{grasp,pose}_cap* (POSE_CAPTURES=
 #                       "DIR ..."), POSE_BACKENDS (default foundationpose; cpu = no-GPU fallback) -> output/pose_test
 #   ./run.sh table-clean  task 7: closed loop from perception only (no sim GT in the loop): sim +
-#                       bridge + scorer (gz image), perception service (pose image), loop
+#                       scorer (sim image), perception service (pose image), loop
 #                       (execution/table_clean_loop.py, MoveIt image). One episode in output/table_clean/ep1:
 #                       summary.{txt,json} (scorer checks), loop_summary.json, trace.json, cap<k>/
 #                       (captures, masks, renders), episode.mp4. TC_JITTER=<seed>, TC_YAW=<plate deg>,
 #                       TC_BIN_GAP=<m> min bin-object gap for jittered scenes (default 0.01, 0 = off)
-#   ./run.sh skill-sim [LAYOUT]  task S: table_clean sim + bridge (headless) + perception service, idle, for
+#   ./run.sh skill-sim [LAYOUT]  task S: table_clean sim (headless) + perception service, idle, for
 #                       skill calls from another terminal. LAYOUT: nominal (default) | cup_only | cup_on_plate;
 #                       SKILL_JITTER=<seed> jitters it. The first skill call unpauses the world. Ctrl-C stops all.
 #   ./run.sh skill ARGS  task S skill CLI (tasks/skills/cli.py, MoveIt image) against a running skill-sim:
@@ -50,7 +51,7 @@
 #                       output/planner_perceive/<LAYOUT>/: planner.log, planner/{transcript,planner_summary}.json and
 #                       planner/skills/01_describe_scene/cap/{perception.json,perceive.rrd,overlay_<cam>.png}
 # Task D, vials (left arm picks a tube from the rack, hands it to the right arm, which stands it in a free dish):
-#   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; SKILL_JITTER=<seed>) + bridge + perception service,
+#   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; SKILL_JITTER=<seed>) + perception service,
 #                       idle, for `./run.sh skill ...` (describe_scene / pick_vial_place_in_dish) or `./run.sh vials-task`
 #   ./run.sh vials-task ARGS  one tube with execution/vial_task.py against a running vials-sim (--out DIR --vial --dish)
 #   ./run.sh test-vials  scored planner episodes ("place every tube into a free dish"; mock planner -> skills -> scorer
@@ -68,11 +69,13 @@
 #                       output/test_full/{summary.txt,DONE}; SIM_METRICS_DIR gets each episode as it ends
 # Perception (step 1) always runs in the pose image autodemo-perception-pose (tokyo04 / an sm_86/89 GPU, not the laptop):
 # AUTODEMO_POSE_BACKEND = foundationpose (default) | cpu (same estimator, geometric hypotheses, no learned part).
-# Gazebo itself comes from ThirdParty/gazebo/ws (built by simulation/gz/build_gz.sh), mounted at /opt/gz_ws.
+# Gazebo comes from ThirdParty/gazebo/ws, ros_gz from ThirdParty/ros_gz/ws (simulation/gz/build_gz.sh [ros_gz]), mounted at
+# /opt/gz_ws, /opt/ros_gz_ws.
 set -euo pipefail
 SELF=$(realpath "$0")
 cd "$(dirname "$0")/.."   # repo root: every path below is relative to it, mounted at /demo
 [[ -f ThirdParty/gazebo/ws/install/setup.bash ]] || { echo "Build Gazebo first: simulation/gz/build_gz.sh"; exit 1; }
+[[ -f ThirdParty/ros_gz/ws/install/setup.bash ]] || { echo "Build ros_gz first: simulation/gz/build_gz.sh ros_gz"; exit 1; }
 MODE="${1:-}"
 [[ -n "$MODE" ]] || { sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2; }
 SCENE=piperx_rig
@@ -89,14 +92,17 @@ if [[ "$MODE" == rig-gui || ( "$MODE" == moveit-sim && "${2:-}" == gui ) || ( "$
 fi
 
 TTY=(); [[ -t 0 ]] && TTY=(-it)
+SIM_CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/autodemo/sim_collision   # CoACD pieces of the rig links (first launch ~80 s)
+mkdir -p "$SIM_CACHE"
+ROS_ENV=(-e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-73}" -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST -e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp)
 DOCKER_ARGS=(
   --rm "${TTY[@]}" --gpus all --net host --ipc host
   -e DISPLAY="${DISPLAY:-:0}"
   -e QT_QPA_PLATFORM=xcb
   # Hybrid-graphics laptop: render on the RTX GPU, not the Intel iGPU
   -e __NV_PRIME_RENDER_OFFLOAD=1 -e __GLX_VENDOR_LIBRARY_NAME=nvidia
-  -e GZ_SIM_RESOURCE_PATH=/demo/simulation/models
-  -e GZ_PARTITION=$SCENE
+  -e GZ_PARTITION=$SCENE "${ROS_ENV[@]}"
+  -v "$SIM_CACHE":/sim_cache -e SIM_CACHE_DIR=/sim_cache
   -v /tmp/.X11-unix:/tmp/.X11-unix:rw
   -e GZ_SIM_SYSTEM_PLUGIN_PATH=/demo/simulation/rig
   -e PYTHONPATH=/demo:/opt/gz_ws/install/lib/python
@@ -107,7 +113,7 @@ DOCKER_ARGS=(
   # MP4 on the GPU encoder: software x264 ("slow" preset) runs in the render thread
   # and cuts the RTF. NONE = software. NVENC has no fallback if a session can't open.
   -e GZ_VIDEO_ALLOWED_ENCODERS="${GZ_VIDEO_ALLOWED_ENCODERS:-NVENC}"
-  -v "$PWD/ThirdParty/gazebo/ws":/opt/gz_ws
+  -v "$PWD/ThirdParty/gazebo/ws":/opt/gz_ws -v "$PWD/ThirdParty/ros_gz/ws":/opt/ros_gz_ws
   -v "$PWD":/demo
   -w /demo
 )
@@ -116,48 +122,60 @@ if [[ "$MODE" == shell ]]; then
   exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash
 fi
 
-# ---- Task 3: MoveIt 2 (ROS 2 Jazzy container) + UDP bridge to the ROS-free sim ----
+# ---- Task 3: MoveIt 2 (ROS 2 Jazzy container), a ROS 2 client of the sim (the rig's interface) ----
 MOVEIT_IMAGE=piperx-moveit-jazzy:latest
+ros_extras() {   # control_msgs + CycloneDDS for the MoveIt image (not installed there), copied once per sim image
+  local id d
+  id=$(docker image inspect -f '{{.Id}}' $IMAGE | cut -d: -f2 | cut -c1-12)
+  d=${XDG_CACHE_HOME:-$HOME/.cache}/autodemo/ros_extras_$id
+  if [[ ! -f $d/DONE ]]; then
+    mkdir -p "$d"
+    docker run --rm -u "$(id -u):$(id -g)" -v "$d":/x $IMAGE bash -c 'cd /opt/ros/jazzy && dpkg -L ros-jazzy-control-msgs \
+      ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-cyclonedds ros-jazzy-iceoryx-binding-c ros-jazzy-iceoryx-hoofs \
+      ros-jazzy-iceoryx-posh | grep "^/opt/ros/jazzy/" | sed "s|^/opt/ros/jazzy/||" | while read -r f; do
+        [[ -f $f ]] && cp --parents -a "$f" /x/; done; touch /x/DONE' >&2
+  fi
+  echo "$d"
+}
 MOVEIT_ARGS=(
-  --rm --net host -u "$(id -u):$(id -g)" -e HOME=/tmp
-  -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-73}" -e ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+  --rm --net host -u "$(id -u):$(id -g)" -e HOME=/tmp "${ROS_ENV[@]}"
   -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo
+  -v "$(ros_extras)":/ros_extras:ro -v "$PWD/ThirdParty/ros_gz/ws":/opt/ros_gz_ws:ro
 )
+# ROS 2 environment in the MoveIt container: Jazzy + the mounted extras + ros_gz_interfaces (world control service)
+ROS_SRC='source /opt/ros/jazzy/setup.bash; source /opt/ros_gz_ws/install/local_setup.bash
+  export AMENT_PREFIX_PATH=/ros_extras:$AMENT_PREFIX_PATH LD_LIBRARY_PATH=/ros_extras/lib:/ros_extras/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH
+  export PYTHONPATH=/ros_extras/lib/python3.12/site-packages:$PYTHONPATH'
 if [[ "$MODE" == moveit-build ]]; then
   exec docker build -t $MOVEIT_IMAGE planning/docker
 fi
 if [[ "$MODE" == moveit-shell ]]; then
-  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c "source /opt/ros/jazzy/setup.bash; exec bash"
+  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c "$ROS_SRC; exec bash"
 fi
-# sim + bridge in the gz image; gz starts paused, the MoveIt side unpauses via the bridge
-SIM_CMD="set +u; source /opt/gz_ws/install/setup.bash; set -u
-  python3 simulation/rig/gen_piperx_rig.py
-  mkdir -p output/$SCENE-moveit && cd output/$SCENE-moveit && rm -f MUJOCO_LOG.TXT
-  python3 /demo/simulation/bridge/piperx_bridge.py > bridge.log 2>&1 &"
+# sim container: generated world + gz sim + ros_gz_bridge + the rig's ROS 2 interface; gz starts paused, the
+# MoveIt side unpauses the world through the bridged control service
 if [[ "$MODE" == moveit-sim ]]; then
-  GZ="gz sim -s --headless-rendering -v 3"; [[ "${2:-}" == gui ]] && GZ="gz sim -v 3"
-  exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "$SIM_CMD
-    exec $GZ /demo/simulation/worlds/$SCENE.sdf"
+  exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+    mkdir -p output/$SCENE-moveit && cd output/$SCENE-moveit && exec /demo/simulation/launch_sim.sh $( [[ "${2:-}" == gui ]] && echo --gui )"
 fi
 if [[ "$MODE" == moveit-test ]]; then
   OUT=output/moveit_test
   mkdir -p $OUT output/$SCENE-moveit
   SIM_NAME=piperx_sim_$$
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
-  docker run -d --name $SIM_NAME "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "$SIM_CMD
-    exec gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1" >/dev/null
+  docker run -d --name $SIM_NAME "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+    cd output/$SCENE-moveit && exec /demo/simulation/launch_sim.sh" >/dev/null
   trap 'docker logs $SIM_NAME > output/$SCENE-moveit/container.log 2>&1; docker rm -f $SIM_NAME >/dev/null 2>&1' EXIT
   RC=0
   timeout "${MOVEIT_TEST_TIMEOUT:-1500}" docker run "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c \
-    "source /opt/ros/jazzy/setup.bash; python3 -m tools.tests.moveit_test --out /demo/$OUT \
-     ${MOVEIT_VIDEO:+--video /demo/output/moveit_test.mp4}" || RC=$?
+    "$ROS_SRC; python3 -m tools.tests.moveit_test --out /demo/$OUT" || RC=$?
   # the gz log must be clean too (same allow-list as ./run.sh rig)
   if grep -E '\[Err\]|Nan, Inf or huge' output/$SCENE-moveit/gz_sim.log \
       | grep -vE 'huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'; then
     echo "FAIL  gz log has errors (output/$SCENE-moveit/gz_sim.log)"; RC=1
   fi
   if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
-    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.json $OUT/summary.txt output/$SCENE-moveit/{gz_sim,bridge}.log "$SIM_METRICS_DIR"/
+    mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.json $OUT/summary.txt output/$SCENE-moveit/{gz_sim,bridge,sim_rig}.log "$SIM_METRICS_DIR"/
   fi
   exit $RC
 fi
@@ -166,24 +184,19 @@ if [[ "$MODE" == rig || "$MODE" == rig-gui ]]; then
   OUT=output/$SCENE
   mkdir -p $OUT
   RC=0
+  if [[ "$MODE" == rig-gui ]]; then
+    exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+      cd $OUT && exec /demo/simulation/launch_sim.sh --gui --run"
+  fi
   docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-    set +u; source /opt/gz_ws/install/setup.bash; set -u
-    python3 simulation/rig/gen_piperx_rig.py
-    cd $OUT && rm -f MUJOCO_LOG.TXT
-    if [[ '$MODE' == rig-gui ]]; then exec gz sim -r -v 3 /demo/simulation/worlds/$SCENE.sdf; fi
-    rm -rf frames
-    gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
-    GZ_PID=\$!
-    RC=0
-    python3 /demo/tools/tests/rig_test.py --out /demo/$OUT --frames /demo/$OUT/frames --log gz_sim.log \
-      --allow 'huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000' || RC=\$?
-    kill \$GZ_PID; wait \$GZ_PID 2>/dev/null
-    exit \$RC
+    cd $OUT && rm -rf frames && exec /demo/simulation/launch_sim.sh --no-ros -- \
+      python3 /demo/tools/tests/rig_test.py --out /demo/$OUT --frames /demo/$OUT/frames --log gz_sim.log \
+      --allow 'huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
   " || RC=$?
-  if [[ "$MODE" == rig && -n "${SIM_METRICS_DIR:-}" ]]; then
+  if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
     mkdir -p "$SIM_METRICS_DIR" && cp $OUT/summary.json $OUT/summary.txt $OUT/gz_sim.log "$SIM_METRICS_DIR"/
   fi
-  if [[ "$MODE" == rig && -n "${SIM_FRAMES_DIR:-}" ]]; then
+  if [[ -n "${SIM_FRAMES_DIR:-}" ]]; then
     mkdir -p "$SIM_FRAMES_DIR" && cp $OUT/frames/*.png "$SIM_FRAMES_DIR"/
   fi
   exit $RC
@@ -204,15 +217,9 @@ saved_captures() {   # saved_captures "DIR DIR ..." -> CAPS + read-only mounts R
 seg_capture() {   # seg_capture <out dir under the repo root> [jitter seed] [extra gen_piperx_rig args]
   local out=$1 jit=${2:-} gen=${3:-}
   docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-    set +u; source /opt/gz_ws/install/setup.bash; set -u
-    python3 simulation/rig/gen_piperx_rig.py --scene table_clean --wrist-seg ${jit:+--jitter $jit} $gen
     rm -rf $out && mkdir -p $out && cd $out
-    gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
-    GZ_PID=\$!
-    RC=0
-    timeout 300 python3 /demo/simulation/bridge/capture_frames.py --out /demo/$out --world $SCENE --gt || RC=\$?
-    kill \$GZ_PID; wait \$GZ_PID 2>/dev/null
-    exit \$RC"
+    exec /demo/simulation/launch_sim.sh --no-ros --scene table_clean --wrist-seg ${jit:+--jitter $jit} $gen -- \
+      timeout 300 python3 /demo/simulation/bridge/capture_frames.py --out /demo/$out --world $SCENE --gt"
 }
 if [[ "$MODE" == seg-capture ]]; then
   SCENE=piperx_table_clean
@@ -266,15 +273,9 @@ fi
 if [[ "$MODE" == pose-capture ]]; then
   out=${2:?usage: ./run.sh pose-capture OUT [table_clean|vials] [LAYOUT] [JITTER]}; GS=${3:-table_clean}; L=${4:-}; J=${5:-}
   exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-    set +u; source /opt/gz_ws/install/setup.bash; set -u
-    python3 simulation/rig/gen_piperx_rig.py --scene $GS ${L:+--layout $L} ${J:+--jitter $J}
     rm -rf $out && mkdir -p $out && cd $out
-    gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
-    GZ_PID=\$!
-    RC=0
-    timeout 300 python3 /demo/simulation/bridge/capture_frames.py --out /demo/$out --world $SCENE --gt || RC=\$?
-    kill \$GZ_PID; wait \$GZ_PID 2>/dev/null
-    exit \$RC"
+    exec /demo/simulation/launch_sim.sh --no-ros --scene $GS ${L:+--layout $L} ${J:+--jitter $J} -- \
+      timeout 300 python3 /demo/simulation/bridge/capture_frames.py --out /demo/$out --world $SCENE --gt"
 fi
 if [[ "$MODE" == pose-test ]]; then
   OUT=output/pose_test
@@ -325,19 +326,19 @@ if [[ "$MODE" == test-quick ]]; then
   exit $?
 fi
 
-# ---- Task 7: closed loop (sim+bridge+scorer | perception service | MoveIt loop), no GT in the loop ----
+# ---- Task 7: closed loop (sim+scorer | perception service | MoveIt loop), no GT in the loop ----
 # ---- Task S: skill CLI against a running sim (skill-sim) ----
 if [[ "$MODE" == skill ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_OUT -e LOOP_PROBE_CAPTURE -e LOOP_INJECT -e AUTODEMO_SCENE \
-    -e VIAL_DIRECT $MOVEIT_IMAGE bash -c 'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim skill "$@"' skill "${@:2}"
+    -e VIAL_DIRECT $MOVEIT_IMAGE bash -c "$ROS_SRC"'; exec python3 -m tools.entry --backend sim skill "$@"' skill "${@:2}"
 fi
 if [[ "$MODE" == vials-task ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e VIAL_DIRECT -e VIAL_PROBE_CAPTURE -e VIAL_GRASP_FRAMES -e VIAL_IK_S -e VIAL_PLAN_BUDGET_S $MOVEIT_IMAGE bash -c \
-    'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim vials "$@"' vials "${@:2}"
+    "$ROS_SRC"'; exec python3 -m tools.entry --backend sim vials "$@"' vials "${@:2}"
 fi
 if [[ "$MODE" == planner ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY -e AUTODEMO_SCENE $MOVEIT_IMAGE bash -c \
-    'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
+    "$ROS_SRC"'; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
 fi
 if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials || "$MODE" == planner-perceive ]]; then
   set +e   # every step's status is collected below
@@ -365,17 +366,17 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     done
     return 1
   }
-  loop_driver() {   # the task 7 loop: MoveIt image, talks only to the bridge (UDP) and the perception service (HTTP)
+  loop_driver() {   # the task 7 loop: MoveIt image, talks only to the sim's ROS 2 interface and the perception service (HTTP)
     local out=$1
     timeout "${TC_TIMEOUT:-2400}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -e LOOP_ORDER -e LOOP_MAX_ATTEMPTS \
       -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
-      "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim loop --no-unpause --out /demo/$out" > $out/loop.log 2>&1 || true
+      "$ROS_SRC; python3 -m tools.entry --backend sim loop --no-unpause --out /demo/$out" > $out/loop.log 2>&1 || true
   }
-  planner_driver() {  # task P: one planner process (one MoveIt, one bridge client) calls every skill, then LOOP_END
+  planner_driver() {  # task P: one planner process (one MoveIt, one sim ROS 2 client) calls every skill, then LOOP_END
     local out=$1
     timeout "${PLANNER_TIMEOUT:-3600}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND \
       -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e AUTODEMO_SCENE -e VIAL_DIRECT -e VIAL_GRASP_FRAMES $MOVEIT_IMAGE bash -c \
-      "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim planner --no-unpause --out /demo/$out/planner" > $out/planner.log 2>&1 || true
+      "$ROS_SRC; python3 -m tools.entry --backend sim planner --no-unpause --out /demo/$out/planner" > $out/planner.log 2>&1 || true
     tail -n 1 $out/planner.log | cut -c1-300
   }
   episode() {   # episode <out dir under the repo root> [jitter seed] [extra gen_piperx_rig args] [driver]
@@ -386,15 +387,11 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     rm -rf $out && mkdir -p $out
     docker rm -f tc_sim_$TAG tc_loop_$TAG >/dev/null 2>&1 || true
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-      set +u; source /opt/gz_ws/install/setup.bash; set -u
-      python3 simulation/rig/gen_piperx_rig.py --scene $GEN_SCENE ${jit:+--jitter $jit} ${TC_BIN_GAP:+--bin-gap $TC_BIN_GAP} $gen > $out/gen.log 2>&1
-      cd $out && rm -f MUJOCO_LOG.TXT
-      gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
-      python3 /demo/simulation/bridge/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
-      python3 /demo/$SCORER --out /demo/$out --world $SCENE --timeout ${TC_TIMEOUT:-2400} > score.log 2>&1 &
-      python3 /demo/system_tests/sim_test.py --out /demo/$out --log gz_sim.log --world $SCENE --camera $CAMS \
-        --status /table_clean/status --label TABLE_CLEAN ${VIDEO_ARG} \
-        --timeout $(( ${TC_TIMEOUT:-2400} + 120 )) --allow '$ALLOW' > sim_test.log 2>&1
+      cd $out && exec /demo/simulation/launch_sim.sh --scene $GEN_SCENE ${jit:+--jitter $jit} ${TC_BIN_GAP:+--bin-gap $TC_BIN_GAP} $gen -- bash -c '
+        python3 /demo/$SCORER --out /demo/$out --world $SCENE --timeout ${TC_TIMEOUT:-2400} > score.log 2>&1 &
+        python3 /demo/system_tests/sim_test.py --out /demo/$out --log gz_sim.log --world $SCENE --camera $CAMS \
+          --status /table_clean/status --label TABLE_CLEAN ${VIDEO_ARG} \
+          --timeout $(( ${TC_TIMEOUT:-2400} + 120 )) --allow \"$ALLOW\" > sim_test.log 2>&1'
     " >/dev/null
     $driver $out
     docker rm -f tc_loop_$TAG >/dev/null 2>&1 || true
@@ -411,11 +408,8 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     mkdir -p output/skill_sim
     L=${2:-}; [[ -n "$L" ]] || { [[ $GEN_SCENE == vials ]] && L=vials1 || L=nominal; }
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-      set +u; source /opt/gz_ws/install/setup.bash; set -u
-      python3 simulation/rig/gen_piperx_rig.py --scene $GEN_SCENE --layout $L ${SKILL_JITTER:+--jitter $SKILL_JITTER}
-      cd output/skill_sim && rm -f MUJOCO_LOG.TXT
-      python3 /demo/simulation/bridge/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
-      exec $( [[ "${3:-}" == gui ]] && echo "gz sim -v 3" || echo "gz sim -s --headless-rendering -v 3" ) /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1" >/dev/null
+      cd output/skill_sim && exec /demo/simulation/launch_sim.sh $( [[ "${3:-}" == gui ]] && echo --gui ) --scene $GEN_SCENE \
+        --layout $L ${SKILL_JITTER:+--jitter $SKILL_JITTER}" >/dev/null
     echo "$MODE ready (layout $L): ./run.sh skill list | ./run.sh skill call describe_scene"
     docker wait tc_sim_$TAG >/dev/null &
     wait $!
@@ -430,13 +424,9 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     start_perception || { echo "perception service did not start"; exit 1; }
     docker rm -f tc_sim_$TAG >/dev/null 2>&1 || true
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-      set +u; source /opt/gz_ws/install/setup.bash; set -u
-      python3 simulation/rig/gen_piperx_rig.py --scene $GEN_SCENE --layout $L ${3:+--jitter $3} > $OUT/gen.log 2>&1
-      cd $OUT && rm -f MUJOCO_LOG.TXT
-      python3 /demo/simulation/bridge/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
-      exec gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1" >/dev/null
+      cd $OUT && exec /demo/simulation/launch_sim.sh --scene $GEN_SCENE --layout $L ${3:+--jitter $3}" >/dev/null
     timeout "${PLANNER_TIMEOUT:-900}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e AUTODEMO_SCENE \
-      $MOVEIT_IMAGE bash -c "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim planner --perceive-only --out /demo/$OUT/planner" \
+      $MOVEIT_IMAGE bash -c "$ROS_SRC; python3 -m tools.entry --backend sim planner --perceive-only --out /demo/$OUT/planner" \
       > $OUT/planner.log 2>&1
     RC=$?
     docker logs $PERC > $OUT/perception.log 2>&1 || true
@@ -471,7 +461,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
       echo "{\"rc\": $RC, \"wall_s\": $(( $(date +%s) - t0 ))}" > $OUT/$name/result.json
       if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
         m="$SIM_METRICS_DIR/$name"; mkdir -p "$m"
-        cp $OUT/$name/{summary.json,summary.txt,score.log,sim_test.log,bridge.log,gz_sim.log,gen.log,planner.log,spec.json,result.json} "$m"/ 2>/dev/null || true
+        cp $OUT/$name/{summary.json,summary.txt,score.log,sim_test.log,bridge.log,sim_rig.log,gz_sim.log,gen.log,planner.log,spec.json,result.json} "$m"/ 2>/dev/null || true
         cp $OUT/$name/planner/{transcript.json,planner_summary.json} "$m"/ 2>/dev/null || true
         [[ $RC == 0 ]] || cp -r $OUT/$name/frames "$m"/ 2>/dev/null || true
       fi
@@ -524,7 +514,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     G=""; [[ -n "${TC_YAW:-}" ]] && G="--yaw-offset plate=$TC_YAW"
     RC=0; episode $OUT "${TC_JITTER:-}" "$G" || RC=$?
     if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
-      mkdir -p "$SIM_METRICS_DIR" && cp $OUT/{summary.json,summary.txt,loop_summary.json,loop.log,score.log,sim_test.log,bridge.log,gz_sim.log,gen.log,trace.json} "$SIM_METRICS_DIR"/ 2>/dev/null || true
+      mkdir -p "$SIM_METRICS_DIR" && cp $OUT/{summary.json,summary.txt,loop_summary.json,loop.log,score.log,sim_test.log,bridge.log,sim_rig.log,gz_sim.log,gen.log,trace.json} "$SIM_METRICS_DIR"/ 2>/dev/null || true
     fi
     if [[ -n "${SIM_DATA_DIR:-}" ]]; then
       mkdir -p "$SIM_DATA_DIR" && cp $OUT/episode.mp4 $OUT/trace.json $OUT/loop_summary.json "$SIM_DATA_DIR"/ 2>/dev/null || true
