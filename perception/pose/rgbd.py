@@ -1,9 +1,5 @@
-"""Capture I/O for step 1 (any object): calibrated RGB-D cameras of a capture dir -> world points, and the table plane.
-
-A capture dir (system_tests/capture_frames.py, real_rig/convert.py) holds <cam>/{color.png, depth.npy (float32 m) or
-depth.npz (uint16 0.1 mm), camera_info.json (colour + depth K, sizes, camera pose in the world)} and meta.json. Never
-reads <capture>/gt/ (scorer only).
-"""
+"""RGB-D geometry for step 1 (any object): calibrated cameras of one synchronized set (perception/ros_capture.Frames:
+depth in m, colour + depth K, camera poses by URDF FK at the joint states) -> world points, and the table plane."""
 from __future__ import annotations
 
 import json
@@ -37,26 +33,9 @@ def q2R(w, x, y, z):
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
-def load_depth(d):
-    """<cam dir>/depth.npy (float32 m) or depth.npz (uint16 0.1 mm, the packed tools/fixtures/ form) -> float64 m."""
-    if os.path.exists(os.path.join(d, "depth.npy")):
-        return np.load(os.path.join(d, "depth.npy")).astype(np.float64)
-    return np.load(os.path.join(d, "depth.npz"))["depth_0p1mm"].astype(np.float64) * 1e-4
-
-
-def load_cam(capture, cam):
-    d = os.path.join(capture, cam)
-    ci = json.load(open(os.path.join(d, "camera_info.json")))
-    depth = load_depth(d)
-    p7 = ci["T_world_optical"]["pose7_xyz_wxyz"]
-    T_gz = pose_matrix(p7[:3], q2R(*p7[3:7]))
-    T_opt = T_gz @ np.linalg.inv(R_OPT_GZ)      # gz camera frame -> optical frame (z fwd, x right, y down)
-    if "T_color_depth" in ci:                   # real Orbbec: depth-to-colour extrinsic, if dumped
-        T_cd = np.array(ci["T_color_depth"])
-    else:
-        T_cd = np.eye(4)                        # sim: colour and depth share the optical frame
-    return dict(depth=depth, Kd=np.array(ci["depth"]["K"]), Kc=np.array(ci["color"]["K"]),
-                color_hw=(ci["color"]["height"], ci["color"]["width"]), T_world_color=T_opt, T_color_depth=T_cd)
+def load_cam(frames, cam):
+    """frames[cam]: dict(depth (m), Kd, Kc, color_hw, T_world_color, T_color_depth, rgb, stamp)."""
+    return frames[cam]
 
 
 def depth_points(cam, stride=1):
@@ -86,12 +65,9 @@ def to_world(cam, P):
     return P @ T[:3, :3].T + T[:3, 3]
 
 
-def capture_cams(capture):
-    meta = os.path.join(capture, "meta.json")
-    if os.path.exists(meta):
-        return json.load(open(meta))["cams"]
-    return sorted(c for c in os.listdir(capture) if os.path.exists(os.path.join(capture, c, "depth.npy"))
-                  or os.path.exists(os.path.join(capture, c, "depth.npz")))
+def capture_cams(frames):
+    """Cameras of the set that have depth."""
+    return [c for c in frames.names() if frames[c].get("depth") is not None]
 
 
 def fit_plane(P, thr=0.004, iters=300, seed=0):

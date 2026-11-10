@@ -20,7 +20,7 @@ cloud centre, then the same ICP + scoring. Never reads <capture>/gt/ or any sim 
 
   from perception.pose.estimator import estimate_pose, estimate_capture
   r = estimate_pose(rgb, depth, K, mask, "assets/<model>", T_world_cam=T)   # one view
-  res = estimate_capture(capture_dir, masks_dir, scenes["<scene>"])     # {instance key: result} (load_specs)
+  res = estimate_capture(frames, masks_dir, scenes["<scene>"])          # frames: perception/ros_capture.Frames     # {instance key: result} (load_specs)
 """
 from __future__ import annotations
 
@@ -185,12 +185,12 @@ def sym_rot_err_deg(R, R_gt, symmetry):
 
 # ---------------------------------------------------------------- one capture's views
 class View:
-    """One camera of a capture: colour image + depth registered into it, both at the depth resolution (colour K scaled),
+    """One camera of a synchronized set (perception/ros_capture.Frames): colour image + depth registered into it, both at the depth resolution (colour K scaled),
     world pose, and the fused-cloud points (edge-filtered depth -> world)."""
 
-    def __init__(self, capture, cam):
+    def __init__(self, frames, cam):
         self.name = cam
-        c = rgbd.load_cam(capture, cam)
+        c = rgbd.load_cam(frames, cam)
         self.T_world_cam = c["T_world_color"]
         h, w = c["color_hw"]
         self.s = s = min(1.0, c["depth"].shape[1] / w)
@@ -198,7 +198,7 @@ class View:
         K = np.array(c["Kc"], float)
         K[:2] *= s
         self.K = K
-        rgb = Image.open(os.path.join(capture, cam, "color.png")).convert("RGB")
+        rgb = Image.fromarray(c["rgb"])
         self.rgb = np.array(rgb.resize(self.hw[::-1], Image.BILINEAR)) if s < 1 else np.array(rgb)
         d = c["depth"]
         v, u = np.nonzero(d > 0)
@@ -552,8 +552,8 @@ def hyp_list(cands, n=12):
                  cloud=h["used"], own=h.get("own")) for h in cands[:n]]
 
 
-def estimate_capture(capture, masks, objects, specs=None, backend_name="foundationpose", cams=None, good=0.8):
-    """All instances of `objects` (objects.yaml keys) in one capture. masks: dir <masks>/<cam>/<key>[_i]_mask.png.
+def estimate_capture(frames, masks, objects, specs=None, backend_name="foundationpose", cams=None, good=0.8):
+    """All instances of `objects` (objects.yaml keys) in one synchronized camera set (perception/ros_capture.Frames). masks: dir <masks>/<cam>/<key>[_i]_mask.png.
     Instance masks are visited largest first; a mask that an accepted instance already explains (>= half of it) is not
     registered again; the search for a single-instance object stops at the first pose with consistency >= good.
     -> {instance key (key, or key_1.. when instances > 1): {ok, T_obj (4x4 list, world, canonical), pose{x,y,z,yaw_deg},
@@ -561,7 +561,7 @@ def estimate_capture(capture, masks, objects, specs=None, backend_name="foundati
        + "_meta" {views, views_s, per_object_s, total_s, backend}."""
     t0 = time.time()
     specs = specs or load_specs()[0]
-    views = [View(capture, c) for c in (cams or [c for c in rgbd.capture_cams(capture) if not POSE_CAMS or c in POSE_CAMS])]
+    views = [View(frames, c) for c in (cams or [c for c in rgbd.capture_cams(frames) if not POSE_CAMS or c in POSE_CAMS])]
     vmap = {v.name: v for v in views}
     t_views = time.time() - t0
     vm = {v.name: exclusive({k: v.mask(m) for k, m in load_masks(masks, v.name).items()}) for v in views}

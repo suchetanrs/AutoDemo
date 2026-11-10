@@ -1,19 +1,42 @@
-# Generic pose image: the task 5/6 perception stack (segmenter + Open3D) + FoundationPose (NVlabs, model-based registration)
+# THE perception image: the task 5/6 perception stack (segmenter + Open3D) + FoundationPose (NVlabs, model-based registration)
+# + ROS 2 Jazzy (rclpy, sensor_msgs, rmw_cyclonedds_cpp): perception reads the rig's camera topics itself
+# (perception/ros_capture.py). Ubuntu 24.04, Python 3.12 (venv /opt/venv over the system Python, so rclpy imports), CUDA 12.8,
 # for sm_89 (tokyo04 L4, rig RTX 6000 Ada) and sm_86. NOT built for the laptop (Blackwell sm_120 unsupported upstream).
 # Build: `./run.sh pose-build`: runs `ThirdParty/fetch.sh foundationpose nvdiffrast pytorch3d` (pinned clones + our patches in
 # ThirdParty/<module>/src), then builds with the REPO ROOT as context; Dockerfile.pose.dockerignore lets only
 # requirements.txt and those three src/ trees in (BuildKit). Pins: ThirdParty/<module>/MANIFEST. Weights are NOT baked in: tools/run.sh mounts
 # perception/.cache/foundationpose (2023-10-28-18-33-37 refiner, 2024-01-11-20-02-45 scorer) at /opt/FoundationPose/weights.
-FROM pytorch/pytorch:2.7.1-cuda12.8-cudnn9-devel
+# numpy stays 1.26.4 (= Jazzy's python3-numpy): the ROS message C extensions are built against numpy 1.x.
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 HF_HUB_DISABLE_TELEMETRY=1 DEBIAN_FRONTEND=noninteractive \
     TORCH_CUDA_ARCH_LIST="8.6;8.9" TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1
-RUN apt-get update && apt-get install -y --no-install-recommends git cmake build-essential ninja-build \
-      libboost-system-dev libboost-program-options-dev libeigen3-dev libgl1 libegl1 libgomp1 libglib2.0-0 \
+# ROS 2 Jazzy, only what perception needs: rclpy, sensor_msgs (camera input), std_srvs + vision_msgs (the perceive service +
+# results, perception/node.py), the CycloneDDS rmw (no ros-base / CLI)
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+    && curl -sSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key -o /usr/share/keyrings/ros-archive-keyring.gpg \
+    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu noble main" \
+       > /etc/apt/sources.list.d/ros2.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      ros-jazzy-rclpy ros-jazzy-sensor-msgs ros-jazzy-std-srvs ros-jazzy-vision-msgs ros-jazzy-rmw-cyclonedds-cpp \
+      python3 python3-venv python3-dev git cmake build-essential ninja-build \
+      libboost-system-dev libboost-program-options-dev libeigen3-dev libgl1 libegl1 libgomp1 libglib2.0-0t64 \
     && rm -rf /var/lib/apt/lists/*
+# ROS environment without sourcing setup.bash (tools/run.sh runs `python -m ...` directly and sets PYTHONPATH=/demo, so the
+# ROS python path comes from a .pth file in the venv)
+ENV AMENT_PREFIX_PATH=/opt/ros/jazzy ROS_DISTRO=jazzy RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
+    LD_LIBRARY_PATH=/opt/ros/jazzy/opt/rviz_ogre_vendor/lib:/opt/ros/jazzy/lib/x86_64-linux-gnu:/opt/ros/jazzy/lib \
+    PATH=/opt/venv/bin:$PATH
+RUN python3 -m venv --system-site-packages /opt/venv \
+    && echo /opt/ros/jazzy/lib/python3.12/site-packages > /opt/venv/lib/python3.12/site-packages/ros_jazzy.pth \
+    && echo "numpy==1.26.4" > /opt/venv/constraints.txt \
+    && pip install -c /opt/venv/constraints.txt -U pip setuptools wheel \
+    && pip install -c /opt/venv/constraints.txt numpy==1.26.4 torch==2.7.1 torchvision==0.22.1 \
+         --index-url https://download.pytorch.org/whl/cu128 --extra-index-url https://pypi.org/simple
+ENV PIP_CONSTRAINT=/opt/venv/constraints.txt
 COPY perception/docker/requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt open3d==0.19.0 trimesh==4.5.3 transformations ruamel.yaml==0.18.6 \
       kornia==0.8.1 omegaconf==2.3.0 psutil opencv-python-headless==4.11.0.86 imageio==2.37.0 pandas matplotlib \
-      scikit-image scikit-learn h5py joblib pybind11==2.13.6 "pyglet<2" pyrender==0.1.45 PyOpenGL==3.1.0
+      scikit-image scikit-learn h5py joblib pybind11==2.13.6 "pyglet<2" pyrender==0.1.45 PyOpenGL==3.1.0 iopath
 # pytorch3d 33824be3 (FoundationPose's Utils.py imports its transforms/renderer at module level; built CPU-only: no GPU in
 # docker build). Sources bind-mounted from ThirdParty/pytorch3d/src (rw = scratch for the in-tree build, not kept in the image)
 RUN --mount=type=bind,source=ThirdParty/pytorch3d/src,target=/src/pytorch3d,rw \
@@ -33,5 +56,10 @@ ENV FOUNDATIONPOSE_DIR=/opt/FoundationPose
 WORKDIR /demo
 # Rerun (GP2): the 3D view of every generic perceive (<out>/perceive.rrd, perception/pose/rerun_view.py). Pinned: open the
 # recordings with the SAME viewer version (pip install rerun-sdk==0.24.1; `rerun file.rrd`). Thin last layer.
+# rerun-sdk 0.24.1 declares numpy>=2 but its logging API runs on 1.26 (numpy stays 1.x for the ROS messages, above):
+# installed --no-deps + its other dependencies (pyarrow 19: the last line still built for numpy 1.x; attrs, typing_extensions)
 ARG RERUN_VERSION=0.24.1
-RUN pip install rerun-sdk==${RERUN_VERSION} && python -c "import rerun; assert rerun.__version__ == '${RERUN_VERSION}'"
+RUN pip install --no-deps rerun-sdk==${RERUN_VERSION} && pip install pyarrow==19.0.1 "attrs>=23.1.0" typing_extensions \
+    && python -c "import numpy as np, rerun as rr, tempfile, os; f = os.path.join(tempfile.mkdtemp(), 't.rrd'); r = rr.RecordingStream('t'); r.save(f); r.log('p', rr.Points3D(np.zeros((3, 3)))); r.log('i', rr.Image(np.zeros((4, 4, 3), np.uint8))); r.flush(blocking=True); r.disconnect(); assert os.path.getsize(f) > 0" \
+    && python -c "import rerun; assert rerun.__version__ == '${RERUN_VERSION}'" \
+    && python -c "import rclpy, sensor_msgs.msg, std_srvs.srv, vision_msgs.msg, numpy, torch, open3d, nvdiffrast.torch, pytorch3d; print('imports ok', numpy.__version__, torch.__version__)"

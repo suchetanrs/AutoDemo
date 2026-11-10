@@ -13,14 +13,14 @@ from perception.pose import estimator as est
 from perception.pose import rgbd
 
 
-def render_capture(capture, results, out, specs=None, cams=None):
+def render_capture(frames, results, out, specs=None, cams=None):
     specs = specs or est.load_specs()[0]
     os.makedirs(out, exist_ok=True)
     items = [(k, r) for k, r in results.items() if not k.startswith("_") and r.get("ok")]
     paths = []
-    for cam in cams or rgbd.capture_cams(capture):
-        c = rgbd.load_cam(capture, cam)
-        img = np.array(Image.open(os.path.join(capture, cam, "color.png")).convert("RGB")).astype(float)
+    for cam in cams or rgbd.capture_cams(frames):
+        c = rgbd.load_cam(frames, cam)
+        img = np.asarray(c["rgb"]).astype(float)
         h, w = img.shape[:2]
         K, Tc = c["Kc"], np.linalg.inv(c["T_world_color"])
         Z = np.full((h, w), np.inf)

@@ -10,8 +10,9 @@ model, T_obj, score, ...}) and the model dirs named in objects.yaml; no object n
 Needs rerun-sdk (pinned in perception/docker/Dockerfile.pose, RERUN_VERSION; open the file with the SAME viewer version:
 `pip install rerun-sdk==<version>` then `rerun file.rrd`).
 
-  python -m perception.pose.rerun_view CAPTURE [--perception CAPTURE/perception.json] [--out CAPTURE/perceive.rrd]
-re-creates the recording of an earlier perceive (its perception.json holds the "estimate"; masks in <dir>/masks).
+  python -m perception.pose.rerun_view OUT_DIR [--out OUT_DIR/perceive.rrd]
+re-creates the recording of an earlier perceive (OUT_DIR/perception.json holds the "estimate", masks in OUT_DIR/masks,
+the frames in OUT_DIR/frames.npz when the node ran with dump_frames:=true).
 """
 from __future__ import annotations
 
@@ -20,7 +21,6 @@ import json
 import os
 
 import numpy as np
-from PIL import Image
 
 from perception.pose import estimator as est
 from perception.pose import rgbd
@@ -40,7 +40,7 @@ def _u8(c):
     return np.clip(np.asarray(c, float) * 255, 0, 255).astype(np.uint8)
 
 
-def write(capture, estimate, out_path, masks=None, specs=None, app_id="autodemo_perceive", title=None):
+def write(frames, estimate, out_path, masks=None, specs=None, app_id="autodemo_perceive", title=None):
     """estimate: estimate_capture() output (or perception.json "estimate"); masks: <dir>/<cam>/<key>_mask.png (optional).
     -> out_path (written)."""
     import rerun as rr
@@ -90,15 +90,15 @@ def write(capture, estimate, out_path, masks=None, specs=None, app_id="autodemo_
     rec.log("world/cameras", rr.AnnotationContext(ann), static=True)
 
     # cameras: pose, pinhole + image + masks, and their clouds in world
-    for cam in meta.get("views") or rgbd.capture_cams(capture):
-        c = rgbd.load_cam(capture, cam)
+    for cam in meta.get("views") or rgbd.capture_cams(frames):
+        c = rgbd.load_cam(frames, cam)
         h, w = c["color_hw"]
         T = c["T_world_color"]
         e = f"world/cameras/{cam}"
         rec.log(e, rr.Transform3D(translation=T[:3, 3], mat3x3=T[:3, :3]), static=True)
         rec.log(f"{e}/image", rr.Pinhole(image_from_camera=np.asarray(c["Kc"], float), resolution=[w, h],
                                          camera_xyz=rr.ViewCoordinates.RDF, image_plane_distance=0.08), static=True)
-        rgb = np.array(Image.open(os.path.join(capture, cam, "color.png")).convert("RGB"))
+        rgb = np.asarray(c["rgb"])
         rec.log(f"{e}/image/rgb", rr.Image(rgb), static=True)
         if masks and os.path.isdir(os.path.join(masks, cam)):
             ms = est.exclusive(est.load_masks(masks, cam))
@@ -121,7 +121,7 @@ def write(capture, estimate, out_path, masks=None, specs=None, app_id="autodemo_
         rows.append(f"| {k} | {bool(r.get('ok'))} | {p.get('x', '')} | {p.get('y', '')} | {p.get('z', '')} | "
                     f"{p.get('yaw_deg', '')} | {r.get('tilt_deg', '')} | {r.get('score', '')} | "
                     f"{', '.join(v.split(':')[0] for v in r.get('views') or [])} |" + (f" {r['error']}" if r.get("error") else ""))
-    head = f"# {title or 'perceive'}\n\ncapture `{capture}`, backend {meta.get('backend')}, estimate {meta.get('total_s')} s\n\n"
+    head = f"# {title or 'perceive'}\n\nstamp {frames.meta.get('stamp')}, backend {meta.get('backend')}, estimate {meta.get('total_s')} s\n\n"
     rec.log("summary", rr.TextDocument(head + "\n".join(rows), media_type=rr.MediaType.MARKDOWN), static=True)
     rec.flush(blocking=True)
     rec.disconnect()
@@ -130,16 +130,13 @@ def write(capture, estimate, out_path, masks=None, specs=None, app_id="autodemo_
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("capture")
-    ap.add_argument("--perception", help="perception.json with an 'estimate' (default CAPTURE/perception.json)")
-    ap.add_argument("--masks", help="mask dir (default: <perception.json dir>/masks)")
-    ap.add_argument("--out", help="default CAPTURE/perceive.rrd")
+    ap.add_argument("out_dir", help="a perceive output dir with perception.json + frames.npz (node parameter dump_frames)")
+    ap.add_argument("--out", help="default OUT_DIR/perceive.rrd")
     a = ap.parse_args()
-    pj = a.perception or os.path.join(a.capture, "perception.json")
-    js = json.load(open(pj))
-    estimate = js.get("estimate") or js
-    print(write(a.capture, estimate, a.out or os.path.join(a.capture, "perceive.rrd"),
-                masks=a.masks or os.path.join(os.path.dirname(pj), "masks")))
+    from perception.ros_capture import Frames
+    js = json.load(open(os.path.join(a.out_dir, "perception.json")))
+    print(write(Frames.load(os.path.join(a.out_dir, "frames.npz")), js.get("estimate") or js,
+                a.out or os.path.join(a.out_dir, "perceive.rrd"), masks=os.path.join(a.out_dir, "masks")))
 
 
 if __name__ == "__main__":

@@ -1,8 +1,5 @@
-"""Capture-dir I/O shared by the CLI, the HTTP service and the test (see system_tests/capture_frames.py).
-
-Only <capture>/<cam>/{color.png,depth.npy,camera_info.json} are read here; <capture>/gt/ is for the
-scorer (tools/tests/seg_test.py, pose_gt_test.py) and is never touched by the pipeline.
-"""
+"""Segmentation over one synchronized camera set (perception/ros_capture.Frames, grabbed from the ROS topics) shared by
+the perception node and the tests; writes masks / detections / overlays to an output dir (outputs only, never inputs)."""
 from __future__ import annotations
 
 import json
@@ -22,15 +19,12 @@ def colour(obj):
     return PALETTE[zlib.crc32(k.encode()) % len(PALETTE)]
 
 
-def load_rgb(capture, cam):
-    return np.array(Image.open(os.path.join(capture, cam, "color.png")).convert("RGB"))
+def load_rgb(frames, cam):
+    return frames[cam]["rgb"]
 
 
-def capture_cams(capture):
-    meta = os.path.join(capture, "meta.json")
-    if os.path.exists(meta):
-        return json.load(open(meta))["cams"]
-    return sorted(d for d in os.listdir(capture) if os.path.exists(os.path.join(capture, d, "color.png")))
+def capture_cams(frames):
+    return frames.names()
 
 
 def overlay(rgb, dets, title=""):
@@ -92,12 +86,12 @@ def zoom_instances(seg, rgb, dets, around, prompts, instances, pad=(0.5, 1.0, 0.
     return out
 
 
-def segment_capture(seg, capture, out_dir, prompts, cams=None, instances=None, zoom=()):
-    """Segment every camera of a capture dir; writes <out>/<cam>/{<obj>_mask.png,detections.json,overlay.png}.
+def segment_capture(seg, frames, out_dir, prompts, cams=None, instances=None, zoom=()):
+    """Segment every camera of `frames`; writes <out>/<cam>/{<obj>_mask.png,detections.json,overlay.png}.
     instances: {obj: max_n} -> masks <obj>_1.. (Segmenter.segment)."""
     res = {}
-    for cam in cams or capture_cams(capture):
-        rgb = load_rgb(capture, cam)
+    for cam in cams or capture_cams(frames):
+        rgb = load_rgb(frames, cam)
         dets = seg.segment(rgb, prompts, instances) if instances else seg.segment(rgb, prompts)
         for obj, around, kw in zoom:          # [(object, around, zoom_instances kwargs)]: keep the zoom if it finds more
             z = zoom_instances(seg, rgb, dets, around, {obj: prompts[obj]}, {obj: instances[obj]}, **kw)
@@ -107,7 +101,7 @@ def segment_capture(seg, capture, out_dir, prompts, cams=None, instances=None, z
     return res
 
 
-def segment_objects(seg, capture, out_dir, objects, specs, cams=None, zoom=False):
+def segment_objects(seg, frames, out_dir, objects, specs, cams=None, zoom=False):
     """segment_capture with everything taken from objects.yaml specs (perception/pose/estimator.load_specs): prompts,
     instances, SigLIP descriptions, and (zoom=True, real scene camera) the optional zoom crops."""
     prompts = {o: list(specs[o]["prompt"]) for o in objects}
@@ -119,7 +113,7 @@ def segment_objects(seg, capture, out_dir, objects, specs, cams=None, zoom=False
         seg.descriptions = {**old, **{o: specs[o]["description"] for o in objects if specs[o].get("description")}}
     try:
         # zoom_instances needs an instance count for the zoomed object
-        return segment_capture(seg, capture, out_dir, prompts, cams, instances=inst or None,
+        return segment_capture(seg, frames, out_dir, prompts, cams, instances=inst or None,
                                zoom=[(o, a, kw) for o, a, kw in zm if o in inst])
     finally:
         if old is not None:

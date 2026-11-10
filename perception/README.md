@@ -28,11 +28,11 @@ Why this combination (dev frames, logs/t5_dev_*.log in the session folder; bench
   of memory on the 8 GB GPU at its default 800x1333 input.
 - The bin phrase "dark blue plastic tub" scored highest of navy bin / blue tub / storage bin / black tub.
 
-## Pipeline input: captures
+## Pipeline input: the rig's camera topics (ros_capture.py); test fixtures
+Perception reads the rig's ROS 2 topics itself (below). Test fixtures are those topics frozen:
 `./run.sh seg-capture [DIR]` (system_tests/capture_frames.py, gz image) writes one synchronized set (same sim stamp)
-per camera: `DIR/<cam>/{color.png, depth.npy (float32 m, 0 = invalid), depth_mm.png, camera_info.json}` and
-`DIR/meta.json` (arm joints). `camera_info.json` has the colour and depth K, sizes and the camera pose in the
-world (gz sensor frame; the sim's FK of the rig = URDF FK). `DIR/gt/<cam>_labels.png` are the segmentation
+per camera in the rig's topic form `DIR/raw/` (JPEG q95 + RVL depth in the rig's units + meta_raw.json: camera_info, joint
+states; = real_rig/dds_capture.py grabs) and `DIR/meta.json`; system_tests/fixture_pub.py plays it on the topics. `DIR/gt/<cam>_labels.png` are the segmentation
 camera labels (plate 30, bowl 40, bin 50, cup 60) for SCORERS only: the pipeline never reads them, and nothing reads
 object poses. The capture world adds scorer-only segmentation cameras to the wrist cams (`--wrist-seg`).
 
@@ -48,7 +48,7 @@ seg = make_segmenter("gdino-base+sam2.1-large+siglip")
 dets = seg.segment(rgb, {"<key>": ["<phrase>", ...]}, instances={"<key>": 3})   # {key or key_i: Detection}
 dets[k].mask, .box, .score, .mask_score, .phrase                                # mask HxW bool in the colour image
 specs, scenes = load_specs()
-segment_objects(seg, capture_dir, out_dir, scenes["vials"], specs)              # objects.yaml prompts / instances / zoom
+segment_objects(seg, frames, out_dir, scenes["vials"], specs)                   # frames = ros_capture.RosCamera(node).grab()
 ```
 `Segmenter.segment(rgb, prompts, instances)` is the swap point: a SAM 3.x back-end only implements that method and
 registers a name in `make_segmenter`. Masks are written as `<out>/<cam>/<key>[_i]_mask.png` (+ detections.json,
@@ -72,20 +72,25 @@ prompt, instances, symmetry, up_axis, optional zoom / role); `estimator.py` hold
   one physical instance per position cluster; masks already explained are skipped, a merged mask is re-registered on its
   unexplained rest -> symmetry canonicalisation (`canonicalize`: z_continuous -> mesh x toward world x, z_discrete N ->
   yaw in (-180/N, 180/N]). Backend `cpu` = same pipeline with geometric hypotheses (no GPU; slow, ~10 s/object).
-- Capture I/O: `pose/rgbd.py` (camera_info -> intrinsics + world pose, depth -> colour pixel -> world points, RANSAC table
-  plane). Overlays of the posed meshes: `pose/overlay.py` (`<out>/overlay_<cam>.png`); 3D view: `pose/rerun_view.py`
+- RGB-D geometry: `pose/rgbd.py` (depth -> colour pixel -> world points, RANSAC table plane). Overlays of the posed meshes: `pose/overlay.py` (`<out>/overlay_<cam>.png`); 3D view: `pose/rerun_view.py`
   (`<out>/perceive.rrd`, rerun-sdk 0.24.1: open with the same viewer version).
 - Relations (`pose/relations.py`, posed meshes + model.json only; objects.yaml `role` picks the adapter's job): in_bin
   (item centre inside a container's volume), on_top_of, tilt / lying (posed `up_axis`), rack slots from the holder's
   model.json `holes`, receptacle occupancy from `inner_floor`, positional slot / dish names. No grasps: execution/
   computes its own candidates from `T_obj`.
-- Service (`service/server.py`, `./run.sh seg-serve`, started by every sim mode that needs perception): `/perceive`
-  (objects.yaml scene `table`) and `/perceive_vials` (scene `vials`) = segment (objects.yaml prompts) -> `estimate_capture`
-  -> relations adapter -> `{"results", "relations", "detections", "timings", "estimate", "rerun"}` + `<out>/perception.json`.
-  `/estimate` = one view, one object. Backend: `"backend"` in the request, else `$AUTODEMO_POSE_BACKEND`, else
-  `foundationpose`; `cpu` is the no-GPU fallback of the same pipeline.
-- Client (`service/client.py`, numpy + stdlib, works in the gz and MoveIt images): `perceive(capture_dir, out_dir)`,
-  `perceive_vials(...)`, `segment(rgb, prompts)`, `segment_capture(...)` (no prompts: the objects.yaml prompts of `"scene"`).
-- Tests: `./run.sh pose-test` (tools/tests/pose_gt_test.py) on `tools/fixtures/sim/{grasp,pose}_cap*` vs sim GT (PASS =
-  every object within 3 mm / 4 deg modulo symmetry, lying / upright right); `./run.sh seg-test` (masks vs sim labels);
-  quick tier `tools/tests/perception_offline.py` (both on the fixtures + a GT-free real-capture sanity check).
+- ROS 2 node (`node.py`, `./run.sh perception`, started by every sim mode that needs perception; ROS 2 is its ONLY
+  comms): services `/perception/perceive/<scene>` (std_srvs/Trigger, one per objects.yaml scene) = grab the frames
+  (`ros_capture.py`) -> segment -> `estimate_capture` -> relations adapter; publishes `/perception/detections`
+  (vision_msgs/Detection3DArray, frame world: id = instance key, class_id, score, mesh-frame pose) and `/perception/scene`
+  (std_msgs/String JSON: results, relations, 2D detections, meta), both transient-local. Parameters: out_dir, backend,
+  zoom, cams, pose_cams, render, rerun, dump_frames. Files in out_dir: masks, `perception.json`, overlays, `perceive.rrd`.
+  Client: `python -m perception.node call <scene> [--out-dir D] [--param k=v]` (or `perception.node.Client`).
+- Input (`ros_capture.py`, config `cameras.yaml`): per camera `/cam_hal/<cam>/color/compressed` (JPEG),
+  `/depth/compressedDepth` (RVL, raw unit per camera), both camera_info, `/left|right/joint_states`; sensor-data QoS;
+  latest stamp with every stream within `sync_tol_s`; camera poses = URDF FK (planning.piperx_kin) at the joint states;
+  near/far cut from planning/robot_description/cameras.yaml; retries until a full set (timeout_s).
+- Tests (all through ROS 2, tools/tests/ros_harness.py: system_tests/fixture_pub.py plays a fixture's `raw/` on the
+  topics, the node runs in the test process on a private domain): `./run.sh pose-test` (tools/tests/pose_gt_test.py) on
+  `tools/fixtures/sim/{grasp,pose}_cap*` vs sim GT (PASS = every object within 3 mm / 4 deg modulo symmetry, lying /
+  upright right; poses from /perception/detections); `./run.sh seg-test` (masks vs sim labels); quick tier
+  `tools/tests/perception_offline.py` (both + a GT-free real-capture sanity check).
