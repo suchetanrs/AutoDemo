@@ -20,10 +20,11 @@ POST /perceive_vials        (task D; grasp image) {"capture_dir", "out_dir", "zo
 POST /estimate              (batch GP; pose image) one view, one object: {"rgb_png_b64", "depth_npy_b64" (HxW float32 m,
                             registered to rgb), "K", "mask_png_b64", "mesh" (model dir or objects.yaml key), "T_world_cam"?,
                             "backend"?} -> perception/pose/estimator.estimate_pose result (T_obj, score, hypotheses, ...)
-Pose backend of /perceive and /perceive_vials: "backend" in the request, else $AUTODEMO_POSE_BACKEND, else "legacy" (the
-hand fits above). Any other value (foundationpose | cpu) = the generic path: segment with perception/object_models/
+Pose backend of /perceive and /perceive_vials: "backend" in the request, else $AUTODEMO_POSE_BACKEND, else "foundationpose"
+in the pose image (DEFAULT since GP2) / "legacy" (the hand fits above) in an image without FoundationPose. Any other value (foundationpose | cpu) = the generic path: segment with perception/object_models/
 objects.yaml prompts -> perception/pose/estimator.estimate_capture (every instance, any mesh) -> perception/pose/relations
-(table_results / vials_results: the SAME result dicts) + overlays of the posed meshes (<out>/pose_overlay_<cam>.png).
+(table_results / vials_results: the SAME result dicts) + overlays of the posed meshes (<out>/overlay_<cam>.png) + a Rerun
+recording <out>/perceive.rrd (perception/pose/rerun_view.py; "rerun": false or AUTODEMO_RERUN=0 skips it; path in "rerun").
 """
 import argparse
 import base64
@@ -42,7 +43,11 @@ from perception.segmentation.segmenter import make_segmenter
 
 LOCK = threading.Lock()
 SEG = None
-BACKEND = os.environ.get("AUTODEMO_POSE_BACKEND", "legacy")
+# Pose backend (GP2: the generic estimator is the DEFAULT): $AUTODEMO_POSE_BACKEND, else "foundationpose" when the
+# FoundationPose image is running (FOUNDATIONPOSE_DIR exists), else "legacy" (hand fits; the laptop's grasp image)
+BACKEND = os.environ.get("AUTODEMO_POSE_BACKEND") or (
+    "foundationpose" if os.path.isdir(os.environ.get("FOUNDATIONPOSE_DIR", "/opt/FoundationPose")) else "legacy")
+RERUN = os.environ.get("AUTODEMO_RERUN", "1") == "1"     # generic path: <out>/perceive.rrd per call (rerun-sdk)
 
 
 def decode_rgb(req):
@@ -77,9 +82,21 @@ def perceive_generic(req, scene, backend):
     t2 = time.time()
     if req.get("render", True):
         render_capture(cap, est, out, specs)
+    t3 = time.time()
+    rrd = None
+    if req.get("rerun", RERUN):           # 3D view (world frame) of this call; never fails the perception
+        try:
+            from perception.pose import rerun_view
+            rrd = rerun_view.write(cap, est, os.path.join(out, "perceive.rrd"), masks=masks, specs=specs,
+                                   title=f"perceive {scene} ({backend})")
+        except Exception as e:  # noqa: BLE001
+            rrd = f"not written: {type(e).__name__}: {e}"
+            print(f"[perception] rerun: {rrd}", flush=True)
     js = dict(results=res, detections=dets_of(seg), model=SEG.name, backend=backend, estimate=est,
-              timings=dict(segment_s=round(t1 - t0, 3), estimate_s=round(t2 - t1, 3), render_s=round(time.time() - t2, 3),
-                           per_object=est["_meta"]["per_object"]))
+              timings=dict(segment_s=round(t1 - t0, 3), estimate_s=round(t2 - t1, 3), render_s=round(t3 - t2, 3),
+                           rerun_s=round(time.time() - t3, 3), per_object=est["_meta"]["per_object"]))
+    if rrd:
+        js["rerun"] = rrd
     if rel is not None:
         js["relations"] = rel
     with open(os.path.join(out, "perception.json"), "w") as fh:

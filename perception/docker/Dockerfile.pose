@@ -26,3 +26,7 @@ RUN git clone https://github.com/NVlabs/FoundationPose.git /opt/FoundationPose &
 RUN pip install warp-lang==1.8.1
 ENV FOUNDATIONPOSE_DIR=/opt/FoundationPose
 WORKDIR /demo
+# Rerun (GP2): the 3D view of every generic perceive (<out>/perceive.rrd, perception/pose/rerun_view.py). Pinned: open the
+# recordings with the SAME viewer version (pip install rerun-sdk==0.24.1; `rerun file.rrd`). Thin last layer.
+ARG RERUN_VERSION=0.24.1
+RUN pip install rerun-sdk==${RERUN_VERSION} && python -c "import rerun; assert rerun.__version__ == '${RERUN_VERSION}'"
