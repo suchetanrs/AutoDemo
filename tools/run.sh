@@ -57,7 +57,7 @@
 #                       tools/vials_score.py): VIALS_EPISODES="name|layout|seed|gen;..." (default one vials1 nominal),
 #                       output/test_vials/<name>/ (summary, frames/), resumable like test-full
 # Regression tiers (tools/README.md "Regression"): no video (SIM_VIDEO=1 records the episodes; + SIM_CLOSEUP=1: a video-only close-up camera at the vials handover), sim profile at 2x speed
-#   ./run.sh test-quick  ~4 min, no episodes: static checks (layers, MoveIt-only, vial assets, generic pose, GT-free), mock planner +
+#   ./run.sh test-quick  ~4 min, no episodes: static checks (layers, MoveIt-only, vial assets, generic pose, GT-free, assets regen in the gz image), mock planner +
 #                       skill registry, real_rig fake-arm tests, perception offline on tools/fixtures (pose image: T5 masks +
 #                       pose-GT vs sim GT, real/vials sanity), T2 rig, T3 moveit-test -> output/test_quick/summary.txt
 #   ./run.sh test-e2e    one scored cup_on_plate planner episode (E2E_SEED, default 601; mock planner -> skills -> MoveIt
@@ -305,7 +305,8 @@ if [[ "$MODE" == test-quick ]]; then
     perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,service/server,service/client,capture_io,segmentation/segmenter}.py
     tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py)
   host() {   # CPU-only checks, concurrent with the GPU perception step
-    step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_vial_assets.py && python3 tools/tests/check_generic_pose.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]}"
+    step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_vial_assets.py && python3 tools/tests/check_generic_pose.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]} \
+      && docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/demo:ro -w /demo -e PYTHONPATH=/demo $IMAGE python3 tools/tests/check_assets.py"
     step mock bash -c "python3 -m tools.tests.test_mock && python3 -m tools.tests.test_registry"
     step real_rig bash -c "python3 real_rig/tests/test_backends.py $OUT/real_backends && python3 real_rig/tests/test_executor.py $OUT/real_executor"
   }

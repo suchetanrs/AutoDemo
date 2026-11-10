@@ -7,7 +7,7 @@ point), `tests/`, `reports/`, `table_clean_score.py` (the only sim ground-truth 
 
 | Tier | Command | Wall | Contents |
 |---|---|---|---|
-| quick | `./run.sh test-quick` | ~4 min | static checks (`check_layers`, `check_moveit_only`, `check_vial_assets`, `check_generic_pose`, `check_no_gt`), mock planner + skill registry, real_rig fake-arm tests (`--net none`), perception offline on `fixtures/` in the pose image (T5 masks + 6D pose vs sim GT, GT-free sanity of the real bowl and vials captures; one segmenter load), T2 `rig`, T3 `moveit-test`. No episodes. Needs the pose image (tokyo04). |
+| quick | `./run.sh test-quick` | ~4 min | static checks (`check_layers`, `check_moveit_only`, `check_vial_assets`, `check_generic_pose`, `check_no_gt`, `check_assets` = regenerate assets/ in the gz image and compare + grasp mesh hashes), mock planner + skill registry, real_rig fake-arm tests (`--net none`), perception offline on `fixtures/` in the pose image (T5 masks + 6D pose vs sim GT, GT-free sanity of the real bowl and vials captures; one segmenter load), T2 `rig`, T3 `moveit-test`. No episodes. Needs the pose image (tokyo04). |
 | e2e | `./run.sh test-e2e` | ~4.7 min | one scored cup_on_plate episode: mock planner -> skills -> MoveIt loop -> scorer. `E2E_SEED` (default 601). |
 | full | `./run.sh test-full` | ~40 min | nightly: test-quick, then 8 scored planner episodes (nominal x3, plate +180 deg, cup_only, cup_on_plate nominal + 2 jittered) on fresh seeds (`FULL_SEED`, default from the date, kept on resume). Resumable (`FULL_FRESH=1` wipes), writes `output/test_full/{summary.txt,DONE}`. |
 
