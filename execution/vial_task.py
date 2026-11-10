@@ -317,7 +317,7 @@ class VialTask:
         self.sleep(1.0)
         self.pc.detach(vid, "right")
         T = matrix(r["final_poses"]["right"])
-        self.move(rec, "right_retreat", self.retreat("right", [vid], (back(T, PRE), up(T, 0.06))))
+        self.move(rec, "right_retreat", self.retreat("right", [vid, d["id"]], (back(T, PRE), up(T, 0.06))))
         self.move(rec, "right_home", self.pc.home("right"))
         self.grip(rec, "right", 0.0)
         return d
@@ -330,12 +330,13 @@ class VialTask:
                 break
         return r
 
-    def recover(self, vid):
-        """After a failure: nothing held in the scene, grippers open, both arms home, grippers closed."""
+    def recover(self, vid, near):
+        """After a failure: nothing held in the scene, grippers open, both arms home (the hands may touch the objects
+        near them), grippers closed."""
         self.pc.detach(vid)
         for arm in ("left", "right"):
             self.pc.open(arm, OPEN_W)
-        r = self.pc.home()
+        r = self.pc.move_joints("both", "home", touch=[vid] + near)
         for arm in ("left", "right"):
             self.pc.close(arm)
         return r["ok"]
@@ -383,7 +384,7 @@ class VialTask:
                     rec.update(outcome="released in the dish", dish=d["name"])
                 except Fail as e:
                     rec["outcome"] = str(e)
-                    self.recover(rec["id"])
+                    self.recover(rec["id"], [d["id"] for d in dishes] + ([rack] if rack else []))
                 rec["wall_s"] = round(time.time() - t1, 1)
                 rec["plan_s"] = round(sum(c["s"] for c in rec["choices"]) + sum(m["plan_s"] for m in rec["moves"]), 1)
                 self.say(f"{rec['vial']}: {rec['outcome']} ({rec['wall_s']} s, planning {rec['plan_s']} s, "
