@@ -194,7 +194,7 @@ class RosCamera:
                     return t, msgs, err
         return None
 
-    def pose(self, target, source, stamp):
+    def lookup(self, target, source, stamp):
         """tf target <- source at stamp [s] (waits up to tf_timeout_s) -> 4x4."""
         from rclpy.duration import Duration
         from rclpy.time import Time
@@ -208,7 +208,7 @@ class RosCamera:
             fc = ci.header.frame_id
             d = {"rgb": decode_color(msgs[(c, "color")].format, bytes(msgs[(c, "color")].data)),
                  "Kc": np.asarray(ci.k, float).reshape(3, 3), "color_hw": (int(ci.height), int(ci.width)),
-                 "T_world_color": self.pose(world, fc, stamp_of(msgs[(c, "color")])), "stamp": stamp_of(msgs[(c, "color")]),
+                 "T_world_color": self.lookup(world, fc, stamp_of(msgs[(c, "color")])), "stamp": stamp_of(msgs[(c, "color")]),
                  "depth": None, "Kd": None, "T_color_depth": np.eye(4)}
             fids[c] = [fc]
             if depth:
@@ -217,7 +217,7 @@ class RosCamera:
                 z = decode_depth(md.format, bytes(md.data)).astype(np.float64) * float(cc["depth_unit_m"])
                 z[(z < cc["near"]) | (z > cc["far"])] = 0.0     # the Orbbec's valid range
                 d.update(depth=z, Kd=np.asarray(di.k, float).reshape(3, 3),
-                         T_color_depth=self.pose(fc, di.header.frame_id, stamp_of(md)))
+                         T_color_depth=self.lookup(fc, di.header.frame_id, stamp_of(md)))
                 fids[c].append(di.header.frame_id)
             out[c] = d
         meta = {"stamp": ts, "cams": cams, "frames": fids, "world_frame": world, "sync_err_s": round(err, 4),
