@@ -129,8 +129,20 @@ class SimRobot(RobotExecutor):
         b = self.link()
         if not self._started:
             if self.unpause:
-                b.send({"cmd": "unpause"})
-            b.wait(timeout=self.state_timeout)
+                # the unpause is one UDP datagram: sent before the bridge is up (sim still loading) it is lost and the
+                # world stays at t=0 -> re-send it until sim time advances
+                end = time.time() + self.state_timeout
+                while True:
+                    b.send({"cmd": "unpause"})
+                    try:
+                        t0 = b.wait(timeout=2.0)["t"]
+                        b.wait(lambda st: st["t"] > t0, timeout=2.0)
+                        break
+                    except TimeoutError:
+                        if time.time() > end:
+                            raise
+            else:
+                b.wait(timeout=self.state_timeout)
             self._started = True
         return b
 
