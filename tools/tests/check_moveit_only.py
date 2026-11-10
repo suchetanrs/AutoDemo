@@ -11,8 +11,8 @@ Rules (comments and docstrings are ignored):
   3. no quintic (min-jerk) or smoothstep time-scaling polynomials;
   4. MoveIt's IK (set_from_ik) is called only in planning/piperx_moveit/api.py; trajectories reach the RobotExecutor
      (robot.execute) only there, i.e. only MoveIt trajectories are executed;
-  5. no np.interp / linspace resampling of joint trajectories, except the sim backend's datagram downsampling of a
-     MoveIt trajectory (simulation/backends.py) and the in-sim controller's playback of it (simulation/rig/).
+  5. no np.interp / linspace resampling of joint trajectories, except the sim backend's tracking-error measurement
+     against a MoveIt trajectory (simulation/backends.py, never sent) and the in-sim controller's playback (simulation/rig/).
 Allowed: real_rig/executor.py's desired() = expected position for the tracking monitor (linear between MoveIt's
 waypoints, never sent); real_rig/tests/ stimuli; tools/ (tests drive the sim directly).
 """
