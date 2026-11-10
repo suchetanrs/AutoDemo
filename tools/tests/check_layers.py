@@ -1,19 +1,38 @@
 #!/usr/bin/env python3
 """Static layer check: perception/, planning/, execution/ and tasks/ must not import simulation/ or real_rig/
 (the backend is picked at the entry point, tools/entry.py); perception/ must not import planning/ either (camera poses
-come from tf). Parses every import (also inside functions) and
-flags path strings naming those folders in code (comments and docstrings ignored).
+come from tf); planning/ imports none of perception/, execution/, tasks/ (it talks ROS 2) and names no task or object
+(no task words anywhere in planning/ except the rig's own description data, robot_description/). Parses every import
+(also inside functions) and flags path strings naming those folders in code (comments and docstrings ignored).
 
   python3 tools/tests/check_layers.py        -> PASS/FAIL per file, exit 0 = clean
 """
 import ast
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LAYERS = ("perception", "planning", "execution", "tasks")
 FORBIDDEN = ("simulation", "real_rig")
-EXTRA = {"perception": ("planning",)}
+EXTRA = {"perception": ("planning",), "planning": ("perception", "execution", "tasks")}
+TASK_WORDS = re.compile(r"\b(vials?|dish(es)?|racks?|trays?|caps?|plates?|bowls?|cups?|tubs?|table_clean)\b", re.I)
+TASK_WORDS_SKIP = ("planning/robot_description/",)
+
+
+def task_words():
+    """Task / object words in planning/ (any text file, comments included)."""
+    out = []
+    for p in sorted((ROOT / "planning").rglob("*")):
+        rel = str(p.relative_to(ROOT))
+        if not p.is_file() or rel.startswith(TASK_WORDS_SKIP) or "__pycache__" in rel or p.suffix not in (
+                ".py", ".md", ".yaml", ".srdf", ".txt", ".msg", ".srv", ".action", ".json", ".xml", "") :
+            continue
+        for k, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
+            m = TASK_WORDS.search(line)
+            if m:
+                out.append(f"{rel}:{k}: '{m.group(0)}'")
+    return out
 
 
 def problems(path, forbidden=FORBIDDEN):
@@ -32,7 +51,8 @@ def problems(path, forbidden=FORBIDDEN):
                 and n.args and isinstance(n.args[0], ast.Constant):
             mods = [str(n.args[0].value)]
         elif isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs:
-            if any(f"{f}/" in n.value or f'"{f}"' in n.value for f in forbidden):
+            if any((f"{f}/" in n.value and not n.value.startswith(f"/{f}/")) or f'"{f}"' in n.value  # /<name>/...: a ROS name
+                   for f in forbidden):
                 out.append(f"line {n.lineno}: path string {n.value[:60]!r}")
         out += [f"line {n.lineno}: imports {m}" for m in mods if m.split(".")[0] in forbidden]
     return out
@@ -47,8 +67,13 @@ def main():
             bad += bool(pr)
             if pr:
                 print(f"FAIL  {p.relative_to(ROOT)}\n  " + "\n  ".join(pr))
-    print(f"LAYER_CHECK {'FAIL' if bad else 'PASS'} ({n - bad}/{n} files in {', '.join(LAYERS)} free of {', '.join(FORBIDDEN)}; perception also of planning)")
-    return 1 if bad else 0
+    words = task_words()
+    for w in words:
+        print(f"FAIL  task word in planning/: {w}")
+    print(f"LAYER_CHECK {'FAIL' if bad or words else 'PASS'} ({n - bad}/{n} files in {', '.join(LAYERS)} free of "
+          f"{', '.join(FORBIDDEN)}; perception also of planning, planning of perception/execution/tasks; "
+          f"{len(words)} task words in planning/)")
+    return 1 if bad or words else 0
 
 
 if __name__ == "__main__":

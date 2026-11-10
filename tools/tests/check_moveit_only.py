@@ -9,8 +9,9 @@ Rules (comments and docstrings are ignored):
   2. no definitions of hand-rolled motion helpers (IK solvers, Cartesian / joint path generators, min-jerk / retiming,
      point-vs-box clearance or path checks, waypoint / lift / drop searches with their own IK);
   3. no quintic (min-jerk) or smoothstep time-scaling polynomials;
-  4. MoveIt's IK (set_from_ik) is called only in planning/piperx_moveit/api.py; trajectories reach the RobotExecutor
-     (robot.execute) only there, i.e. only MoveIt trajectories are executed;
+  4. MoveIt's IK (set_from_ik) is called only in planning/server/motion.py; trajectories reach the rig only from the
+     planning node (planning/server/: rig.execute of a MoveIt plan), never from task code (no robot.execute
+     elsewhere in the pipeline), i.e. only MoveIt trajectories are executed;
   5. no np.interp / linspace resampling of joint trajectories, except the sim backend's tracking-error measurement
      against a MoveIt trajectory (simulation/backends.py, never sent) and the in-sim controller's playback (simulation/rig/).
 Allowed: real_rig/executor.py's desired() = expected position for the tracking monitor (linear between MoveIt's
@@ -32,6 +33,8 @@ FORBIDDEN_DEFS = re.compile(
     re.M)
 POLY = re.compile(r"10\s*\*[^\n]{0,40}\*\*\s*3\s*-\s*15\s*\*|3\s*\*[^\n]{0,20}\*\*\s*2\s*-\s*2\s*\*[^\n]{0,20}\*\*\s*3")
 INTERP_OK = ("simulation/backends.py", "simulation/rig/")
+MOTION = "planning/server/motion.py"            # the wrapper around MoveIt's IK / planning
+EXECUTORS = ("planning/server/", "real_rig/")   # planning node + the real rig's own executor (its backend)
 
 
 def code_only(src):
@@ -76,15 +79,15 @@ def main():
                 n += 1
                 code = code_only(src)
                 for m in FORBIDDEN_DEFS.finditer(code):
-                    if rel == "planning/piperx_moveit/api.py" and m.group(1) == "ik":
+                    if rel == MOTION and m.group(1) == "ik":
                         continue                    # the wrapper around MoveIt's set_from_ik
                     problems.append(f"{rel}: defines {m.group(1)}() (hand-rolled motion helper)")
                 if POLY.search(code):
                     problems.append(f"{rel}: min-jerk / smoothstep polynomial")
-                if "set_from_ik" in code and rel != "planning/piperx_moveit/api.py":
+                if "set_from_ik" in code and rel != MOTION:
                     problems.append(f"{rel}: calls set_from_ik outside the MoveIt API")
-                if re.search(r"\brobot\.execute\(", code) and rel != "planning/piperx_moveit/api.py":
-                    problems.append(f"{rel}: sends a trajectory to the RobotExecutor outside the MoveIt API")
+                if re.search(r"\brobot\.execute\(", code) and not rel.startswith(EXECUTORS):
+                    problems.append(f"{rel}: sends a trajectory to the robot outside the planning node")
                 if re.search(r"np\.interp\(", code) and not rel.startswith(INTERP_OK):
                     problems.append(f"{rel}: np.interp (trajectory resampling) outside the sim transport")
     for p in problems:

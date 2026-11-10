@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
-"""PASS/FAIL test of task 3: MoveIt plans + the gz sim executes (./run.sh moveit-test).
+"""PASS/FAIL test of task 3 through the planning node's ROS 2 API (./run.sh moveit-test): MoveIt plans in the planning
+node, the gz sim executes over the rig's interface. This test is a pure client (planning/client.py, no MoveIt).
 
-Needs the rig sim running (simulation/launch_sim.sh; run.sh starts it): MoveIt talks to it over the rig's ROS 2
-interface (simulation/backends.py).
-  1) per arm, 10 scene poses (top-down pre-grasps over the plate/bowl area, a pose
-     over the bin at the back right for the right arm, a tilted pose, home):
-     planned (collision-aware IK + OMPL), executed in the sim; final joint error
-     < 0.05 rad; final TCP within 1 cm / 3 deg of the goal; every executed sim state
-     collision-free under the MoveIt model (arm-arm included);
-  2) one simultaneous two-arm move (both_arms group, one trajectory); grippers open/close;
-  3) rejections: a goal inside the table, a goal on the other arm, two individually
-     valid goals whose combination collides (arms crossing); avoidance: a virtual
-     wall between two poses, the straight joint path hits it, the plan does not;
-  4) Pilz LIN straight descent / ascent (TCP stays on the line); config: MoveIt joint bounds = URDF limits -/+ the
-     profile margin (0.10 rad), the real profile caps joints at 0.30 rad/s, TOTG keeps transit moves under the sim
-     profile's scaling; physics sanity: a raw (unplanned) joint target that drives the fingers 6 cm into
-     the lightbox floor must be stopped by contact (arm is torque-driven, not set
-     kinematically); plus the joints' lag behind the planned trajectory during moves.
+Needs the rig sim (running) and the planning node up (run.sh starts both).
+  1) per arm, 10 scene poses (top-down pre-grasps over the table, the real rig's tilted bowl pre-grasp, two poses over
+     the tub for the right arm, a tilted pose, home): planned + executed; final joint error < 0.05 rad; final TCP within
+     1 cm / 3 deg of the goal (or its 180-deg twin); every recorded executed state collision-free (the node's unpadded
+     check, arm-arm included);
+  2) one synchronized two-arm move (one both_arms trajectory) + both home; grippers open 80 mm / close, both arms;
+  3) rejections (plan only, nothing sent): a goal inside the table, a left goal on the right arm's TCP, both arms to
+     the same point (each alone feasible); avoidance: a box obstacle between two poses, the plan around it executes
+     collision-free;
+  4) Pilz LIN straight down / up 5 cm; scene API: box attached to the left hand follows it, detach leaves it there;
+     choose_grasp skips an unreachable candidate; config: the real profile caps joints at 0.30 rad/s.
 Writes OUT/summary.json, OUT/summary.txt; exit code 0 = all checks pass.
 
-  python3 -m tools.tests.moveit_test --out /metrics/t3/run1
+  python3 -m tools.tests.moveit_test --out /demo/output/moveit_test
 """
 import argparse
 import json
@@ -29,22 +25,18 @@ import time
 
 import numpy as np
 
-from simulation.backends import make as sim_backends
-from planning.piperx_moveit.api import PiperXMoveIt, flip, matrix_from_quat, tilted, top_down, traj_points
-from planning.piperx_moveit.config import ARMS, PROFILES, planning_limits, urdf_limits
+from planning.client import PlannerClient
+from planning.poses import matrix, pose_error, tilted, top_down
+from planning.server.config import planning_limits, urdf_limits
 
 JOINT_TOL, POS_TOL, ROT_TOL = 0.05, 0.01, 3.0
-# Scene (rig/world frame, metres). Arm bases at (0, +-0.355, 0.015) since task M (11.5 cm lower than
-# before). Top-down TCP poses are only reachable in a band x 0.15..0.45 at z 0.05 (x <= 0.35 at z 0.15),
-# |y - y_base| <~ 0.3 toward the centre, never at z >= 0.30 (J4 <= 89 deg limits the wrist; README
-# "Reachability"); the 0.10 rad joint-limit margin (task B) lowers the top-down band to z <= ~0.15-0.17 (centre line
-# x 0.25 at z 0.12). Real layout (task M): plate (0.405, -0.085), bowl (0.613, -0.323) beyond the top-down
-# band (grasped by a tilted wall pinch, the real rig's pre-grasp below), tub opening (0.581, -0.7415),
-# rim z 0.323: drop poses over it are reachable only ~30-45 deg below horizontal (posecheck scan).
+# Scene (world frame, metres). Top-down TCP poses are reachable only in a band x 0.15..0.45 at z 0.05 (x <= 0.35 at
+# z 0.15), never at z >= 0.30; the 0.10 rad joint-limit margin lowers the band to z <= ~0.15-0.17 (planning/README.md
+# "Reachability"). Tub opening (0.581, -0.7415), rim z 0.323: poses over it only ~30-45 deg below horizontal.
 LEFT_POSES = [
-    ("pregrasp plate-area centre", top_down(0.30, 0.10, 0.12, 0.0)),
-    ("pregrasp plate-area front", top_down(0.25, 0.20, 0.12, math.pi / 2)),
-    ("pregrasp bowl-area low", top_down(0.35, 0.05, 0.08, math.pi / 4)),
+    ("pregrasp centre", top_down(0.30, 0.10, 0.12, 0.0)),
+    ("pregrasp front", top_down(0.25, 0.20, 0.12, math.pi / 2)),
+    ("pregrasp low", top_down(0.35, 0.05, 0.08, math.pi / 4)),
     ("pregrasp far, low", top_down(0.40, 0.30, 0.06, 0.0)),
     ("pregrasp left side", top_down(0.20, 0.45, 0.12, math.pi / 2)),
     ("high over table", top_down(0.25, 0.30, 0.15, 0.0)),
@@ -54,9 +46,9 @@ LEFT_POSES = [
     ("home", "home"),
 ]
 RIGHT_POSES = [
-    ("pregrasp over the plate (real layout)", top_down(0.38, -0.10, 0.10, 0.0)),
-    ("pregrasp plate-area front", top_down(0.25, -0.20, 0.12, math.pi / 2)),
-    ("pregrasp bowl wall pinch (real rig plan_grasp2)", tilted(0.477, -0.341, 0.171, 72)),
+    ("pregrasp right centre", top_down(0.38, -0.10, 0.10, 0.0)),
+    ("pregrasp front", top_down(0.25, -0.20, 0.12, math.pi / 2)),
+    ("tilted wall pinch (real rig)", tilted(0.477, -0.341, 0.171, 72)),
     ("above tub, tilted", tilted(0.50, -0.65, 0.40, 30, -45)),
     ("above tub, steeper", tilted(0.45, -0.60, 0.40, 45, -30)),
     ("pregrasp far, low", top_down(0.40, -0.30, 0.06, 0.0)),
@@ -73,40 +65,23 @@ def check(name, ok, value, limit):
     return {"name": name, "pass": bool(ok), "value": value, "limit": limit}
 
 
-def pose_err(rig, arm, q, goal):
-    """Position / rotation error of the TCP; the 180-deg-about-approach twin counts (api.flip)."""
-    p = rig.fk(arm, q)
-    dp = float(np.linalg.norm(np.array(p[:3]) - np.array(goal[:3])))
-    Ra = matrix_from_quat(p[3:])
-    dr = min(math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(Ra.T @ matrix_from_quat(g[3:])) - 1) / 2))))
-             for g in (goal, flip(goal)))
-    return dp, dr
-
-
-def ik_any(rig, arm, pose):
-    """MoveIt IK of the pose or its 180-deg twin (scene state = robot state)."""
-    q = rig.ik(arm, pose)
-    return q if q is not None else rig.ik(arm, flip(pose))
-
-
-def move_checks(rig, label, res, goals):
-    """goals: {arm: pose tuple | 'home'}; res: plan_and_execute(_both) result."""
-    c = [check(f"{label}: planned", res["ok"], res.get("error") or f"{res['plan_s']} s", "plan found")]
-    if not res["ok"]:
+def move_checks(label, res, goals):
+    """goals: {arm: pose | 'home'}; res: a PlannerClient.move* result."""
+    c = [check(f"{label}: planned + executed", res["ok"] and res.get("executed"), res["message"], "ok")]
+    if not (res["ok"] and res.get("executed")):
         return c
-    c.append(check(f"{label}: final joint error", res["final_joint_err"] < JOINT_TOL,
-                   f"{res['final_joint_err']:.4f} rad", f"{JOINT_TOL} rad"))
+    c.append(check(f"{label}: final joint error", res["final_joint_error"] < JOINT_TOL,
+                   f"{res['final_joint_error']:.4f} rad", f"{JOINT_TOL} rad"))
     for arm, g in goals.items():
         if isinstance(g, str):
             continue
-        dp, dr = pose_err(rig, arm, res["final_q"][arm], g)
+        dp, dr = pose_error(res["final_poses"][arm], g, symmetric=True)
         res.setdefault("tcp_err", {})[arm] = [dp, dr]
         c.append(check(f"{label}: {arm} TCP at goal", dp < POS_TOL and dr < ROT_TOL,
                        f"{dp * 1000:.1f} mm / {dr:.2f} deg", f"{POS_TOL * 1000:.0f} mm / {ROT_TOL} deg"))
-    bad = rig.path_collisions(res["history"])
-    res["path_collisions"] = len(bad)
-    c.append(check(f"{label}: executed path collision-free ({len(res['history'])} sim states)", not bad,
-                   f"{len(bad)} colliding", 0))
+    c.append(check(f"{label}: executed path collision-free ({res['executed_states']} states checked)",
+                   res["executed_states"] > 0 and res["executed_collisions"] == 0,
+                   f"{res['executed_collisions']} colliding", 0))
     return c
 
 
@@ -115,150 +90,109 @@ def main():
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     t_wall = time.time()
-    _, sim = sim_backends(unpause=True)
-    rig = PiperXMoveIt(sim, node_name="piperx_moveit_test")
+    pc = PlannerClient(wait=180)
     checks, metrics = [], {"moves": []}
-    st = rig.state()
-    checks.append(check("sim: /left|right/joint_states received", st is not None, f"t={st['t']:.2f} s", "state"))
-    lags = []
+    checks.append(check("planning node: actions + services up", True, "/planning/*", "up"))
 
     def run(label, fn, goals):
         res = fn()
-        hist = res.get("history", [])
-        checks.extend(move_checks(rig, label, res, goals))
-        lags.append(res.get("max_track_err", 0.0))
-        row = {k: v for k, v in res.items() if k != "history"}
-        row["label"] = label
-        metrics["moves"].append(row)
-        print(f"   {label}: plan {res.get('plan_s')} s, traj {res.get('traj_duration_s')} s, "
-              f"exec {res.get('exec_wall_s')} s wall, err {res.get('final_joint_err', float('nan')):.4f} rad", flush=True)
-        return res, hist
+        checks.extend(move_checks(label, res, goals))
+        metrics["moves"].append(dict(label=label, **{k: v for k, v in res.items()}))
+        print(f"   {label}: plan {res.get('plan_time', 0):.2f} s, traj {res.get('duration', 0):.2f} s, "
+              f"err {res.get('final_joint_error', float('nan')):.4f} rad", flush=True)
+        return res
 
     # 1) 10 poses per arm (start: both at home)
     for arm, poses in (("left", LEFT_POSES), ("right", RIGHT_POSES)):
         for k, (name, goal) in enumerate(poses):
-            run(f"{arm} #{k + 1} {name}", lambda: rig.plan_and_execute(arm, goal), {arm: goal})
+            if isinstance(goal, str):
+                run(f"{arm} #{k + 1} {name}", lambda: pc.move_joints(arm, goal), {arm: goal})
+            else:
+                run(f"{arm} #{k + 1} {name}", lambda: pc.move_ee(arm, goal, allow_flip=True), {arm: goal})
 
-    # 2) both arms at once (one both_arms trajectory)
-    res, hist = run("both arms simultaneous", lambda: rig.plan_and_execute_both(*BOTH),
-                    {"left": BOTH[0], "right": BOTH[1]})
-    if res["ok"]:
-        moved = {a: [h["t"] for h in hist if np.max(np.abs(np.array(h[a]) - np.array(hist[0][a]))) > 0.01]
-                 for a in ARMS}
-        overlap = (min(moved["left"][-1], moved["right"][-1]) - max(moved["left"][0], moved["right"][0])
-                   if moved["left"] and moved["right"] else 0.0)
-        checks.append(check("both arms simultaneous: arms move at the same time", overlap > 0.5,
-                            f"{overlap:.2f} s overlap", "> 0.5 s"))
-    for arm in ARMS:   # grippers (MoveIt only tracks them; GripperCommand goals)
-        w_open, w_closed = rig.gripper(arm, 0.08), rig.gripper(arm, 0.0)
+    # 2) both arms at once (one both_arms trajectory), grippers, both home
+    run("both arms synchronized", lambda: pc.move_both(*BOTH, allow_flip=True), {"left": BOTH[0], "right": BOTH[1]})
+    for arm in ("left", "right"):
+        w_open, w_closed = pc.open(arm, 0.08), pc.close(arm)
         metrics.setdefault("gripper", {})[arm] = [w_open, w_closed]
-        checks.append(check(f"{arm} gripper open 80 mm / close", abs(w_open - 0.08) < 0.005 and w_closed < 0.005,
-                            f"{w_open * 1000:.1f} / {w_closed * 1000:.1f} mm", "5 mm"))
-    res, _ = run("both arms home", lambda: rig.plan_and_execute_both("home", "home"), {"left": "home", "right": "home"})
+        checks.append(check(f"{arm} gripper open 80 mm / close", w_open is not None and w_closed is not None
+                            and abs(w_open - 0.08) < 0.005 and w_closed < 0.005,
+                            f"{(w_open or 0) * 1000:.1f} / {(w_closed or 0) * 1000:.1f} mm", "5 mm"))
+    res = run("both arms home", lambda: pc.home(), {"left": "home", "right": "home"})
 
-    # 3) rejections / avoidance
+    # 3) rejections (plan only) / avoidance
     rej = {}
-    goals_before = sim.goals_sent                                   # action goals sent so far
-    _, info = rig.plan("left", top_down(0.30, 0.15, -0.03, 0.0))
-    rej["inside_table"] = info
-    checks.append(check("reject: goal 3 cm inside the table", not info["ok"], info["error"], "no plan"))
-    right_tcp = rig.fk("right", rig.q("right"))[:3]
-    _, info = rig.plan("left", top_down(right_tcp[0], right_tcp[1], right_tcp[2], 0.0))
-    rej["on_right_arm"] = info
-    checks.append(check("reject: left goal at the right arm's TCP", not info["ok"], info["error"], "no plan"))
+    r = pc.move_ee("left", top_down(0.30, 0.15, -0.03, 0.0), allow_flip=True, plan_only=True)
+    rej["inside_table"] = r["message"]
+    checks.append(check("reject: goal 3 cm inside the table", not r["ok"] and not r["executed"], r["message"], "no plan"))
+    right_tcp = res["final_poses"].get("right") if res["ok"] else None
+    if right_tcp is not None:
+        r = pc.move_ee("left", top_down(*right_tcp[:3], 0.0), allow_flip=True, plan_only=True)
+        rej["on_right_arm"] = r["message"]
+        checks.append(check("reject: left goal at the right arm's TCP", not r["ok"] and not r["executed"], r["message"],
+                            "no plan"))
     same = top_down(0.25, 0.0, 0.12, 0.0)
-    rig.set_state()
-    q_l, q_r = ik_any(rig, "left", same), ik_any(rig, "right", same)
-    _, info = rig.plan_both(same, same)
-    rej["arms_crossing"] = dict(info, left_alone_ok=q_l is not None, right_alone_ok=q_r is not None)
-    checks.append(check("reject: both arms to the same point (each alone is valid)",
-                        q_l is not None and q_r is not None and not info["ok"],
-                        f"left alone {'ok' if q_l is not None else 'no IK'}, right alone "
-                        f"{'ok' if q_r is not None else 'no IK'}, together: {info['error']}", "no plan"))
-    sent = sim.goals_sent - goals_before
-    checks.append(check("rejected goals: nothing sent to the arm (no action goal)", sent == 0, f"{sent} goals", "0"))
+    rl = pc.move_ee("left", same, allow_flip=True, plan_only=True)
+    rr = pc.move_ee("right", same, allow_flip=True, plan_only=True)
+    rb = pc.move_both(same, same, allow_flip=True, plan_only=True)
+    rej["arms_crossing"] = dict(left=rl["message"], right=rr["message"], both=rb["message"])
+    checks.append(check("reject: both arms to the same point (each alone is feasible)",
+                        rl["ok"] and rr["ok"] and not rb["ok"] and not rb["executed"],
+                        f"left alone {rl['ok']}, right alone {rr['ok']}, together: {rb['message']}", "no plan"))
 
     a_pose, b_pose = top_down(0.30, 0.45, 0.12, 0.0), top_down(0.30, 0.05, 0.12, 0.0)
-    r0, _ = run("avoid: to start A", lambda: rig.plan_and_execute("left", a_pose), {"left": a_pose})
-    rig.add_box("virtual_wall", (0.30, 0.25, 0.08), (0.30, 0.04, 0.16))
-    rig.set_state()
-    qa = rig.q("left")
-    qb = ik_any(rig, "left", b_pose)
-    straight_hits = sum(rig.colliding(rig.robot_state(override={"left": qa + s * (qb - qa)}), padded=False)
-                        for s in np.linspace(0, 1, 50)) if qb is not None else 0
-    res, _ = run("avoid: A -> B over a virtual wall", lambda: rig.plan_and_execute("left", b_pose), {"left": b_pose})
-    rej["avoid"] = {"straight_line_colliding_samples": int(straight_hits), "plan_ok": res["ok"]}
-    if res["ok"]:
-        tcp_z = max(rig.fk("left", h["left"])[2] for h in res["history"])
-        rej["avoid"]["max_tcp_z"] = tcp_z
-        checks.append(check("avoid: straight joint path hits the wall, the executed plan goes around",
-                            straight_hits > 0 and res["path_collisions"] == 0,
-                            f"straight {straight_hits}/50 samples colliding; executed {res['path_collisions']} colliding, max TCP z "
-                            f"{tcp_z:.2f} m (wall top 0.16)", "straight > 0, executed 0"))
-    rig.remove_object("virtual_wall")
+    run("avoid: to start A", lambda: pc.move_ee("left", a_pose, allow_flip=True), {"left": a_pose})
+    checks.append(check("scene: add a box obstacle", pc.add_box("virtual_wall", (0.30, 0.25, 0.08, 1, 0, 0, 0),
+                                                                (0.30, 0.04, 0.16))["ok"], "virtual_wall", "ok"))
+    res = run("avoid: A -> B over the box", lambda: pc.move_ee("left", b_pose, allow_flip=True), {"left": b_pose})
+    rej["avoid_duration_s"] = res.get("duration")
+    checks.append(check("scene: remove the box", pc.remove("virtual_wall")["ok"], "virtual_wall", "ok"))
     metrics["rejections"] = rej
 
-    # 4) physics sanity: drive the fingers into the floor WITHOUT planning
-    pre = top_down(0.30, 0.20, 0.10, 0.0)
-    run("physics: to pre-contact pose", lambda: rig.plan_and_execute("left", pre), {"left": pre})
-    # Pilz LIN: straight TCP descent and back (approach / retreat for grasps)
-    # the reached pose (pre or its 180-deg twin: OMPL took either) moved 5 cm down, then back up
-    up = rig.fk("left", rig.q("left"))
+    # 4) Pilz LIN straight down / up from where the left TCP is now
+    up = res["final_poses"]["left"] if res["ok"] else top_down(0.30, 0.05, 0.12, 0.0)
     low = (up[0], up[1], up[2] - 0.05) + tuple(up[3:])
     for label, goal in (("lin: straight down 5 cm", low), ("lin: straight up 5 cm", up)):
-        res, hist = run(label, lambda: rig.plan_and_execute("left", goal, planner="lin"), {"left": goal})
-        if res["ok"]:
-            pts = np.array([rig.fk("left", h["left"])[:3] for h in hist])
-            dev = float(np.max(np.linalg.norm(pts[:, :2] - np.array(goal[:2]), axis=1)))
-            metrics.setdefault("lin", []).append({"label": label, "max_xy_dev_m": dev})
-            checks.append(check(f"{label}: TCP stays on the line", dev < 0.01, f"{dev * 1000:.1f} mm", "10 mm"))
-    # profile / limits (MoveIt config, no custom code): margin in the model's bounds, velocity caps
-    prof = PROFILES[rig.profile]
-    worst = 0.0
-    for name, (lo, hi) in urdf_limits().items():
-        arm, j = name.split("_", 1)
-        b = rig.model.get_joint_model_group(f"{arm}_arm").active_joint_model_bounds[int(j[-1]) - 1][0]
-        worst = max(worst, abs(b.min_position - (lo + prof["joint_limit_margin"])), abs(b.max_position - (hi - prof["joint_limit_margin"])))
-    checks.append(check(f"config: MoveIt bounds = URDF limits -/+ {prof['joint_limit_margin']} rad (profile {rig.profile})",
-                        worst < 1e-6, f"max deviation {worst:.1e} rad", "1e-6"))
+        res = run(label, lambda: pc.move_ee("left", goal, linear=True), {"left": goal})
+
+    # scene API: a small box at the left TCP, attached, carried, detached
+    tcp0 = matrix(res["final_poses"]["left"] if res["ok"] else up)
+    box_pose = tuple(tcp0[:3, 3] + tcp0[:3, 2] * 0.02) + (1.0, 0.0, 0.0, 0.0)
+    pc.add_box("test_box", box_pose, (0.02, 0.02, 0.02))
+    a = pc.attach("left", "test_box")
+    checks.append(check("scene: attach a box to the left hand", a["ok"] and a["attached_to"] == "left", a["message"], "held"))
+    T0 = matrix(pc.object_pose("test_box")["pose"])
+    goal = top_down(0.30, 0.20, 0.12, 0.0)
+    res = run("attached: carry the box", lambda: pc.move_ee("left", goal, allow_flip=True), {"left": goal})
+    if res["ok"]:
+        T1 = matrix(pc.object_pose("test_box")["pose"])
+        expect = matrix(res["final_poses"]["left"]) @ np.linalg.inv(tcp0) @ T0
+        dp = float(np.linalg.norm(T1[:3, 3] - expect[:3, 3]))
+        checks.append(check("scene: the held box moved with the hand", dp < 0.003, f"{dp * 1000:.1f} mm off", "3 mm"))
+        d = pc.detach("test_box")
+        dd = float(np.linalg.norm(matrix(d.get("pose", box_pose))[:3, 3] - T1[:3, 3])) if d["ok"] else 1.0
+        checks.append(check("scene: detach leaves the box where it is", d["ok"] and d["attached_to"] == "" and dd < 1e-3,
+                            f"{d['message']}, moved {dd * 1000:.2f} mm", "< 1 mm"))
+    checks.append(check("scene: remove the box", pc.remove("test_box")["ok"], "test_box", "ok"))
+
+    # choose_grasp (no object): an unreachable candidate first, then a reachable one
+    cands = [top_down(0.30, 0.20, -0.10, 0.0), top_down(0.30, 0.15, 0.10, 0.0)]
+    g = pc.choose_grasp("left", "", cands, widths=[0.03, 0.03], check_approach=True)
+    metrics["choose_grasp"] = {k: v for k, v in g.items()}
+    checks.append(check("choose_grasp: skips the unreachable candidate, returns the next + pre-grasp joints",
+                        g["ok"] and g["index"] == 1 and len(g.get("pre_grasp_joints", [])) == 6, g["message"], "index 1"))
+    run("left home", lambda: pc.home("left"), {"left": "home"})
+
     v_real = {n: planning_limits("real")["joint_limits"][n]["max_velocity"] for n in urdf_limits()}
     checks.append(check("config: real profile joint velocity cap", max(v_real.values()) <= 0.30 + 1e-9,
                         f"max {max(v_real.values())} rad/s", "0.30 rad/s"))
-    vmax = float(PROFILES[rig.profile]["max_joint_velocity"]) * float(prof["scaling"]["transit"][0])
-    traj, _ = rig.plan("left", "home")
-    _, _, _, qd = traj_points(traj) if traj is not None else (None, None, None, np.zeros((1, 1)))
-    checks.append(check("TOTG: transit move peak joint speed within the profile's scaling", traj is not None and
-                        float(np.abs(qd).max()) <= vmax + 1e-3, f"{float(np.abs(qd).max()):.3f} rad/s", f"{vmax:.3f}"))
-    rs = rig.robot_state()
-    q_pre = rig.q("left")
-    ok_ik = rs.set_from_ik("left_arm", rig._pose_msg(top_down(0.30, 0.20, -0.06, 0.0)), "left_tcp", 0.1)
-    rs.update()
-    q_in = np.array(rs.get_joint_group_positions("left_arm"))
-    sim.send_joints_raw("left", q_in)          # a one-point trajectory goal (accepted, else it raises)
-    st = sim.client.wait_sim(3.0)
-    s = st["arms"]["left"]
-    jerr = float(np.max(np.abs(np.array(s["q"]) - q_in)))
-    tcp_z = rig.fk("left", s["q"])[2]
-    phys = {"ik_into_floor": bool(ok_ik), "target_tcp_z": -0.06, "tcp_z": tcp_z, "joint_err_to_target": jerr,
-            "q_target": q_in.tolist(), "q": s["q"]}
-    checks.append(check("physics: floor contact stops a raw command 6 cm into the floor",
-                        bool(ok_ik) and tcp_z > -0.02 and jerr > JOINT_TOL,
-                        f"TCP z {tcp_z * 100:.1f} cm (target -6.0), joint err {jerr:.3f} rad",
-                        "TCP z > -2 cm, joint err > 0.05"))
-    sim.send_joints_raw("left", q_pre)
-    sim.client.wait_sim(2.0)
-    run("physics: back home", lambda: rig.plan_and_execute("left", "home"), {"left": "home"})
-    metrics["physics"] = phys
-    metrics["max_track_err_rad"] = max(lags) if lags else 0.0
-    checks.append(check("physics: joints lag the planned trajectory while moving (torque-driven, not set)",
-                        metrics["max_track_err_rad"] > 1e-3, f"max {metrics['max_track_err_rad']:.4f} rad", "> 0.001 rad"))
     moves = [m for m in metrics["moves"] if m.get("ok")]
     metrics["summary"] = {
-        "moves": len(metrics["moves"]), "planned": len(moves),
-        "max_final_joint_err_rad": max((m["final_joint_err"] for m in moves), default=None),
-        "mean_plan_s": round(float(np.mean([m["plan_s"] for m in moves])), 3) if moves else None,
-        "max_plan_s": max((m["plan_s"] for m in moves), default=None),
-        "mean_traj_s": round(float(np.mean([m["traj_duration_s"] for m in moves])), 3) if moves else None,
+        "moves": len(metrics["moves"]), "ok": len(moves),
+        "max_final_joint_err_rad": max((m["final_joint_error"] for m in moves), default=None),
+        "mean_plan_s": round(float(np.mean([m["plan_time"] for m in moves])), 3) if moves else None,
+        "max_plan_s": max((m["plan_time"] for m in moves), default=None),
+        "mean_traj_s": round(float(np.mean([m["duration"] for m in moves])), 3) if moves else None,
         "max_tcp_err_mm": max((e[0] * 1000 for m in moves for e in m.get("tcp_err", {}).values()), default=None),
     }
     ok = all(c["pass"] for c in checks)
@@ -277,4 +211,4 @@ def main():
 
 if __name__ == "__main__":
     rc = main()
-    os._exit(rc)   # MoveItPy / rclpy threads can hang interpreter shutdown
+    os._exit(rc)

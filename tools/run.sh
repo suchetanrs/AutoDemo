@@ -8,12 +8,17 @@
 #   ./run.sh rig        bimanual PiperX rig world, headless: PASS/FAIL test (tools/tests/rig_test.py) + camera
 #                       frames in output/piperx_rig/frames/; SIM_FRAMES_DIR=/abs/path copies them
 #   ./run.sh rig-gui    the rig with the Gazebo GUI, running, + its ROS 2 interface (drive it with the rig's actions)
-#   ./run.sh moveit-build  build the MoveIt 2 Jazzy image (planning/docker/Dockerfile)
-#   ./run.sh moveit-test   rig sim (headless) + MoveIt test
+#   ./run.sh moveit-build  build the MoveIt 2 Jazzy image (planning/docker/Dockerfile, context planning/: + planning_interfaces)
+#   ./run.sh moveit-test   rig sim (headless, running) + planning node + T3 test of its API
 #                          (tools/tests/moveit_test.py): PASS/FAIL in
 #                          output/moveit_test/summary.txt; SIM_METRICS_DIR copies it
-#   ./run.sh moveit-sim [gui]  rig sim only (headless, or with the GUI); then use
-#   ./run.sh moveit-shell      a shell in the MoveIt container (python3 -m planning.piperx_moveit...)
+#   ./run.sh moveit-sim [gui]  rig sim only (headless, or with the GUI), running; then use
+#   ./run.sh planning          the planning node (planning/server/node.py: /planning/* actions + services) against a
+#                              running sim / rig (PIPERX_PROFILE=sim|real)
+#   ./run.sh moveit-shell      a shell in the MoveIt container (python3 -c 'from planning.client import PlannerClient ...')
+#   ./run.sh planning-smoke [LAYOUT]  vials world (default vials3) + perception + planning node: perceive, load the scene,
+#                       choose a grasp (committed grasps, candidates.py), pre-grasp and back, grippers both arms
+#                       (tools/tests/planning_smoke.py) -> output/planning_smoke/summary.txt
 #   ./run.sh seg-capture [DIR]  table_clean sim (headless) -> one synchronized RGB/depth/
 #                       camera_info set per camera in DIR (default output/seg_capture),
 #                       scorer-only label maps in DIR/gt/ (system_tests/capture_frames.py, gz side).
@@ -55,7 +60,7 @@
 #                       output/planner_perceive/<LAYOUT>/: planner.log, planner/{transcript,planner_summary}.json and
 #                       planner/skills/01_describe_scene/cap/{perception.json,perceive.rrd,overlay_<cam>.png}
 # Task D, vials (left arm picks a tube from the rack, hands it to the right arm, which stands it in a free dish):
-#   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; SKILL_JITTER=<seed>) + perception node,
+#   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; SKILL_JITTER=<seed>) + perception node + planning node,
 #                       idle, for `./run.sh skill ...` (describe_scene / pick_vial_place_in_dish) or `./run.sh vials-task`
 #   ./run.sh vials-task ARGS  one tube with execution/vial_task.py against a running vials-sim (--out DIR --vial --dish)
 #   ./run.sh test-vials  scored planner episodes ("place every tube into a free dish"; mock planner -> skills -> scorer
@@ -83,7 +88,7 @@ MODE="${1:-}"
 [[ -n "$MODE" ]] || { sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2; }
 SCENE=piperx_rig
 [[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-e2e || "$MODE" == test-full ]] && SCENE=piperx_table_clean
-[[ "$MODE" == vials* || "$MODE" == test-vials ]] && SCENE=piperx_vials
+[[ "$MODE" == vials* || "$MODE" == test-vials || "$MODE" == planning-smoke ]] && SCENE=piperx_vials
 [[ "$MODE" == pose-capture ]] && SCENE=piperx_${3:-table_clean}
 [[ "$MODE" == planner-perceive && "${2:-}" == vials* ]] && SCENE=piperx_vials
 [[ "$MODE" == perceive-sim ]] && { SCENE=piperx_table_clean; [[ "${2:-}" == vials* ]] && SCENE=piperx_vials; }
@@ -128,51 +133,52 @@ if [[ "$MODE" == shell ]]; then
   exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash
 fi
 
-# ---- Task 3: MoveIt 2 (ROS 2 Jazzy container), a ROS 2 client of the sim (the rig's interface) ----
+# ---- Planning: the MoveIt 2 planning node (ROS 2 Jazzy image), a ROS 2 client of the rig's interface (sim or real) ----
 MOVEIT_IMAGE=piperx-moveit-jazzy:latest
-ros_extras() {   # control_msgs + CycloneDDS for the MoveIt image (not installed there), copied once per sim image
-  local id d
-  id=$(docker image inspect -f '{{.Id}}' $IMAGE | cut -d: -f2 | cut -c1-12)
-  d=${XDG_CACHE_HOME:-$HOME/.cache}/autodemo/ros_extras_$id
-  if [[ ! -f $d/DONE ]]; then
-    mkdir -p "$d"
-    docker run --rm -u "$(id -u):$(id -g)" -v "$d":/x $IMAGE bash -c 'cd /opt/ros/jazzy && dpkg -L ros-jazzy-control-msgs \
-      ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-cyclonedds ros-jazzy-iceoryx-binding-c ros-jazzy-iceoryx-hoofs \
-      ros-jazzy-iceoryx-posh | grep "^/opt/ros/jazzy/" | sed "s|^/opt/ros/jazzy/||" | while read -r f; do
-        [[ -f $f ]] && cp --parents -a "$f" /x/; done; touch /x/DONE' >&2
-  fi
-  echo "$d"
-}
 MOVEIT_ARGS=(
-  --rm --net host -u "$(id -u):$(id -g)" -e HOME=/tmp "${ROS_ENV[@]}"
-  -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo
-  -v "$(ros_extras)":/ros_extras:ro -v "$PWD/ThirdParty/ros_gz/ws":/opt/ros_gz_ws:ro
+  --rm --net host -u "$(id -u):$(id -g)" -e HOME=/tmp "${ROS_ENV[@]}" -e PIPERX_PROFILE
+  -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo -v "$PWD/ThirdParty/ros_gz/ws":/opt/ros_gz_ws:ro
 )
-# ROS 2 environment in the MoveIt container: Jazzy + the mounted extras + ros_gz_interfaces (world control service)
-ROS_SRC='source /opt/ros/jazzy/setup.bash; source /opt/ros_gz_ws/install/local_setup.bash
-  export AMENT_PREFIX_PATH=/ros_extras:$AMENT_PREFIX_PATH LD_LIBRARY_PATH=/ros_extras/lib:/ros_extras/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH
-  export PYTHONPATH=/ros_extras/lib/python3.12/site-packages:$PYTHONPATH'
+# ROS 2 environment in the MoveIt container: Jazzy + planning_interfaces (in the image) + ros_gz_interfaces (sim world
+# control service, mounted)
+ROS_SRC='source /opt/ros/jazzy/setup.bash; source /opt/planning_ws/install/local_setup.bash
+  source /opt/ros_gz_ws/install/local_setup.bash'
+planning_node() {   # planning_node NAME LOG: the planning node (planning/server/node.py), detached; up = its actions answer
+  local name=$1 log=$2 a args=()
+  for a in "${MOVEIT_ARGS[@]}"; do [[ "$a" == --rm ]] || args+=("$a"); done
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker run -d --name "$name" "${args[@]}" $MOVEIT_IMAGE bash -c "$ROS_SRC; exec python3 -m planning.server.node" >/dev/null
+  if docker exec "$name" bash -c "$ROS_SRC; timeout 180 python3 -c 'from planning.client import PlannerClient; PlannerClient(wait=170)'" >/dev/null 2>&1; then
+    return 0
+  fi
+  docker logs "$name" > "$log" 2>&1; tail -20 "$log"
+  return 1
+}
 if [[ "$MODE" == moveit-build ]]; then
-  exec docker build -t $MOVEIT_IMAGE planning/docker
+  exec docker build -t $MOVEIT_IMAGE -f planning/docker/Dockerfile planning
 fi
 if [[ "$MODE" == moveit-shell ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c "$ROS_SRC; exec bash"
 fi
-# sim container: generated world + gz sim + ros_gz_bridge + the rig's ROS 2 interface; gz starts paused, the
-# MoveIt side unpauses the world through the bridged control service
+if [[ "$MODE" == planning ]]; then   # the planning node alone, against whatever serves the rig interface (sim or rig)
+  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c "$ROS_SRC; exec python3 -m planning.server.node"
+fi
+# sim container: generated world + gz sim + ros_gz_bridge + the rig's ROS 2 interface (+ /tf)
 if [[ "$MODE" == moveit-sim ]]; then
   exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-    mkdir -p output/$SCENE-moveit && cd output/$SCENE-moveit && exec /demo/simulation/launch_sim.sh $( [[ "${2:-}" == gui ]] && echo --gui )"
+    mkdir -p output/$SCENE-moveit && cd output/$SCENE-moveit && exec /demo/simulation/launch_sim.sh --run $( [[ "${2:-}" == gui ]] && echo --gui )"
 fi
 if [[ "$MODE" == moveit-test ]]; then
   OUT=output/moveit_test
   mkdir -p $OUT output/$SCENE-moveit
-  SIM_NAME=piperx_sim_$$
+  SIM_NAME=piperx_sim_$$ PLAN_NAME=planning_$$
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
   docker run -d --name $SIM_NAME "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-    cd output/$SCENE-moveit && exec /demo/simulation/launch_sim.sh" >/dev/null
-  trap 'docker logs $SIM_NAME > output/$SCENE-moveit/container.log 2>&1; docker rm -f $SIM_NAME >/dev/null 2>&1' EXIT
+    cd output/$SCENE-moveit && exec /demo/simulation/launch_sim.sh --run" >/dev/null
+  trap 'docker logs $SIM_NAME > output/$SCENE-moveit/container.log 2>&1; docker logs $PLAN_NAME > $OUT/planning.log 2>&1
+    docker rm -f $SIM_NAME $PLAN_NAME >/dev/null 2>&1' EXIT
   RC=0
+  planning_node $PLAN_NAME $OUT/planning.log || { echo "FAIL  planning node did not come up"; exit 1; }
   timeout "${MOVEIT_TEST_TIMEOUT:-1500}" docker run "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c \
     "$ROS_SRC; python3 -m tools.tests.moveit_test --out /demo/$OUT" || RC=$?
   # the gz log must be clean too (same allow-list as ./run.sh rig)
@@ -342,19 +348,19 @@ if [[ "$MODE" == planner ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY -e AUTODEMO_SCENE $MOVEIT_IMAGE bash -c \
     "$ROS_SRC"'; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
 fi
-if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials || "$MODE" == planner-perceive || "$MODE" == perceive-sim ]]; then
+if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials || "$MODE" == planner-perceive || "$MODE" == perceive-sim || "$MODE" == planning-smoke ]]; then
   set +e   # every step's status is collected below
   GEN_SCENE=table_clean; SCORER=tools/table_clean_score.py
   if [[ "$SCENE" == piperx_vials ]]; then GEN_SCENE=vials; SCORER=tools/vials_score.py; export AUTODEMO_SCENE=vials; fi
   TAG=$$
-  PERC=tc_perception_$TAG
+  PERC=tc_perception_$TAG PLAN=tc_planning_$TAG
   ALLOW='huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
   # GT-free loop code (tools/tests/check_no_gt.py): execution, skills, perception
   GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
     perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,node,ros_capture,capture_io,segmentation/segmenter}.py)
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
   PARGS=(); for a in "${SEG_ARGS[@]}"; do [[ "$a" == --rm ]] || PARGS+=("$a"); done
-  cleanup() { docker rm -f $PERC "tc_sim_$TAG" "tc_loop_$TAG" >/dev/null 2>&1 || true; [[ -n "${GPU_PID:-}" ]] && kill $GPU_PID 2>/dev/null || true; }
+  cleanup() { docker rm -f $PERC $PLAN "tc_sim_$TAG" "tc_loop_$TAG" >/dev/null 2>&1 || true; [[ -n "${GPU_PID:-}" ]] && kill $GPU_PID 2>/dev/null || true; }
   trap cleanup EXIT
   start_perception() {   # the perception ROS 2 node in the pose image
     docker rm -f $PERC >/dev/null 2>&1 || true
@@ -407,9 +413,10 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     mkdir -p output/skill_sim
     L=${2:-}; [[ -n "$L" ]] || { [[ $GEN_SCENE == vials ]] && L=vials1 || L=nominal; }
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-      cd output/skill_sim && exec /demo/simulation/launch_sim.sh $( [[ "${3:-}" == gui ]] && echo --gui ) --scene $GEN_SCENE \
+      cd output/skill_sim && exec /demo/simulation/launch_sim.sh --run $( [[ "${3:-}" == gui ]] && echo --gui ) --scene $GEN_SCENE \
         --layout $L ${SKILL_JITTER:+--jitter $SKILL_JITTER}" >/dev/null
-    echo "$MODE ready (layout $L): ./run.sh skill list | ./run.sh skill call describe_scene"
+    planning_node $PLAN output/skill_sim/planning.log || { echo "planning node did not start"; exit 1; }
+    echo "$MODE ready (layout $L, sim running, perception + planning nodes up): ./run.sh skill list | ./run.sh skill call describe_scene"
     docker wait tc_sim_$TAG >/dev/null &
     wait $!
     exit 0
@@ -434,6 +441,29 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     cat $OUT/call.log | cut -c1-400
     echo "PERCEIVE_SIM $([[ $RC == 0 ]] && echo PASS || echo FAIL) ($L, rc $RC, $(( $(date +%s) - T0 )) s wall)" | tee $OUT/summary.txt
     find $OUT -name '*.rrd' -exec ls -l {} \; | tee -a $OUT/summary.txt
+    exit $RC
+  fi
+  if [[ "$MODE" == planning-smoke ]]; then   # sim (running) + perception + planning node + tools/tests/planning_smoke.py
+    L=${2:-vials3}
+    OUT=output/planning_smoke/$L
+    rm -rf $OUT && mkdir -p $OUT
+    echo "== planning-smoke $L $(date +%T)"
+    T0=$(date +%s)
+    docker rm -f tc_sim_$TAG >/dev/null 2>&1 || true
+    docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+      cd $OUT && exec /demo/simulation/launch_sim.sh --run --scene $GEN_SCENE --layout $L" >/dev/null
+    start_perception || { echo "perception node did not start"; exit 1; }
+    planning_node $PLAN $OUT/planning.log || { echo "planning node did not start"; exit 1; }
+    sleep "${PERCEIVE_SETTLE_S:-5}"
+    timeout "${PERCEIVE_TIMEOUT:-900}" docker exec $PERC python -m perception.node call vials --out-dir /demo/$OUT/perception \
+      > $OUT/call.log 2>&1 || { cat $OUT/call.log | cut -c1-400; echo "perceive failed"; exit 1; }
+    timeout "${PLANNING_SMOKE_TIMEOUT:-1200}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c \
+      "$ROS_SRC; python3 -m tools.tests.planning_smoke --out /demo/$OUT" 2>&1 | tee $OUT/smoke.log
+    RC=${PIPESTATUS[0]}
+    docker logs $PERC > $OUT/perception.log 2>&1 || true
+    docker logs $PLAN > $OUT/planning.log 2>&1 || true
+    docker logs tc_sim_$TAG > $OUT/container.log 2>&1 || true
+    echo "PLANNING_SMOKE $([[ $RC == 0 ]] && echo PASS || echo FAIL) ($L, rc $RC, $(( $(date +%s) - T0 )) s wall)" | tee $OUT/summary.txt
     exit $RC
   fi
   if [[ "$MODE" == planner-perceive ]]; then   # step 1 only: sim + perception + mock planner --perceive-only, then stop
