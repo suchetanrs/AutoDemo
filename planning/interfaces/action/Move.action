@@ -4,7 +4,7 @@ ArmTarget[] targets             # 1 target, or 2 (left + right) for a synchroniz
 bool linear                     # straight TCP line (Pilz LIN; one pose target only); false = free motion (OMPL)
 string speed                    # profile scaling (planning/config/profiles.yaml): transit | carry | approach | lift |
                                 # retreat; "" = transit (free) / approach (linear)
-string[] touch_objects          # scene objects the moving hands and the objects they hold may touch during this motion
+string[] touch_objects          # scene objects (or robot links) the moving hands and the objects they hold may touch during this motion
 bool plan_only                  # plan, do not move
 float64 planning_time           # [s]; 0 = default (5 s)
 ---

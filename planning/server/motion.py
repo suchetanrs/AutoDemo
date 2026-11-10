@@ -391,14 +391,19 @@ class Motion:
         return traj, info
 
     # ---------------------------------------------------------------- grasp choice
-    def choose(self, arm, oid, poses, widths=(), pre_distance=0.06, pre_width=0.0, check_approach=False, timeout=30.0):
+    def choose(self, arm, oid, poses, widths=(), pre_distance=0.06, pre_width=0.0, check_approach=False, timeout=30.0,
+               assume=None):
         """First candidate TCP pose (in order) with collision-free IK at the pose (jaws at widths[i], the hand may touch
         oid) and at the pre-pose pre_distance back along the approach (jaws at pre_width, default widths[i] + 1 cm;
         pre_distance < 0: no pre-pose, IK at the pose only); with check_approach also an OMPL plan to the pre-pose and a
-        Pilz LIN pre-pose -> pose. Scene current state = the robot (sync first); restored after.
+        Pilz LIN pre-pose -> pose. Scene current state = the robot (sync first), with assume {arm: q6} (the other
+        arm, say, where it will be); restored after.
         -> dict (ok, index, grasp, pre_grasp, q_grasp, q_pre, width, tried, why)."""
         t_end = time.time() + timeout
         q_now = {a: self.scene_q(a) for a in ARMS}
+        q_start = dict(q_now, **(assume or {}))
+        if assume:
+            self.set_state(q=assume)
         with self.psm.read_only() as sc:
             w_now = float(sc.current_state.get_joint_group_positions(f"{arm}_gripper")[0])
         why, tried = [], 0
@@ -423,7 +428,7 @@ class Motion:
                     why.append(f"#{i}: no pre-pose IK")
                     continue
                 if check_approach and pre_distance >= 0:
-                    self.set_state(q=q_now, jaws={arm: wp})
+                    self.set_state(q=q_start, jaws={arm: wp})
                     to_pre, _ = self.plan([Target(arm, joints=q_p)], planning_time=2.0)
                     if to_pre is None:
                         why.append(f"#{i}: no plan to the pre-pose")
@@ -431,7 +436,7 @@ class Motion:
                     self.set_state(q={arm: q_p})
                     with self.touching([arm], [oid]):
                         app, _ = self.plan([Target(arm, pose=pose)], linear=True)
-                    self.set_state(q=q_now)
+                    self.set_state(q=q_start)
                     if app is None:
                         why.append(f"#{i}: no straight approach")
                         continue

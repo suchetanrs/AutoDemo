@@ -185,8 +185,14 @@ class PlanningNode:
         if req.object_id and self.motion.object_pose(req.object_id) is None:
             raise ValueError(f"no object {req.object_id!r} in the scene")
         self.sync()
+        assume = None
+        if req.assume_arm:
+            if req.assume_arm not in ARMS or len(req.assume_joints) != 6:
+                raise ValueError(f"assume: arm left | right and 6 joints, got {req.assume_arm!r}, {len(req.assume_joints)}")
+            assume = {req.assume_arm: np.array(req.assume_joints, float)}
         r = self.motion.choose(req.arm, req.object_id, [pose_of(p) for p in req.grasps], list(req.widths),
-                               req.pre_distance if req.pre_distance else 0.06, req.pre_width, req.check_approach, req.timeout or 30.0)
+                               req.pre_distance if req.pre_distance else 0.06, req.pre_width, req.check_approach, req.timeout or 30.0,
+                               assume)
         resp.success, resp.index, resp.tried = r["ok"], r["index"], r["tried"]
         if r["ok"]:
             resp.grasp, resp.pre_grasp = to_msg(r["grasp"]), to_msg(r["pre_grasp"])

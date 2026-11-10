@@ -160,13 +160,14 @@ class PlannerClient:
 
     # ---------------------------------------------------------------- grasp choice
     def choose_grasp(self, arm, oid, grasps, widths=None, pre_distance=0.06, pre_width=0.0, check_approach=True,
-                     timeout=30.0):
+                     timeout=30.0, assume=None):
         """First reachable candidate (in the given order): collision-free IK at it and at its pre-pose pre_distance
         back along the approach (pre_distance < 0: none, IK at the pose only); check_approach: + a free plan to the
         pre-pose and a straight approach line. Nothing
         moves. grasps: poses / 4x4s / dicts with "T" (+ "width", e.g. planning/grasps/candidates.py). oid "" = no
-        object (e.g. choosing among place poses). -> {ok, message, index, grasp, pre_grasp, grasp_joints,
-        pre_grasp_joints, width, tried} (poses as 7-tuples)."""
+        object (e.g. choosing among place poses). assume=(arm, q6): check as if that arm were at q6 (e.g. where the
+        other arm will meet this one). -> {ok, message, index, grasp, pre_grasp, grasp_joints, pre_grasp_joints, width,
+        tried} (poses as 7-tuples)."""
         from planning_interfaces.srv import ChooseGrasp
         poses, ws = [], []
         for g in grasps:
@@ -180,6 +181,8 @@ class PlannerClient:
         req = ChooseGrasp.Request(arm=arm, object_id=oid, grasps=[_pose_msg(p) for p in poses],
                                   widths=[float(w) for w in widths], pre_distance=float(pre_distance),
                                   pre_width=float(pre_width), check_approach=bool(check_approach), timeout=float(timeout))
+        if assume:
+            req.assume_arm, req.assume_joints = assume[0], [float(v) for v in assume[1]]
         r = self._call("choose_grasp", req, timeout + 60.0)
         out = dict(ok=r.success, message=r.message, index=r.index, tried=r.tried)
         if r.success:

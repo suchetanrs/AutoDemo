@@ -37,7 +37,7 @@ or an object class: arms, poses, jaw widths and scene object ids only. CycloneDD
 |---|---|---|
 | `/planning/move` | action `Move` | `targets[]` (`ArmTarget`: arm left/right; `named` e.g. home, or `joints[6]`, or `pose` of `<arm>_tcp` in world; `allow_flip`; `jaw_width` m, 0 = measured), `linear` (Pilz LIN, one pose target), `speed` (profile kind), `touch_objects[]`, `plan_only`, `planning_time` -> `success`, `message`, `executed`, `plan_time`, `duration`, `final_joint_error`, `final_joints[6 per target]`, `final_poses[]`, `executed_states`, `executed_collisions`; feedback `stage`. Two targets = both arms in ONE synchronized trajectory (both_arms group) |
 | `/planning/gripper` | action `Gripper` | `arm`, `width` m, `effort` N/finger (0 = rig default), `speed` m/s (0 = rig default) -> `success`, `width` (measured after settling), `reached_goal`, `stalled` |
-| `/planning/choose_grasp` | srv `ChooseGrasp` | `arm`, `object_id` ("" = none), `grasps[]` (TCP poses, best first), `widths[]`, `pre_distance` (0.06), `pre_width` (width + 1 cm), `check_approach`, `timeout` -> `success`, `index`, `grasp`, `pre_grasp`, `grasp_joints`, `pre_grasp_joints`, `width`, `tried`. No motion |
+| `/planning/choose_grasp` | srv `ChooseGrasp` | `arm`, `object_id` ("" = none), `grasps[]` (TCP poses, best first), `widths[]`, `pre_distance` (0.06), `pre_width` (width + 1 cm), `check_approach`, `timeout`, `assume_arm` + `assume_joints` (check as if that arm were there, e.g. where the other arm will meet this one; what it holds moves with it) -> `success`, `index`, `grasp`, `pre_grasp`, `grasp_joints`, `pre_grasp_joints`, `width`, `tried`. No motion |
 | `/planning/load_scene` | srv `LoadScene` | `timeout`, `keep_existing` -> `object_ids`, `table_z`. Latest latched `/perception/detections` (each = its asset meshes at the pose; held objects skipped) + `/perception/scene` table height -> "table" box over the lightbox area |
 | `/planning/clear_scene` | srv `std_srvs/Trigger` | every object (held ones too) removed |
 | `/planning/add_box` | srv `AddBox` | `id`, `pose`, `size` |
@@ -68,7 +68,8 @@ Semantics: every operation first sets the planning scene's robot state from the 
 jaws); plans start there. Pose goals are goal constraints (2 mm / 0.01 rad, + the 180-deg twin with `allow_flip`), so
 MoveIt's goal sampler solves collision-aware IK; OMPL RRTConnect plans in joint space with the other arm, scene objects
 and held objects as obstacles; `linear` = Pilz LIN. Time parameterisation: TOTG (OMPL) / Pilz, scaled by `speed`
-(profile). `touch_objects`: the moving hands and what they hold may touch these objects during this motion only (a
+(profile). `touch_objects`: the moving hands and what they hold may touch these objects (or robot links, e.g. the other
+hand next to this one) during this motion only (a
 grasp approach, a lift out of a holder). `jaw_width`: the fingers' opening in this plan's collision checks (plan an
 approach with the jaws at the grasp width). After a move the recorded joint states are collision-checked (unpadded):
 `executed_collisions`. One scene operation at a time (moves are serialized); gripper goals run in parallel. A failure
