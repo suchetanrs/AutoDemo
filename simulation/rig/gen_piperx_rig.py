@@ -114,7 +114,10 @@ VIAL_POSES = {"rack": (0.505, 0.222, 0.0), "tray": (0.52, -0.225, 0.0)}
 STATIC = ("rack", "tray", "dish")
 # rack holes holding a vial, by name (rack/model.json "holes" sorted far+Y, far-Y, near+Y, near-Y; the real rig: far+Y,
 # near+Y, far-Y filled; near-Y empty)
-VIAL_LAYOUTS = {"vials1": ("far_left",), "vials2": ("far_left", "near_left"), "vials3": ("far_left", "near_left", "far_right")}
+VIAL_LAYOUTS = {"vials1": ("far_left",), "vials2": ("far_left", "near_left"), "vials3": ("far_left", "near_left", "far_right"),
+                "vials_lying": ("far_left",)}
+# pose-GT captures only (tools/tests/pose_gt_test.py): one more tube laid flat in a dish, (dish, axis yaw in the world [deg])
+VIAL_LYING = {"vials_lying": ("dish_2", 45.0)}
 RACK_HOLE = {"far_left": 0, "far_right": 1, "near_left": 2, "near_right": 3}
 
 
@@ -636,17 +639,28 @@ def vials_scene(layout, rng, models_dir, world_path):
     for k, hole in enumerate(VIAL_LAYOUTS[layout]):
         u, v = rack["holes"][RACK_HOLE[hole]]
         out[f"vial_{k + 1}"] = (rx + c * u - s_ * v, ry + s_ * u + c * v, rz + z_tip + 0.0003, 0.0)
+    pitch = {}
+    if layout in VIAL_LYING:            # tube axis horizontal (pitch 90 deg: tube z -> world x, then yaw), centred over the
+        dn, ayaw = VIAL_LYING[layout]   # dish, axis 2 mm above the cap's resting height; it settles before the capture
+        dx_, dy_, dz_, _ = out[dn]
+        n = f"vial_{len(VIAL_LAYOUTS[layout]) + 1}"
+        ax = np.array([math.cos(math.radians(ayaw)), math.sin(math.radians(ayaw))])
+        tip = np.array([dx_, dy_]) - ax * vial["length"] / 2
+        out[n] = (tip[0], tip[1], dz_ + dish["floor"] + vial["cap_radius"] + 0.002, ayaw)
+        pitch[n] = 90.0
     objects = ""
     for n, (x, y, z, yaw) in out.items():
         object_model(n.split("_")[0], models_dir, n)
         objects += f"""
     <include>
       <uri>model://table_{n}</uri><name>{n}</name>
-      <pose>{f(x, y, z)} 0 0 {math.radians(yaw):.9g}</pose>
+      <pose>{f(x, y, z)} 0 {math.radians(pitch.get(n, 0.0)):.9g} {math.radians(yaw):.9g}</pose>
     </include>"""
     gt = world_path.with_name(world_path.stem + "_gt.json")
-    gt.write_text(json.dumps(dict(layout=layout, note="sim ground truth for scorers only; x y z yaw_deg, bottom centre",
-                                  poses={n: [round(v, 5) for v in p] for n, p in out.items()}), indent=1))
+    gt.write_text(json.dumps(dict(layout=layout, note="sim ground truth for scorers only; x y z yaw_deg, bottom centre "
+                                  "(pitch_deg: tubes spawned lying, dynamic: their real pose is in the capture's gt/)",
+                                  poses={n: [round(v, 5) for v in p] for n, p in out.items()}, pitch_deg=pitch,
+                                  static=[n for n in out if n.split("_")[0] in STATIC]), indent=1))
     print(f"vials layout {layout}: " + ", ".join(f"{n} {np.round(p[:2], 4).tolist()}" for n, p in out.items()))
     return objects
 

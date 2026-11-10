@@ -23,6 +23,7 @@ No object poses are read or written outside DIR/gt/.
 """
 import argparse
 import json
+import math
 import os
 import struct
 import sys
@@ -85,7 +86,8 @@ def stamp(m):
 
 
 class Capture:
-    def __init__(self, cams, gt):
+    def __init__(self, cams, gt, names=("plate", "bowl", "bin", "cup")):
+        self.names = set(names)
         self.node = Node()
         self.lock = threading.Lock()
         self.state, self.info, self.buf, self.poses = None, {}, {}, {}
@@ -103,7 +105,7 @@ class Capture:
     def on_poses(self, m):
         """Scorer only (--gt): object world poses, kept per sim stamp."""
         out = {p.name: [p.position.x, p.position.y, p.position.z, p.orientation.w, p.orientation.x,
-                        p.orientation.y, p.orientation.z] for p in m.pose if p.name in ("plate", "bowl", "bin", "cup")}
+                        p.orientation.y, p.orientation.z] for p in m.pose if p.name in self.names}
         with self.lock:
             self.poses[round(stamp(m), 4)] = out
             if len(self.poses) > 400:
@@ -225,10 +227,13 @@ def grab(cap, out, cams, gt_topics, world, timeout=180.0):
             poses = dict(cap.poses)
         if poses:
             k = min(poses, key=lambda s: abs(s - ts))       # objects are at rest: nearest stamp
+            ps = dict(poses[k])
+            for n, (x, y, z, yaw) in static_gt(world).items():   # static models are not in dynamic_pose/info
+                ps.setdefault(n, [x, y, z, math.cos(math.radians(yaw) / 2), 0.0, 0.0, math.sin(math.radians(yaw) / 2)])
             os.makedirs(os.path.join(out, "gt"), exist_ok=True)
             with open(os.path.join(out, "gt", "object_poses.json"), "w") as fh:
                 json.dump({"stamp": k, "capture_stamp": ts, "format": "x y z qw qx qy qz (world)",
-                           "poses": poses[k]}, fh, indent=1)
+                           "poses": ps}, fh, indent=1)
     for cam, _ in gt_topics:
         os.makedirs(os.path.join(out, "gt"), exist_ok=True)
         m = msgs[(cam, "segmentation")]
@@ -243,6 +248,18 @@ def grab(cap, out, cams, gt_topics, world, timeout=180.0):
                f"({t_wait:.1f} s wall)")
 
 
+def world_gt(world):
+    """Scorer only: simulation/worlds/<world>_gt.json written by gen_piperx_rig.py (vials scene), {} if none."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "worlds", f"{world}_gt.json")
+    return json.load(open(p)) if os.path.exists(p) else {}
+
+
+def static_gt(world):
+    """Static models' spawn poses (x, y, z, yaw_deg) from the world's _gt.json: exact, they never move."""
+    g = world_gt(world)
+    return {n: g["poses"][n] for n in g.get("static", [])}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -253,7 +270,7 @@ def main():
     ap.add_argument("--timeout", type=float, default=180)
     a = ap.parse_args()
     cams = a.cams.split(",")
-    cap = Capture(cams, a.gt)
+    cap = Capture(cams, a.gt, ("plate", "bowl", "bin", "cup", *world_gt(a.world).get("poses", {})))
     if a.gt:
         cap.node.subscribe(Pose_V, f"/world/{a.world}/dynamic_pose/info", cap.on_poses)
     end = time.time() + a.timeout
