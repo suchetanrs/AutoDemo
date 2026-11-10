@@ -7,7 +7,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 
 | Folder | What | May import |
 |---|---|---|
-| `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`; sources + workspace in `ThirdParty/gazebo/`), rig/world generator + in-sim controller (`rig/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`) | anything |
+| `simulation/` | the rig in Gazebo Kura + MuJoCo behind the real rig's ROS 2 interface ([`simulation/README.md`](simulation/README.md)): `gz/` (one image Kura + ROS 2 Jazzy + ros_gz: `build_gz.sh`, `docker/`; sources + workspaces in `ThirdParty/gazebo/`, `ThirdParty/ros_gz/`), `launch_sim.sh`, rig/world generator + in-sim controller (`rig/`), `ros/` (ros_gz bridge config, the rig-interface node), gz-side GT capture (`bridge/`), sim backends (`backends.py`, a ROS 2 client) | anything |
 | `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `service/` (HTTP server + numpy client), `capture_io.py`, `docker/` (the pose image) | planning |
 | `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `assets/<m>/grasps/*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
@@ -19,7 +19,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 | `real_rig/` | real backends (DDS camera, FollowJointTrajectory executor), link check, `description/` (rig snapshot -> robot_description generator), `calibration/` | anything |
 
 perception/, planning/, execution/ and tasks/ never import simulation/ or real_rig/ (`python3 tools/tests/check_layers.py`).
-Generated (git-ignored): `simulation/models/`, `simulation/worlds/`, `ThirdParty/gazebo/ws/`, `ThirdParty/*/src/` (`ThirdParty/fetch.sh`), `output/`, `perception/.cache/`.
+Generated (git-ignored): `ThirdParty/gazebo/ws/`, `ThirdParty/ros_gz/ws/`, `ThirdParty/*/src/` (`ThirdParty/fetch.sh`), `output/`, `perception/.cache/`. Sim models + worlds are generated into a temp folder of the sim container at every launch (`SIM_KEEP_GENERATED=1` keeps a copy in `output/sim_generated/`).
 
 ## Why it's built from source
 
@@ -33,16 +33,17 @@ So `simulation/gz/build_gz.sh` builds the unreleased **Gazebo Kura** collection 
 
 | Path | What |
 |---|---|
-| `simulation/gz/docker/Dockerfile` | Ubuntu 24.04 image with build/run **dependencies only** |
+| `simulation/gz/docker/Dockerfile` | ONE image (ros:jazzy-ros-base = Ubuntu 24.04): stage `build` (compilers, -dev packages) and `runtime` (`gz-kura-mujoco:latest`), **dependencies only** |
 | `ThirdParty/gazebo/kura.repos`, `ThirdParty/gazebo/patches/` | Pinned Kura sources; our patches (applied once by `build_gz.sh`); see `ThirdParty/gazebo/MANIFEST` |
-| `simulation/gz/build_gz.sh` | Builds Gazebo into `ThirdParty/gazebo/ws/` on the host (mounted at `/opt/gz_ws`); incremental + ccache |
+| `simulation/gz/build_gz.sh` | Builds Gazebo into `ThirdParty/gazebo/ws/` (mounted at `/opt/gz_ws`) and, with `ros_gz`, ros_gz (`ThirdParty/ros_gz/`, patched for Kura) into `ThirdParty/ros_gz/ws/` (`/opt/ros_gz_ws`); incremental + ccache |
 | `system_tests/sim_test.py` | Generic PASS/FAIL driver used by `run.sh`: MP4, status relay, gz / MuJoCo log scan, `summary.{json,txt}` |
 | `run.sh` -> `tools/run.sh` | Launcher (every mode; `./run.sh` lists them; run from the repo root) |
 
 ```bash
 simulation/gz/build_gz.sh        # first time ~10 min; afterwards only changed files recompile
 simulation/gz/build_gz.sh --packages-select gz-physics   # extra args go to colcon
-simulation/gz/build_gz.sh image  # rebuild only the dependency image (rarely needed)
+simulation/gz/build_gz.sh ros_gz # ros_gz_bridge + ros_gz_interfaces against Kura (~3 min)
+simulation/gz/build_gz.sh image  # rebuild only the images (build + runtime stage; rarely needed)
 ./run.sh shell                   # poke around inside the container
 ```
 Python code is mounted, so editing it needs no rebuild.
@@ -58,31 +59,27 @@ wrist cameras, the lightbox, the arm stands and the scene camera. No objects yet
 | `real_rig/description/gen_rig_description.py` | robot_description + `/tf_static` + `measured.yaml` -> `planning/robot_description/` (`--check`, `--from-capture`, `--live`) |
 | `calibration/` | Scene-camera AprilTag extrinsic calibration (+ hand-eye mode) for the real rig: `CALIBRATION.md` |
 | `planning/piperx_kin.py` | URDF parser, FK, merged bodies, gravity compensation (numpy only) |
-| `simulation/rig/gen_piperx_rig.py` | Generates `simulation/models/piperx_rig/` and `simulation/worlds/piperx_rig.sdf` (git-ignored) from `planning/robot_description/`. CoACD pieces are cached in `models/.piperx_collision_cache/` (first run ~80 s) |
-| `simulation/rig/piperx_rig_system.py` | In-sim controller (1 kHz): joint-position servo, gripper, command topics, `/piperx/state` |
+| `simulation/rig/gen_piperx_rig.py` | Generates `models/piperx_rig/` and `worlds/piperx_rig.sdf` into `$SIM_GEN_DIR` (container temp folder) from `planning/robot_description/`. CoACD pieces are cached in `~/.cache/autodemo/sim_collision` (first run ~80 s) |
+| `simulation/rig/piperx_rig_system.py` | In-sim controller (1 kHz): joint-position servo, gripper, `/piperx/joint_trajectory`, `/piperx/state` |
 | `tools/tests/rig_test.py` | PASS/FAIL test + frame dump (used by `./run.sh rig`) |
-| `simulation/bridge/piperx_bridge.py` | UDP JSON <-> gz-transport bridge for the MoveIt container (task 3, see `planning/README.md`) |
+| `simulation/launch_sim.sh`, `simulation/ros/` | sim bring-up in the container; ros_gz bridge config + the rig's ROS 2 interface (`sim_rig.py`): see `simulation/README.md` |
 | `planning/` | MoveIt 2 Jazzy image, config (SRDF, limits, planners, profiles) and the `piperx_moveit` Python API |
 
 ```bash
 ./run.sh rig        # headless: generate, test, frames -> output/piperx_rig/{summary.txt,frames/}
                     # SIM_METRICS_DIR / SIM_FRAMES_DIR copy summary + gz log / frames
-./run.sh rig-gui    # GUI, idle at home; drive it over the topics below
+./run.sh rig-gui    # GUI, running, at home; drive it over the rig's ROS 2 actions (simulation/README.md)
 ```
 
 World frame = the rig URDF's `world`: on the lightbox floor, midway between the
 arm bases, x into the lightbox, y toward the left arm. Joint names are the URDF's
 (`left_joint1` .. `right_joint6`, `<arm>_gripper_joint1/2`).
 
-**Command interface** (gz transport, partition `piperx_rig` under `run.sh`):
-
-| Topic | Type | Meaning |
-|---|---|---|
-| `/piperx/<arm>/joint_cmd` | `gz.msgs.Double_V` | 6 joint targets [rad], clipped to the URDF limits; setpoint slews at <= `PIPERX_MAX_JOINT_VEL` (2.5 rad/s) |
-| `/piperx/<arm>/gripper_cmd` | `gz.msgs.Double` | jaw opening [m], 0 .. 0.1 (the rig's `<arm>_gripper`; each finger moves half) |
-| `/piperx/joint_traj` | `gz.msgs.StringMsg` (JSON) | `{"id", "arms": {<arm>: {"t": [..], "q": [[6], ..]}}}`: trajectory for one or both arms, interpolated in-loop at 1 kHz against sim time (task 3; a `joint_cmd` cancels it). Use this instead of streaming `joint_cmd` (streamed commands arrive late) |
-| `/piperx/state` | `gz.msgs.StringMsg` (JSON, 50 Hz sim) | per arm `q`, `qd`, `sp`, `target`, `grip`, `tcp`, `link6`, `base`; world pose of every camera sensor (`[x y z qw qx qy qz]`); `traj` `{id, done}` |
-| `/world/piperx_rig/model/piperx_rig/joint_state` | `gz.msgs.Model` | JointStatePublisher |
+**Interface**: the real rig's ROS 2 interface (FollowJointTrajectory / GripperCommand per arm, `/left|right/joint_states`,
+`/cam_hal/<cam>/...`), served by `simulation/ros/sim_rig.py`; table sim vs rig in [`simulation/README.md`](simulation/README.md).
+Under it (gz transport, partition = the world under `run.sh`): `/piperx/joint_trajectory` (gz.msgs.JointTrajectory, played
+in-loop at 1 kHz against sim time; setpoints slew at <= `PIPERX_MAX_JOINT_VEL` 2.5 rad/s), `/piperx/<arm>/trajectory_done`,
+`/piperx/joint_states` (JointStatePublisher, 50 Hz) and the gz-side-only `/piperx/state` (JSON ECM truth for scorers / tests).
 
 `<arm>` = `left` | `right`. Start: each arm where the real arm reads at rest after command mode
 drove it to `arms_ll.yaml`'s home (`pk.START`, `measured.yaml`: right `[-0.0221, 0.6776, -0.4293,
@@ -175,14 +172,13 @@ offset are assumed; the plate/bowl/tub positions are one day's layout.
 ## Motion planning: MoveIt 2 (`./run.sh moveit-test`)
 
 MoveIt 2 (ROS 2 Jazzy) in its own image plans for both arms (collision-aware, arm-arm
-included) and executes in this sim through `simulation/bridge/piperx_bridge.py` (UDP JSON <->
-gz transport). Python API, config, profiles (sim / real), the IK benchmark and the test: [`planning/README.md`](planning/README.md).
+included) and executes in this sim through the rig's ROS 2 actions (`simulation/backends.py`, CycloneDDS). Python API, config, profiles (sim / real), the IK benchmark and the test: [`planning/README.md`](planning/README.md).
 Arm motion is MoveIt only (`python3 tools/tests/check_moveit_only.py`); the gripper is a direct command.
 
 ```bash
 ./run.sh moveit-build   # once
 ./run.sh moveit-test    # PASS/FAIL, output/moveit_test/summary.txt
-./run.sh moveit-sim     # sim + bridge; then ./run.sh moveit-shell for the API
+./run.sh moveit-sim     # sim; then ./run.sh moveit-shell for the API / ros2 CLI
 ```
 
 ## Table-clean scene (objects)
@@ -193,7 +189,7 @@ The rig plus the real objects (plate, bowl, tub; task S adds a red cup). Sim obj
 |---|---|
 | `assets/specs.yaml` -> `assets/gen_assets.py` -> `assets/<obj>/` | `specs.yaml` = every object's dimensions, mass, colour (+ `real_layout`, `dish_layout`); `gen_assets.py` (needs trimesh: run it in the gz image, `python3 assets/gen_assets.py`) writes procedural meshes (tracked: the "known object models"): visual OBJ, one OBJ per convex collision piece, `model.json` (size, mass, COM, inertia, colour); `tools/tests/check_assets.py` regenerates and compares (quick tier) |
 | `assets/{vial,rack,dish,tray}/` | The vial scene's REAL objects (dimensions in `specs.yaml`) (same files on the rig and in sim): LabXprt 50 mL conical tube (119.5 mm with the cap, body 29.15 mm, cap 34.79 x 17 mm, 12.5 g, empty), the rack from its exact STL (`rack/centrifuge_vial_rack_v6.stl`, mm; collision = convex pieces of the measured hole profile, so tubes sit IN the conical seats), beige trays (`dish`) 150 x 150 x 25 mm 5 mm over the black tray floor, black tray 350 x 450 mm with 25 mm walls; checked by `tools/tests/check_vial_assets.py` (quick tier, static) |
-| `simulation/rig/gen_piperx_rig.py --scene table_clean` | `simulation/worlds/piperx_table_clean.sdf` + `simulation/models/table_*` (generated, git-ignored); poses in `TABLE_CLEAN_POSES` (measured on the rig); `--layout cup_only` / `cup_on_plate` (task S) adds the red cup |
+| `simulation/rig/gen_piperx_rig.py --scene table_clean` | `worlds/piperx_table_clean.sdf` + `models/table_*` (generated into `$SIM_GEN_DIR`); poses in `TABLE_CLEAN_POSES` (measured on the rig); `--layout cup_only` / `cup_on_plate` (task S) adds the red cup |
 
 - Objects (task M: measured on the real rig, `real_rig/description/measured.yaml`): plate 21 x 21 x 2.1 cm,
   70 g; bowl 22.2 cm across the lip, 7.3 cm deep, wall 18 deg, 130 g; tub 57 x 40 cm at the lip,
@@ -241,8 +237,8 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 ```
 
 ```
- gz image (per episode)                 MoveIt image (per episode)           pose image (whole run)
- gz sim + piperx_bridge.py   <--UDP-->  execution/table_clean_loop.py  --HTTP-->  perception server POST /perceive
+ sim image (per episode)                MoveIt image (per episode)           pose image (whole run)
+ gz sim + ros_gz + sim_rig  <--ROS 2--> execution/table_clean_loop.py  --HTTP-->  perception server POST /perceive
    capture -> <ep>/cap<k>/              MoveItPy (planning scene from           masks, 6D poses, in_bin
    table_clean_score.py (GT, scorer)      perception; candidates: pick_planner) -> <ep>/cap<k>/perception.json
    system_tests/sim_test.py (MP4, verdict)
@@ -250,7 +246,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 
 | Step | How |
 |---|---|
-| Capture | bridge `{"cmd": "capture"}`: every rig camera (capture_frames.py layout, no `gt/`) |
+| Capture | `simulation/backends.SimCamera`: every rig camera over ROS 2 (raw image + camera_info, first common sim stamp; camera poses = URDF FK at the joint states), capture_format.py layout, no `gt/` |
 | Perceive | `/perceive`: masks, `estimator.estimate_capture`, `relations.table_results` (`in_bin` = posed mesh centre inside the bin volume, on_top_of) |
 | Choose | first of `LOOP_ORDER` (default `cup,bowl,plate`: the task list "pink bowl", "beige plate", plus task S's cup) detected outside the bin, < 3 attempts, nothing standing on it |
 | Scene | MoveIt planning scene: table slab at the RANSAC plane, tub and objects as their model meshes (convex pieces) at the estimated poses |
@@ -290,7 +286,7 @@ only, no sim state in the pipeline; sim-agnostic (CameraSource / RobotExecutor).
 | Status (V2, 2026-11-06) | 1 tube 3/3, 2 tubes 2/2 (incl. seed 22); 3 tubes not passed: the far dish (0.616, -0.236) has no lying right-arm place with a <= 10 mm release (a 15 mm release reaches it in IK, not finished). The real backend still commands the right arm only |
 
 ```bash
-./run.sh vials-sim vials2          # dev: world + bridge + perception, then ./run.sh skill call ... (AUTODEMO_SCENE=vials)
+./run.sh vials-sim vials2          # dev: world + perception, then ./run.sh skill call ... (AUTODEMO_SCENE=vials)
 ./run.sh vials-task --out /demo/output/vials_dev/t1      # one tube, no planner
 VIALS_EPISODES="v1|vials1||;v3|vials3|7|" ./run.sh test-vials   # scored planner episodes -> output/test_vials/
 ```

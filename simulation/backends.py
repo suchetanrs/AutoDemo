@@ -35,7 +35,7 @@ class RigClient:
         from rclpy.action import ActionClient
         from rclpy.callback_groups import ReentrantCallbackGroup
         from rclpy.executors import MultiThreadedExecutor
-        from rclpy.qos import qos_profile_sensor_data
+        from rclpy.qos import QoSProfile, ReliabilityPolicy
         from rclpy.signals import SignalHandlerOptions
         from sensor_msgs.msg import JointState
         from std_msgs.msg import String
@@ -46,9 +46,11 @@ class RigClient:
         self.cv = threading.Condition()
         self.arms, self.state, self.n = {}, None, 0
         self.listeners = []
+        # depth 1: after the GIL was held (MoveIt planning) only the newest state is delivered, never a backlog
+        latest = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         for a in ARMS:
             self.node.create_subscription(JointState, f"/{a}/joint_states", lambda m, a=a: self._on_js(a, m),
-                                          qos_profile_sensor_data, callback_group=self.cbg)
+                                          latest, callback_group=self.cbg)
         self.traj = {a: ActionClient(self.node, FollowJointTrajectory, f"/{a}/arm_controller/follow_joint_trajectory",
                                      callback_group=self.cbg) for a in ARMS}
         self.grip = {a: ActionClient(self.node, GripperCommand, f"/{a}/arm_controller/gripper_cmd", callback_group=self.cbg)

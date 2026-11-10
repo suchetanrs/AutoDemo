@@ -9,10 +9,6 @@ ThirdParty/ros_gz/ws/
 # Pinned third-party clones (+ our patches) fetched by ThirdParty/fetch.sh
 /ThirdParty/*/src/
 
-# Generated sim models and worlds (simulation/rig/gen_piperx_rig.py)
-simulation/models/
-simulation/worlds/
-
 # Run outputs: videos, logs, frames, experiment results
 output/
 *.mp4

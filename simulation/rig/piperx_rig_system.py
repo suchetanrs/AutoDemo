@@ -73,7 +73,7 @@ class Arm:
         self.target = np.clip(np.array(pk.START[name]), self.lo, self.hi)
         self.sp = self.target.copy()
         self.grip_target = HOME_GRIP
-        self.grip_goal, self.grip_speed = HOME_GRIP, 0.0      # gripper_move: grip_target slews to grip_goal
+        self.grip_goal, self.grip_speed = HOME_GRIP, 0.0      # <arm>_gripper command: grip_target slews to grip_goal
         self.grip_fmax = FINGER_FMAX
         self.tau_g = np.zeros(8)
         for j, q0 in zip(self.joints + self.fingers, list(self.sp) + [HOME_GRIP / 2, -HOME_GRIP / 2]):
