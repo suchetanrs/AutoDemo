@@ -6,10 +6,11 @@ Object + gripper only: no scene, no reachability (MoveIt filters later). Nothing
 |---|---|---|
 | `gripper.py` | `ParallelGripper`: PiperX base + fingers from the rig URDF, in the TCP frame, at any jaw width; finger pad | numpy |
 | `geometry.py` | jaw width at contact, object shift along the jaw, contact centre vs the pad, open/closed collisions + penetration | trimesh, python-fcl |
+| `antipodal.py` | antipodal grasps (trimesh rays + friction cone + python-fcl on the real gripper meshes) for any model dir -> grasps .npz | trimesh, python-fcl, rtree (CPU) |
 | `graspgenx_gripper.py` | headless equivalent of GraspGen-X's gripper wizard: writes `<assets>/x_grippers/piperx/` | trimesh |
 | `graspgenx_generate.py` | GraspGen-X grasps for any model dir / objects.yaml key + gripper dir -> grasps .npz | GraspGen-X venv (GPU) |
 | `grasp_metrics.py` | generic quality metrics of any grasps .npz on its mesh -> JSON (+ per-grasp features .npz) | trimesh, python-fcl |
-| `render_grasps.py` | MP4: the mesh alone, turning, gripper at the top-N grasps coloured by score; several .npz = side-by-side panels | pyrender (EGL) |
+| `render_grasps.py` | MP4: the mesh alone, turning, gripper at the top-N grasps coloured by score; several .npz = side-by-side panels; `--features/--where` = only grasps matching a metrics expression | pyrender (EGL) |
 | `graspgenx_piperx_config.json` | the GraspGen-X `config.json` written for the PiperX (record; regenerate with `graspgenx_gripper.py`) | - |
 
 ## Grasps .npz format (e.g. `perception/object_models/vial/grasps_graspgenx.npz`)
@@ -20,6 +21,17 @@ Sorted by score, best first.
 - `score` (N,) float32: the method's score 0..1 (GraspGen-X: discriminator confidence).
 - `width` (N,) float32: jaw gap at contact [m] from `geometry.py` (NaN = nothing between the jaws).
 - `meta`: JSON string (method, gripper, mesh, commits, parameters).
+- `contacts` (N,2,3) float32, optional (antipodal.py): the two sampled contact points, object frame.
+
+## Antipodal sampler (CPU, laptop or box; pip deps in `requirements.txt`)
+```bash
+python3 -m planning.grasps.antipodal --model_dir perception/object_models/vial --out perception/object_models/vial/grasps_antipodal.npz
+```
+250 surface samples -> ray to the opposite surface (<= stroke) -> friction cone (mu 0.4) -> contact midpoint on the pad
+centre, 24 approach directions around the jaw axis (random phase) -> python-fcl: no link (fingers, housing) in the object
+with the jaws open (at the grasp and backed off 1..6 cm along the approach) or closed on the pair (+1 mm) -> score
+0.5 antipodality + 0.3 pad centring + 0.2 width margin. Vial: 2648 grasps in ~35 s on one laptop core. Laptop venv used:
+`~/clutterbot/AutoDemo_archive/autodemo/grasp_venv` (python3 -m venv + `pip install -r planning/grasps/requirements.txt`).
 
 ## GraspGen-X on tokyo04 (installs: suchetan_claude_management/autodemo/README.md "EC2")
 ```bash

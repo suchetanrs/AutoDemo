@@ -3,6 +3,8 @@
 
   PYOPENGL_PLATFORM=egl python3 -m planning.grasps.render_grasps --model_dir perception/object_models/vial \
       --grasps A.npz [B.npz ...] [--labels A,B] [--top 12] [--seconds 12] --out vial_grasps.mp4
+  only grasps matching a grasp_metrics.py feature expression (features .npz per grasps file, same order):
+      ... --features FA.npz FB.npz --where "(region=='cap') & (elev_deg<=75)"
 
 The jaws of each drawn gripper are at that grasp's width (NaN width -> open). Fingers are drawn opaque in the score
 colour, the base housing translucent. Object colours from model.json ("visuals" parts or "colour_rgb").
@@ -62,6 +64,8 @@ def main():
     ap.add_argument("--elev", type=float, default=20.0, help="camera elevation [deg]")
     ap.add_argument("--dist", type=float, default=0.0, help="camera distance [m] (0 = fit)")
     ap.add_argument("--cmap", default="plasma")
+    ap.add_argument("--features", nargs="*", default=[], help="grasp_metrics.py --features .npz per --grasps file")
+    ap.add_argument("--where", default="", help="numpy expression over the feature names: draw only matching grasps")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
@@ -76,19 +80,26 @@ def main():
     cmap = matplotlib.colormaps[a.cmap]
     centre = np.mean([m.bounds.mean(0) for m, _ in objs], axis=0)
     panels = []
-    for path, lab in zip(a.grasps, labels):
+    for n, (path, lab) in enumerate(zip(a.grasps, labels)):
         d = np.load(path)
         T, S = d["T_obj_tcp"].astype(float), d["score"].astype(float)
+        sel = np.ones(len(S), bool)
+        if a.where:
+            sel = np.asarray(eval(a.where, {"__builtins__": {}}, dict(np.load(a.features[n]), np=np)), bool)
         Wd = d["width"].astype(float) if "width" in d else np.full(len(S), g.max_width)
         dp, da = (float(v) for v in a.distinct.split(","))
         o = []
         for i in np.argsort(-S):
+            if not sel[i]:
+                continue
             if len(o) >= a.top:
                 break
             if any(np.linalg.norm(T[i][:3, 3] - T[k][:3, 3]) <= dp and T[i][:3, 2] @ T[k][:3, 2] >= math.cos(math.radians(da))
                    for k in o):
                 continue
             o.append(i)
+        if not o:
+            raise SystemExit(f"{path}: no grasp matches --where")
         o = np.array(o)
         lo, hi = float(S[o].min()), float(S[o].max())
         if a.score_range:
@@ -111,8 +122,8 @@ def main():
                 mat = pyrender.MetallicRoughnessMaterial(baseColorFactor=col + [1.0 if fing else 0.25], metallicFactor=0.0,
                                                          roughnessFactor=0.7, alphaMode="OPAQUE" if fing else "BLEND")
                 scene.add(pyrender.Mesh.from_trimesh(trimesh.Trimesh(Vt, F, process=False), material=mat, smooth=False))
-        n_all = len(S)
-        sub = (f"best {len(o)} of {n_all} grasps" + (f" (>= {dp * 1000:g} mm / {da:g} deg apart)" if dp > 0 else "") +
+        sub = (f"best {len(o)} of {int(sel.sum())} grasps" + (" matching" if a.where else "") +
+               (f" (>= {dp * 1000:g} mm / {da:g} deg apart)" if dp > 0 else "") +
                f"\nscore {S[o].min():.3f}..{S[o].max():.3f}; PiperX jaws at each grasp's width")
         panels.append(dict(scene=scene, legend=legend(W, H, cmap, lo, hi, lab, sub), reach=reach))
     dist = a.dist or 1.15 * max(p["reach"] for p in panels) / math.tan(math.radians(22.5))
