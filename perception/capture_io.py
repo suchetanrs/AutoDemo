@@ -102,3 +102,22 @@ def segment_capture(seg, capture, out_dir, prompts=None, cams=None, instances=No
                 dets = {k: v for k, v in dets.items() if k.rsplit("_", 1)[0] != obj} | z
         res[cam] = save_result(out_dir, cam, rgb, dets, dict(seg.timings), seg.name)
     return res
+
+
+def segment_objects(seg, capture, out_dir, objects, specs, cams=None, zoom=False):
+    """segment_capture with everything taken from objects.yaml specs (perception/pose/estimator.load_specs): prompts,
+    instances, SigLIP descriptions, and (zoom=True, real scene camera) the optional zoom crops."""
+    prompts = {o: list(specs[o]["prompt"]) for o in objects}
+    inst = {o: int(specs[o]["instances"]) for o in objects if int(specs[o].get("instances", 1)) > 1}
+    zm = [(o, specs[o]["zoom"]["around"], {k: v for k, v in specs[o]["zoom"].items() if k != "around"})
+          for o in objects if zoom and specs[o].get("zoom") and specs[o]["zoom"]["around"] in objects]
+    old = getattr(seg, "descriptions", None)
+    if old is not None:
+        seg.descriptions = {**old, **{o: specs[o]["description"] for o in objects if specs[o].get("description")}}
+    try:
+        # zoom_instances needs an instance count for the zoomed object
+        return segment_capture(seg, capture, out_dir, prompts, cams, instances=inst or None,
+                               zoom=[(o, a, kw) for o, a, kw in zm if o in inst])
+    finally:
+        if old is not None:
+            seg.descriptions = old

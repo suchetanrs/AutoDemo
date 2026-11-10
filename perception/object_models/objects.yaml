@@ -1,0 +1,59 @@
+# Objects known to the generic pose estimator (perception/pose/estimator.py). A NEW ASSET = its model dir
+# (perception/object_models/<model>/: model.json + visual mesh, frame = bottom centre, z up, metres) + ONE entry here.
+# The estimator code has no object names; everything object-specific is in this file or in model.json.
+#   model      model dir (default: the key)
+#   prompt     Grounding DINO phrases (segmenter); description: SigLIP verifier text (default: the first phrase)
+#   instances  max number of copies in a scene (masks <key>_1..N; default 1 -> mask <key>)
+#   symmetry   none | z_continuous | {z_discrete: N}  (about the mesh z axis; the estimate is canonicalised:
+#              continuous -> mesh x as close to world x as possible, discrete -> yaw folded into (-180/N, 180/N])
+#   up_axis    mesh axis that is "up" when the object stands normally (tilt_deg / lying); default z
+#   zoom       optional re-segmentation in an upscaled crop around another object's detection (real scene camera):
+#              {around: <key>, pad: [l, t, r, b], scale: s}  (perception/capture_io.zoom_instances)
+#   role       optional task hint for the scene adapters (perception/pose/relations.py): container (drop point at the
+#              rim, "in_bin"), holder (model.json holes = slots), receptacle (model.json inner_floor), support; none = item
+# Colours for render-and-compare come from model.json (colour_rgb, or per-part `visuals`).
+objects:
+  plate:
+    prompt: ["beige plate"]
+    description: a beige compartment plate
+    symmetry: none
+  bowl:
+    prompt: ["pink bowl"]
+    description: a pink bowl
+    symmetry: z_continuous
+  cup:
+    prompt: ["red plastic cup"]
+    description: a red plastic cup
+    symmetry: z_continuous
+  bin:
+    prompt: ["dark blue plastic tub"]
+    description: a navy blue plastic bin
+    symmetry: {z_discrete: 2}
+    role: container
+  vial:
+    prompt: ["plastic centrifuge tube with blue cap"]
+    description: a clear plastic centrifuge tube with a blue screw cap
+    instances: 3
+    symmetry: z_continuous
+    zoom: {around: rack, pad: [0.5, 1.0, 0.5, 0.2], scale: 4.0}
+  rack:
+    prompt: ["yellow foam rack"]
+    description: a yellow foam tube rack
+    symmetry: {z_discrete: 4}
+    role: holder
+  dish:
+    prompt: ["square paper dish"]
+    description: a square beige paper dish
+    instances: 3
+    symmetry: {z_discrete: 4}
+    zoom: {around: tray, pad: [0.05, 0.05, 0.05, 0.05], scale: 2.0}
+    role: receptacle
+  tray:
+    prompt: ["black tray"]
+    description: a black plastic serving tray
+    symmetry: {z_discrete: 2}
+    role: support
+# Which objects one perception call looks for (the service's /perceive = table, /perceive_vials = vials).
+scenes:
+  table: [plate, bowl, bin, cup]
+  vials: [vial, rack, dish, tray]

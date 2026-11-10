@@ -17,6 +17,13 @@ POST /perceive              (task 7; needs the grasp image, autodemo-perception-
 POST /perceive_vials        (task D; grasp image) {"capture_dir", "out_dir", "zoom"?} -> segments with the vial prompts (cap / dish
                             instances) into <out>/masks, estimates tubes, rack slots, dishes, tray (perception/pose/vial_pose.py),
                             writes <out>/perception.json, returns {"results", "detections", "timings"}
+POST /estimate              (batch GP; pose image) one view, one object: {"rgb_png_b64", "depth_npy_b64" (HxW float32 m,
+                            registered to rgb), "K", "mask_png_b64", "mesh" (model dir or objects.yaml key), "T_world_cam"?,
+                            "backend"?} -> perception/pose/estimator.estimate_pose result (T_obj, score, hypotheses, ...)
+Pose backend of /perceive and /perceive_vials: "backend" in the request, else $AUTODEMO_POSE_BACKEND, else "legacy" (the
+hand fits above). Any other value (foundationpose | cpu) = the generic path: segment with perception/object_models/
+objects.yaml prompts -> perception/pose/estimator.estimate_capture (every instance, any mesh) -> perception/pose/relations
+(table_results / vials_results: the SAME result dicts) + overlays of the posed meshes (<out>/pose_overlay_<cam>.png).
 """
 import argparse
 import base64
@@ -35,6 +42,7 @@ from perception.segmentation.segmenter import make_segmenter
 
 LOCK = threading.Lock()
 SEG = None
+BACKEND = os.environ.get("AUTODEMO_POSE_BACKEND", "legacy")
 
 
 def decode_rgb(req):
@@ -43,7 +51,61 @@ def decode_rgb(req):
     return np.array(Image.open(io.BytesIO(base64.b64decode(req["rgb_png_b64"]))).convert("RGB"))
 
 
+def dets_of(seg):
+    return {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()} for cam, r in seg.items()}
+
+
+def perceive_generic(req, scene, backend):
+    """segment (objects.yaml) -> estimate_capture -> relations adapter; same dicts as the legacy endpoints."""
+    from perception.capture_io import segment_objects
+    from perception.pose import estimator, relations
+    from perception.pose.overlay import render_capture
+    t0 = time.time()
+    cap, out = req["capture_dir"], req["out_dir"]
+    specs, scenes = estimator.load_specs()
+    objs = scenes[scene]
+    masks = os.path.join(out, "masks")
+    seg = segment_objects(SEG, cap, masks, objs, specs, req.get("cams"), zoom=bool(req.get("zoom")))
+    t1 = time.time()
+    est = estimator.estimate_capture(cap, masks, objs, specs, backend_name=backend)
+    fl = est["_meta"].get("floor")
+    if scene == "vials":
+        res, rel = relations.vials_results(est, specs, objs, fl), None
+    else:
+        res, rel = relations.table_results(est, specs, objs, fl)
+        res["_meta"] = est["_meta"]
+    t2 = time.time()
+    if req.get("render", True):
+        render_capture(cap, est, out, specs)
+    js = dict(results=res, detections=dets_of(seg), model=SEG.name, backend=backend, estimate=est,
+              timings=dict(segment_s=round(t1 - t0, 3), estimate_s=round(t2 - t1, 3), render_s=round(time.time() - t2, 3),
+                           per_object=est["_meta"]["per_object"]))
+    if rel is not None:
+        js["relations"] = rel
+    with open(os.path.join(out, "perception.json"), "w") as fh:
+        json.dump(js, fh, indent=1, default=float)
+    return js
+
+
+def estimate_one(req):
+    from perception.pose import estimator
+    specs, _ = estimator.load_specs()
+    sp = specs.get(req["mesh"], {})
+    rgb = decode_rgb(req)
+    depth = np.load(io.BytesIO(base64.b64decode(req["depth_npy_b64"])), allow_pickle=False).astype(np.float64)
+    mask = np.array(Image.open(io.BytesIO(base64.b64decode(req["mask_png_b64"]))).convert("L")) > 127
+    r = estimator.estimate_pose(rgb, depth, np.array(req["K"], float), mask, sp.get("model", req["mesh"]),
+                                T_world_cam=req.get("T_world_cam"), sym=req.get("symmetry", sp.get("symmetry")),
+                                backend_name=req.get("backend") or (BACKEND if BACKEND != "legacy" else "foundationpose"))
+    if r.get("ok"):
+        r["T_obj"] = np.asarray(r["T_obj"]).round(6).tolist()
+    return r
+
+
 def perceive(req):
+    backend = req.get("backend") or BACKEND
+    if backend != "legacy":
+        return perceive_generic(req, "table", backend)
     from perception.pose.grasp_pose import PICKABLE, estimate_all, in_bin, relations   # Open3D: grasp image only
     t0 = time.time()
     cap, out = req["capture_dir"], req["out_dir"]
@@ -72,6 +134,9 @@ def perceive(req):
 
 
 def perceive_vials(req):
+    backend = req.get("backend") or BACKEND
+    if backend != "legacy":
+        return perceive_generic(req, "vials", backend)
     from perception.pose import vial_pose
     t0 = time.time()
     cap, out = req["capture_dir"], req["out_dir"]
@@ -91,7 +156,7 @@ def perceive_vials(req):
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, obj):
-        body = json.dumps(obj).encode()
+        body = json.dumps(obj, default=float).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -100,7 +165,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            return self.reply(200, {"ok": True, "model": SEG.name, "device": SEG.device})
+            return self.reply(200, {"ok": True, "model": SEG.name, "device": SEG.device, "pose_backend": BACKEND})
         self.reply(404, {"error": "not found"})
 
     def do_POST(self):
@@ -120,6 +185,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, perceive(req))
                 if self.path == "/perceive_vials":
                     return self.reply(200, perceive_vials(req))
+                if self.path == "/estimate":
+                    return self.reply(200, estimate_one(req))
             self.reply(404, {"error": "not found"})
         except Exception as e:  # noqa: BLE001 - report to the client
             self.reply(500, {"error": f"{type(e).__name__}: {e}"})

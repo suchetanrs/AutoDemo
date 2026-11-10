@@ -111,3 +111,28 @@ poses that `capture_frames.py --gt` stores in `<capture>/gt/object_poses.json` (
 grasp = task 4's grasp with the same label from the GT pose (bowl: front grasp from the GT centre);
 PASS = grasp within 2.5 cm / 15 deg, drop point within 3 cm, every object. `gen_piperx_rig.py --yaw-offset
 plate=DEG` sets the large yaw change.
+
+# Generic 6D pose (batch GP): `pose/estimator.py`
+One estimator for any object with a mesh: (rgb, depth, K, mask, mesh) -> pose of the mesh frame (bottom centre, z up: the
+same T_obj execution already uses). **A new asset = its model dir + one entry in `object_models/objects.yaml`** (mesh dir,
+prompt, instances, symmetry, up_axis, optional zoom / role); `estimator.py` holds no object names
+(`python3 tools/tests/check_generic_pose.py`, quick tier static step).
+
+- Learned part: NVlabs FoundationPose (model-based registration, commit a1b694b; weights refiner 2023-10-28-18-33-37 /
+  scorer 2024-01-11-20-02-45, `perception/.cache/foundationpose/`, git-ignored) in the image `autodemo-perception-pose`
+  (`./run.sh pose-build`, `docker/Dockerfile.pose`: torch 2.7.1 cu128 devel + nvdiffrast 0.4.0 + pytorch3d 0.7.9 CPU + warp
+  1.8.1, built for sm_86/sm_89). Runs on tokyo04 (L4) / an Ada GPU, NOT on the laptop (Blackwell unsupported upstream).
+  Render-and-compare colours come from model.json (`colour_rgb`, or per-part `visuals`).
+- Per capture (`estimate_capture`): every instance mask in every camera, largest first -> FoundationPose (depth outside the
+  dilated mask zeroed) -> best 3 hypotheses -> 6-DoF point-to-plane ICP on the object's cloud fused over all cameras (only
+  masks the pose explains) -> depth-consistency score (posed mesh rendered into every camera vs observed depth) ->
+  one physical instance per position cluster; masks already explained are skipped, a merged mask is re-registered on its
+  unexplained rest -> symmetry canonicalisation (`canonicalize`: z_continuous -> mesh x toward world x, z_discrete N ->
+  yaw in (-180/N, 180/N]). Backend `cpu` = same pipeline with geometric hypotheses (no GPU; slow, ~10 s/object).
+- Service: `AUTODEMO_POSE_BACKEND=foundationpose` (or `"backend"` in the request) switches `/perceive` and
+  `/perceive_vials` to segment (objects.yaml prompts) -> estimate -> `pose/relations.py` (in_bin, on_top_of, tilt / lying,
+  rack slots from model.json holes, dish occupancy from inner_floor, positional names) = the SAME result dicts as the legacy
+  hand fits (`grasp_pose.py`, `vial_pose.py`, default `legacy`, kept for one cycle). `/estimate` = one view, one object.
+  `run.sh` starts the service in the pose image when AUTODEMO_POSE_BACKEND is set. Overlays: `<out>/overlay_<cam>.png`.
+- Test: `./run.sh pose-test` (tools/tests/pose_gt_test.py) on `tools/fixtures/sim/{grasp,pose}_cap*` vs sim GT, legacy and
+  generic side by side; `./run.sh pose-capture OUT vials vials_lying 7` makes more captures (gt/ incl. static models).
