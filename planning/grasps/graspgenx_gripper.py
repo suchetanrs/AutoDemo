@@ -14,7 +14,7 @@ Reproduces what GraspGen-X's browser wizard (scripts/gripper_config_wizard.py @ 
          (cpp_runtime/tools/export_yam_gripper_asset.py does the same for its YAM gripper).
 Extra key "autodemo" (ignored by GraspGen-X): T_canonical_tcp, to convert its grasp poses to our TCP.
 
-  python3 -m planning.grasps.graspgenx_gripper --out ~/g1/assets/x_grippers/piperx       (needs trimesh)
+  python3 -m planning.grasps.graspgenx_gripper --out ~/graspgenx_out/x_grippers/piperx       (needs trimesh)
 """
 import argparse
 import copy

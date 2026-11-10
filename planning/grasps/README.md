@@ -39,14 +39,16 @@ gap at contact if larger: a flat pad on a curved wall touches first) -> score
 0.5 antipodality + 0.3 pad centring + 0.2 width margin. Vial: 2648 grasps in ~35 s on one laptop core. Laptop venv used:
 `~/clutterbot/AutoDemo_archive/autodemo/grasp_venv` (python3 -m venv + `pip install -r planning/grasps/requirements.txt`).
 
-## GraspGen-X on tokyo04 (installs: suchetan_claude_management/autodemo/README.md "EC2")
+## GraspGen-X on tokyo04 (pins + venv recipe: `ThirdParty/graspgenx/MANIFEST`)
 ```bash
-cd ~/autodemo; P=~/g1/GraspGenX/.venv/bin/python        # GraspGen-X 44eb1d7, checkpoints 7c83404 (release: gen epoch_736, dis epoch_1056)
-$P -m planning.grasps.graspgenx_gripper --out ~/g1/assets/x_grippers/piperx
-$P -m planning.grasps.graspgenx_generate --object vial --gripper_dir ~/g1/assets/x_grippers/piperx --out ~/g1/out/grasps_graspgenx.npz
-$P -m planning.grasps.grasp_metrics --grasps ~/g1/out/grasps_graspgenx.npz --model_dir perception/object_models/vial \
+cd ~/autodemo; ThirdParty/fetch.sh graspgenx            # GraspGen-X 44eb1d7 + checkpoints 7c83404 (release: gen epoch_736, dis epoch_1056) -> ThirdParty/graspgenx/src
+# once: the venv ThirdParty/graspgenx/src/.venv (uv venv + uv pip, NOT uv sync; commands in ThirdParty/graspgenx/MANIFEST)
+P=ThirdParty/graspgenx/src/.venv/bin/python; O=~/graspgenx_out
+$P -m planning.grasps.graspgenx_gripper --out $O/x_grippers/piperx
+$P -m planning.grasps.graspgenx_generate --object vial --gripper_dir $O/x_grippers/piperx --out $O/grasps_graspgenx.npz
+$P -m planning.grasps.grasp_metrics --grasps $O/grasps_graspgenx.npz --model_dir perception/object_models/vial \
    --regions cone:0:0.0163,body:0.0163:0.1025,cap:0.1025:0.1195 --use_case "left_cap=(region=='cap') & (elev_deg<=75)" --out m.json
-PYOPENGL_PLATFORM=egl $P -m planning.grasps.render_grasps --model_dir perception/object_models/vial --grasps ~/g1/out/grasps_graspgenx.npz --out v.mp4
+PYOPENGL_PLATFORM=egl $P -m planning.grasps.render_grasps --model_dir perception/object_models/vial --grasps $O/grasps_graspgenx.npz --out v.mp4
 ```
 (The repo is a one-way mutagen replica on the box: write outputs outside ~/autodemo and rsync them back.)
 

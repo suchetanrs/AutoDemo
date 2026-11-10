@@ -13,8 +13,9 @@ Output .npz (sorted by score, best first):
                      between the jaws
   meta               JSON string: method, gripper, mesh, commits, parameters
 
-  cd ~/autodemo && ~/g1/GraspGenX/.venv/bin/python -m planning.grasps.graspgenx_generate --object vial \
-      --gripper_dir ~/g1/assets/x_grippers/piperx --out perception/object_models/vial/grasps_graspgenx.npz
+  cd ~/autodemo && ThirdParty/graspgenx/src/.venv/bin/python -m planning.grasps.graspgenx_generate --object vial \
+      --gripper_dir ~/graspgenx_out/x_grippers/piperx --out ~/graspgenx_out/grasps_graspgenx.npz
+  (GraspGen-X checkout + venv: ThirdParty/graspgenx/MANIFEST, `ThirdParty/fetch.sh graspgenx`)
 """
 import argparse
 import json
@@ -52,7 +53,8 @@ def main():
     src.add_argument("--object", help="key in perception/object_models/objects.yaml")
     ap.add_argument("--gripper_dir", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--graspgenx", default=os.path.expanduser("~/g1/GraspGenX"), help="GraspGen-X checkout")
+    ap.add_argument("--graspgenx", default=os.path.join(REPO, "ThirdParty", "graspgenx", "src"),
+                    help="GraspGen-X checkout (ThirdParty/fetch.sh graspgenx)")
     ap.add_argument("--passes", type=int, default=5)
     ap.add_argument("--num_grasps", type=int, default=400, help="diffusion candidates per pass")
     ap.add_argument("--num_points", type=int, default=3500, help="mesh surface samples (the demo's default)")
