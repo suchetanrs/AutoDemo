@@ -150,7 +150,7 @@ planning_node() {   # planning_node NAME LOG: the planning node (planning/server
   for a in "${MOVEIT_ARGS[@]}"; do [[ "$a" == --rm ]] || args+=("$a"); done
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker run -d --name "$name" "${args[@]}" $MOVEIT_IMAGE bash -c "$ROS_SRC; exec python3 -m planning.server.node" >/dev/null
-  if docker exec "$name" bash -c "$ROS_SRC; timeout 180 python3 -c 'from planning.client import PlannerClient; PlannerClient(wait=170)'" >/dev/null 2>&1; then
+  if docker exec "$name" bash -c "$ROS_SRC; timeout 180 python3 -c 'from planning.client import PlannerClient; PlannerClient(wait=170)'" >> "${log%.log}_check.log" 2>&1; then
     return 0
   fi
   docker logs "$name" > "$log" 2>&1; tail -20 "$log"
@@ -388,7 +388,11 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
   }
   vial_driver() {   # vial task: a fresh planning node + execution/vial_task.py (MoveIt image); ROS 2 only, like on the rig
     local out=$1
-    planning_node $PLAN $out/planning.log || { echo "planning node did not start"; return 1; }
+    # a new sim starts its clock at 0: the perception node's tf buffer from the last episode would be in the future
+    if [[ -n "${VIAL_EPISODE_DONE:-}" ]]; then start_perception || { echo "perception node did not restart"; docker rm -f tc_sim_$TAG >/dev/null 2>&1; return 1; }; fi
+    VIAL_EPISODE_DONE=1
+    planning_node $PLAN $out/planning.log || planning_node $PLAN $out/planning.log \
+      || { echo "planning node did not start"; docker rm -f tc_sim_$TAG >/dev/null 2>&1; return 1; }
     timeout "${VIALS_TIMEOUT:-1800}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c \
       "$ROS_SRC; python3 -m execution.vial_task --out /demo/$out/vials" > $out/vials.log 2>&1 || true
     docker logs $PLAN > $out/planning.log 2>&1 || true
