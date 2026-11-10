@@ -29,7 +29,6 @@ RIG_SSH = os.environ.get("R1_RIG_SSH", "clutterbot@100.103.65.90")
 SSH_OPTS = os.environ.get("R1_SSH_OPTS", "").split()                 # e.g. -i / UserKnownHostsFile inside a container
 RIG_SCRATCH = "/home/clutterbot/suchetan_ws/AutoDemo/r1_capture"     # the only rig path written (and mounted)
 RIG_ROS_IMAGE = os.environ.get("R1_RIG_ROS_IMAGE", "ros2-ws:jazzy")  # already on the rig (rclpy, cyclonedds)
-SEG_IMAGE = "autodemo-perception:latest"
 MOVEIT_IMAGE = "piperx-moveit-jazzy:latest"
 
 # Rig interfaces (right arm only; the left arm is never commanded). SCOPING_REAL_RIG.md: as used on 2026-11-04.
