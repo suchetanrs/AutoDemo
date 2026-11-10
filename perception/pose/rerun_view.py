@@ -23,7 +23,7 @@ import numpy as np
 from PIL import Image
 
 from perception.pose import estimator as est
-from perception.pose import grasp_pose as gp
+from perception.pose import rgbd
 
 MAX_CLOUD_PTS = 120000          # per camera (keeps a 3-camera .rrd at a few MB)
 
@@ -55,7 +55,7 @@ def write(capture, estimate, out_path, masks=None, specs=None, app_id="autodemo_
 
     # table plane over the lightbox footprint
     fl = meta.get("floor")
-    L = gp.LIGHTBOX
+    L = rgbd.LIGHTBOX
     if fl:
         nx, ny, nz = fl["normal"]
         d = fl["d"]
@@ -90,8 +90,8 @@ def write(capture, estimate, out_path, masks=None, specs=None, app_id="autodemo_
     rec.log("world/cameras", rr.AnnotationContext(ann), static=True)
 
     # cameras: pose, pinhole + image + masks, and their clouds in world
-    for cam in meta.get("views") or gp.capture_cams(capture):
-        c = gp.load_cam(capture, cam)
+    for cam in meta.get("views") or rgbd.capture_cams(capture):
+        c = rgbd.load_cam(capture, cam)
         h, w = c["color_hw"]
         T = c["T_world_color"]
         e = f"world/cameras/{cam}"
@@ -108,10 +108,10 @@ def write(capture, estimate, out_path, masks=None, specs=None, app_id="autodemo_
                 if m.shape == (h, w) and cls in classes:
                     ids[m] = classes.index(cls) + 1
             rec.log(f"{e}/image/masks", rr.SegmentationImage(ids, opacity=0.5), static=True)
-        P, uv = gp.depth_points(c)
+        P, uv = rgbd.depth_points(c)
         if len(P):
             sel = np.arange(len(P))[:: max(1, len(P) // MAX_CLOUD_PTS)]
-            Pw = gp.to_world(c, P[sel])
+            Pw = rgbd.to_world(c, P[sel])
             rec.log(f"world/clouds/{cam}", rr.Points3D(Pw, colors=rgb[uv[sel, 1], uv[sel, 0]], radii=0.0015), static=True)
 
     # summary

@@ -1,12 +1,12 @@
-"""Scene relations from posed meshes (batch GP, SCOPING_POSE.md C4) and the adapters that turn the generic estimator's
-output (perception/pose/estimator.estimate_capture) into the SAME result dicts as the legacy /perceive and /perceive_vials
-(execution/, tasks/ unchanged).
+"""Scene relations from posed meshes (batch GP, SCOPING_POSE.md C4) and the adapters that turn the estimator's output
+(perception/pose/estimator.estimate_capture) into the result dicts of /perceive and /perceive_vials (the schema execution/
+and tasks/ read).
 
 Generic relations (posed meshes + model.json only): inside (a point in another object's opening volume), on_top_of
 (support), tilt / lying (up axis vs world z), holes (model.json `holes` of a holder), receptacle floor (model.json
 `inner_floor`). Object roles come from objects.yaml (`role`: container | holder | receptacle | support; none = item).
 The output keys ("results"[obj], "vials" / "rack" / "dishes" / "tray") are the existing schema; names are positional
-(vial_pose.slot_names / dish_names, unchanged).
+(slot_names / dish_names).
 """
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ import numpy as np
 
 from perception.pose import estimator as est
 
-LYING_MAX_DEG = 20.0        # up axis within this of horizontal = lying (= vial_pose.LYING_MAX_DEG)
-SLOT_TOL = 0.02             # an item's axis within this of a hole centre = in that hole (= vial_pose.SLOT_TOL)
+LYING_MAX_DEG = 20.0        # up axis within this of horizontal = lying
+SLOT_TOL = 0.02             # an item's axis within this of a hole centre = in that hole
 SUPPORT_LO, SUPPORT_HI = 0.005, 0.02   # A on B: A's lowest point from B's base - 5 mm to B's top + 2 cm
 
 
@@ -95,16 +95,37 @@ def pose_dict(T, yaw=True):
     return d
 
 
+def slot_names(xys):
+    """Positional names of a holder's 4 holes: far (+x) / near, left (+y) / right."""
+    xys = [np.asarray(v) for v in xys]
+    order = sorted(range(len(xys)), key=lambda i: -xys[i][0])
+    names = [None] * len(xys)
+    for row, idx in (("far", order[:2]), ("near", order[2:])):
+        for side, i in zip(("left", "right"), sorted(idx, key=lambda i: -xys[i][1])):
+            names[i] = f"rack_{row}_{side}"
+    return names
+
+
+def dish_names(xys):
+    """Positional names of the receptacles: 3 -> far / near_left / near_right, else dish_<k> by decreasing x."""
+    if len(xys) != 3:
+        order = sorted(range(len(xys)), key=lambda i: -xys[i][0])
+        return [f"dish_{order.index(i) + 1}" for i in range(len(xys))]
+    far = max(range(3), key=lambda i: xys[i][0])
+    rest = sorted((i for i in range(3) if i != far), key=lambda i: -xys[i][1])
+    names = [None] * 3
+    names[far], names[rest[0]], names[rest[1]] = "dish_far", "dish_near_left", "dish_near_right"
+    return names
+
+
 def instances(res, obj):
     return [r for k, r in res.items() if not k.startswith("_") and r.get("ok") and r["object"] == obj]
 
 
 # ---------------------------------------------------------------- table scene -> /perceive "results" + "relations"
 def table_results(res, specs, objects, floor=None):
-    """{obj: legacy grasp_pose.estimate dict (+ in_bin, supported_by, supports)}, relations [{subject, relation,
-    object, evidence}]. Grasp candidates (informational, perception side) come from grasp_pose.world_grasps when it
-    knows the model."""
-    from perception.pose import grasp_pose as gp
+    """{obj: pose dict (+ drop_point for a container; in_bin, supported_by, supports for items)}, relations [{subject,
+    relation, object, evidence}]. No grasps here: execution/ computes its own grasp candidates from T_obj."""
     out = {}
     for obj in objects:
         r = res.get(obj)
@@ -123,13 +144,6 @@ def table_results(res, specs, objects, floor=None):
         if specs[obj].get("role") == "container":
             d["drop_point"] = world_point(r, [0, 0, m.meta.get("rim_height", m.hi[2])]).round(4).tolist()
             d["opening"] = m.meta.get("inner_top", m.size[:2].tolist())
-        else:
-            try:
-                gl = [dict(label=lab, T=Tg.round(6).tolist()) for lab, Tg, _ in gp.world_grasps(r["model"], T)]
-            except (KeyError, FileNotFoundError):
-                gl = []
-            if gl:
-                d["grasps"], d["grasp"] = gl, gl[0]
         out[obj] = d
     boxes = [o for o in objects if specs[o].get("role") == "container" and out[o]["ok"]]
     items = [o for o in objects if not specs[o].get("role") and out[o]["ok"]]
@@ -151,9 +165,8 @@ def table_results(res, specs, objects, floor=None):
 
 # ---------------------------------------------------------------- vials scene -> /perceive_vials "results"
 def vials_results(res, specs, objects, floor=None):
-    """Legacy vial_pose.estimate dict: {vials[], rack{slots}, dishes[], tray, table_z} from the posed instances. Roles:
-    holder (holes = slots), receptacle (inner_floor = dish), support (tray), items = objects without a role."""
-    from perception.pose.vial_pose import dish_names, slot_names
+    """{vials[], rack{slots}, dishes[], tray, table_z} from the posed instances. Roles: holder (holes = slots),
+    receptacle (inner_floor = dish), support (tray), items = objects without a role."""
     role = {o: specs[o].get("role") for o in objects}
     items = [r for o in objects if not role[o] for r in instances(res, o)]
     holders = [r for o in objects if role[o] == "holder" for r in instances(res, o)]

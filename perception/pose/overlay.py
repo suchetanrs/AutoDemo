@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 from scipy import ndimage
 
 from perception.pose import estimator as est
-from perception.pose import grasp_pose as gp
+from perception.pose import rgbd
 
 
 def render_capture(capture, results, out, specs=None, cams=None):
@@ -18,8 +18,8 @@ def render_capture(capture, results, out, specs=None, cams=None):
     os.makedirs(out, exist_ok=True)
     items = [(k, r) for k, r in results.items() if not k.startswith("_") and r.get("ok")]
     paths = []
-    for cam in cams or gp.capture_cams(capture):
-        c = gp.load_cam(capture, cam)
+    for cam in cams or rgbd.capture_cams(capture):
+        c = rgbd.load_cam(capture, cam)
         img = np.array(Image.open(os.path.join(capture, cam, "color.png")).convert("RGB")).astype(float)
         h, w = img.shape[:2]
         K, Tc = c["Kc"], np.linalg.inv(c["T_world_color"])

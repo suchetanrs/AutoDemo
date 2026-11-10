@@ -36,9 +36,9 @@ from PIL import Image
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from perception.pose import grasp_pose as gp      # capture I/O only (load_cam, depth_points, to_world, capture_cams)
+from perception.pose import rgbd
 
-MODELS = gp.MODELS
+MODELS = rgbd.MODELS
 OBJECTS_YAML = os.path.join(MODELS, "objects.yaml")
 FP_DIR = os.environ.get("FOUNDATIONPOSE_DIR", "/opt/FoundationPose")
 MIN_MASK_PX = 150           # instance masks with fewer pixels (colour image) are not registered
@@ -190,7 +190,7 @@ class View:
 
     def __init__(self, capture, cam):
         self.name = cam
-        c = gp.load_cam(capture, cam)
+        c = rgbd.load_cam(capture, cam)
         self.T_world_cam = c["T_world_color"]
         h, w = c["color_hw"]
         self.s = s = min(1.0, c["depth"].shape[1] / w)
@@ -208,8 +208,8 @@ class View:
         Tcd = c["T_color_depth"]
         P = P @ Tcd[:3, :3].T + Tcd[:3, 3]
         self.depth = self.zbuffer(P)
-        Pe, uv = gp.depth_points(c)                 # edge-filtered, colour pixel coords at full colour resolution
-        self.cloud = gp.to_world(c, Pe)
+        Pe, uv = rgbd.depth_points(c)                 # edge-filtered, colour pixel coords at full colour resolution
+        self.cloud = rgbd.to_world(c, Pe)
         self.cloud_uv = np.minimum((uv * s).astype(int), [self.hw[1] - 1, self.hw[0] - 1])
         self.centre = self.T_world_cam[:3, 3]
 
@@ -470,7 +470,7 @@ def crop_cloud(cloud, T, mdl, margin=0.02):
 def floor_plane(views, vm):
     """Table plane (scene geometry, for the planning-scene table box): RANSAC on every view's points outside all
     (dilated) masks, inside the lightbox footprint, within 5 cm of z = 0. -> {normal, d} or None."""
-    L, P = gp.LIGHTBOX, []
+    L, P = rgbd.LIGHTBOX, []
     for v in views:
         any_m = np.zeros(v.hw, bool)
         for m in vm[v.name].values():
@@ -482,7 +482,7 @@ def floor_plane(views, vm):
     P = np.vstack(P) if P else np.zeros((0, 3))
     if len(P) < 500:
         return None
-    f = gp.fit_plane(P[:: max(1, len(P) // 200000)])
+    f = rgbd.fit_plane(P[:: max(1, len(P) // 200000)])
     return dict(normal=np.round(f["normal"], 6).tolist(), d=round(float(f["d"]), 6))
 
 
@@ -561,7 +561,7 @@ def estimate_capture(capture, masks, objects, specs=None, backend_name="foundati
        + "_meta" {views, views_s, per_object_s, total_s, backend}."""
     t0 = time.time()
     specs = specs or load_specs()[0]
-    views = [View(capture, c) for c in (cams or [c for c in gp.capture_cams(capture) if not POSE_CAMS or c in POSE_CAMS])]
+    views = [View(capture, c) for c in (cams or [c for c in rgbd.capture_cams(capture) if not POSE_CAMS or c in POSE_CAMS])]
     vmap = {v.name: v for v in views}
     t_views = time.time() - t0
     vm = {v.name: exclusive({k: v.mask(m) for k, m in load_masks(masks, v.name).items()}) for v in views}
