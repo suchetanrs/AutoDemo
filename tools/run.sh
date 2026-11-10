@@ -25,6 +25,12 @@
 #                       instead (run 1 nominal, the others jittered); SEG_MODELS=a,b,..
 #                       benchmarks more models (first = under test); SIM_METRICS_DIR /
 #                       SIM_DATA_DIR copy metrics / overlays
+#   ./run.sh pose-build  build the generic pose image (perception/docker/Dockerfile.pose: + FoundationPose, sm_86/89 only:
+#                       tokyo04 / rig GPUs, NOT the laptop); weights in perception/.cache/foundationpose (README "EC2")
+#   ./run.sh pose-capture OUT [table_clean|vials] [LAYOUT] [JITTER]  one capture with scorer-only gt/ (object_poses.json
+#                       incl. static models) of any layout (vials_lying: + a tube lying in a dish)
+#   ./run.sh pose-test   pose-GT test (tools/tests/pose_gt_test.py) on tools/fixtures/sim/{grasp,pose}_cap* (POSE_CAPTURES=
+#                       "DIR ..."), legacy vs generic estimator (POSE_BACKENDS, default legacy,foundationpose) -> output/pose_test
 #   ./run.sh grasp-build  build the task 6 image (perception/docker/Dockerfile.grasp: + Open3D)
 #   ./run.sh grasp-estimate CAPTURE [OUT]  task 6 CLI on a capture dir (seg-capture output):
 #                       segment + grasp poses (plate, bowl) + bin drop point -> OUT/grasps.json
@@ -75,6 +81,7 @@ MODE="${1:-}"
 SCENE=piperx_rig
 [[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-e2e || "$MODE" == test-full ]] && SCENE=piperx_table_clean
 [[ "$MODE" == vials* || "$MODE" == test-vials ]] && SCENE=piperx_vials
+[[ "$MODE" == pose-capture ]] && SCENE=piperx_${3:-table_clean}
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
@@ -253,6 +260,37 @@ if [[ "$MODE" == seg-test ]]; then
   exit $RC
 fi
 
+# ---- Generic pose (FoundationPose) image, captures with GT of any layout, pose-GT test ----
+POSE_IMAGE=autodemo-perception-pose:latest
+POSE_ARGS=("${SEG_ARGS[@]}" -v "$PWD/perception/.cache/foundationpose":/opt/FoundationPose/weights:ro)
+if [[ "$MODE" == pose-build ]]; then
+  exec docker build -t $POSE_IMAGE -f perception/docker/Dockerfile.pose perception/docker
+fi
+if [[ "$MODE" == pose-capture ]]; then
+  out=${2:?usage: ./run.sh pose-capture OUT [table_clean|vials] [LAYOUT] [JITTER]}; GS=${3:-table_clean}; L=${4:-}; J=${5:-}
+  exec docker run "${DOCKER_ARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+    set +u; source /opt/gz_ws/install/setup.bash; set -u
+    python3 simulation/rig/gen_piperx_rig.py --scene $GS ${L:+--layout $L} ${J:+--jitter $J}
+    rm -rf $out && mkdir -p $out && cd $out
+    gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
+    GZ_PID=\$!
+    RC=0
+    timeout 300 python3 /demo/simulation/bridge/capture_frames.py --out /demo/$out --world $SCENE --gt || RC=\$?
+    kill \$GZ_PID; wait \$GZ_PID 2>/dev/null
+    exit \$RC"
+fi
+if [[ "$MODE" == pose-test ]]; then
+  OUT=output/pose_test
+  rm -rf $OUT && mkdir -p $OUT
+  CAPS=(); RO=()
+  saved_captures "${POSE_CAPTURES:-$(echo tools/fixtures/sim/grasp_cap* tools/fixtures/sim/pose_cap*)}"
+  RC=0
+  timeout "${POSE_TEST_TIMEOUT:-3600}" docker run "${POSE_ARGS[@]}" "${RO[@]}" $POSE_IMAGE \
+    python -m tools.tests.pose_gt_test --captures "${CAPS[@]}" --names $(for c in ${POSE_CAPTURES:-$(echo tools/fixtures/sim/grasp_cap* tools/fixtures/sim/pose_cap*)}; do basename $c; done) \
+    --out /demo/$OUT --backends "${POSE_BACKENDS:-legacy,foundationpose}" ${POSE_ARGS_EXTRA:-} || RC=$?
+  exit $RC
+fi
+
 # ---- Task 6: grasp poses from perception (perception image + Open3D layer) ----
 GRASP_IMAGE=autodemo-perception-grasp:latest
 if [[ "$MODE" == grasp-build ]]; then
@@ -313,10 +351,10 @@ if [[ "$MODE" == test-quick ]]; then
     cat $OUT/$n.res
   }
   GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
-    perception/{pose/grasp_pose,pose/vial_pose,service/server,service/client,capture_io,segmentation/segmenter}.py
+    perception/{pose/grasp_pose,pose/vial_pose,pose/estimator,pose/relations,service/server,service/client,capture_io,segmentation/segmenter}.py
     tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py)
   host() {   # CPU-only checks, concurrent with the GPU perception step
-    step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_vial_assets.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]}"
+    step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_vial_assets.py && python3 tools/tests/check_generic_pose.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]}"
     step mock bash -c "python3 -m tools.tests.test_mock && python3 -m tools.tests.test_registry"
     step real_rig bash -c "python3 real_rig/tests/test_backends.py $OUT/real_backends && python3 real_rig/tests/test_executor.py $OUT/real_executor"
   }
@@ -358,14 +396,18 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
   ALLOW='huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
   # GT-free loop code (tools/tests/check_no_gt.py): execution, skills, perception
   GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
-    perception/{pose/grasp_pose,pose/vial_pose,service/server,service/client,capture_io,segmentation/segmenter}.py)
+    perception/{pose/grasp_pose,pose/vial_pose,pose/estimator,pose/relations,service/server,service/client,capture_io,segmentation/segmenter}.py)
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
   PARGS=(); for a in "${SEG_ARGS[@]}"; do [[ "$a" == --rm ]] || PARGS+=("$a"); done
   cleanup() { docker rm -f $PERC "tc_sim_$TAG" "tc_loop_$TAG" >/dev/null 2>&1 || true; [[ -n "${GPU_PID:-}" ]] && kill $GPU_PID 2>/dev/null || true; }
   trap cleanup EXIT
-  start_perception() {
+  start_perception() {   # AUTODEMO_POSE_BACKEND=foundationpose|cpu: generic estimator (pose image), default legacy hand fits
     docker rm -f $PERC >/dev/null 2>&1 || true
-    docker run -d --name $PERC "${PARGS[@]}" $GRASP_IMAGE \
+    local IMG=$GRASP_IMAGE PA=("${PARGS[@]}")
+    if [[ "${AUTODEMO_POSE_BACKEND:-legacy}" != legacy ]]; then
+      IMG=$POSE_IMAGE; PA+=(-v "$PWD/perception/.cache/foundationpose":/opt/FoundationPose/weights:ro -e AUTODEMO_POSE_BACKEND)
+    fi
+    docker run -d --name $PERC "${PA[@]}" $IMG \
       python -m perception.service.server --model "${SEG_MODEL:-$SEG_MODEL_DEFAULT}" --port 47200 >/dev/null
     for _ in $(seq 1 120); do
       curl -sf http://127.0.0.1:47200/health >/dev/null 2>&1 && return 0

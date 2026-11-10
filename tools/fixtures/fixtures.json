@@ -4,5 +4,6 @@
  "sim/grasp_cap1..3": "grasp-test default (./run.sh grasp-test). From the same run 20:21 (output/grasp_test/captures: cap1 nominal, cap2 jittered, cap3 jittered + plate yaw 180).",
  "real/bowl_run1c": "Real rig 2026-11-05 R1b run 1c (bowl + tub + cup), scene cam only: raw/ = DDS grab (jpg + RVL depth + meta_raw.json), conv/ = real_rig/convert.py output (pitch 50.8, roll 0.3). No GT.",
  "real/vials_cap1": "Real rig vials feasibility 2026-11-05 (yellow 2x2 rack + Falcon tubes, dishes on a black tray), 3 cams: raw/ + conv/ (pitch 50.8, roll 0.3). No GT.",
- "real/vials_cap4": "Real rig vials, 2 vials lying on the desk: raw/ (data/vials/cap4) + conv/ converted 2026-11-06 with real_rig/convert.py --pitch-deg 50.8 --roll-deg 0.3. No GT."
+ "real/vials_cap4": "Real rig vials, 2 vials lying on the desk: raw/ (data/vials/cap4) + conv/ converted 2026-11-06 with real_rig/convert.py --pitch-deg 50.8 --roll-deg 0.3. No GT.",
+ "sim/pose_cap1..5": "pose-GT test default (./run.sh pose-test, tools/tests/pose_gt_test.py; batch GP 2026-11-10, tokyo04, ./run.sh pose-capture): cap1 table cup_on_plate jitter 601, cap2 table cup_only jitter 5, cap3 vials3 nominal, cap4 vials_lying jitter 7 (vial_1 in the rack + vial_2 lying in dish_2), cap5 vials2 jitter 21. gt/object_poses.json includes the static rack / tray / dishes (spawn poses). depth.npy packed into depth.npz as above; depth_mm/depth_vis dropped."
 }
