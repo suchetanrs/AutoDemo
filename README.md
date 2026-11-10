@@ -1,6 +1,6 @@
 # AutoDemo
 
-VLA data generation on the bimanual PiperX rig: Gazebo Kura + MuJoCo sim, Grounded-SAM2 perception,
+VLA data generation on the bimanual PiperX rig: Gazebo Kura + MuJoCo sim, Grounded-SAM2 + FoundationPose perception,
 MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task planner.
 
 ## Layout (7 folders; run everything from the repo root, `./run.sh MODE` -> `tools/run.sh`)
@@ -8,7 +8,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 | Folder | What | May import |
 |---|---|---|
 | `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`, `gz_ws/`), rig/world generator + in-sim controller (`rig/`), object assets (`assets/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`), `sim_test.py` | anything |
-| `perception/` | `segmentation/`, `pose/` (model-free grasp pose), `service/` (HTTP server + numpy client), `capture_io.py`, `object_models/`, `docker/` | planning |
+| `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `service/` (HTTP server + numpy client), `capture_io.py`, `object_models/` (meshes + `objects.yaml`), `docker/` (the pose image) | planning |
 | `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/` | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
 | `tasks/` | `skills/` (registry + skills), `planner/` (LLM task planner) | execution, perception, planning |
@@ -120,7 +120,7 @@ of the rig's robot_description is set to the rig's `/tf_static` (they agree: 0 o
 camera height/pitch/roll, floor height, side walls). Deterministic (`--check` regenerates and
 compares). Nothing in `planning/robot_description/urdf/bimanual_rig.urdf`, `cameras.yaml` or
 `rig_geometry.json` is edited by hand; `gen_piperx_rig.py`, `piperx_kin` (`GEOMETRY`, `START`),
-MoveIt (`BENCH`), `pick_planner` / `table_clean_loop` / `grasp_pose` (lightbox extents, floor) read them.
+MoveIt (`BENCH`), `pick_planner` / `table_clean_loop` / `perception/pose/rgbd.py` (lightbox extents, floor) read them.
 
 ```bash
 python3 real_rig/description/gen_rig_description.py            # regenerate from rig_snapshot/ + measured.yaml
@@ -206,38 +206,29 @@ The rig plus the real objects (plate, bowl, tub; task S adds a red cup). Sim obj
   the fingers sink through the light plate's walls (soft, mass-scaled MuJoCo contacts) and
   jam. Friction: MuJoCo default 1.0 (SDF `<friction>` is not mapped by the plugin).
 
-## Segmentation: Grounded-SAM2 masks (`./run.sh seg-test`, task 5)
+## Step 1: perception (segmentation + generic 6D pose)
 
-Text-prompted masks of the plate, bowl and bin from the sim cameras, in their own GPU image
-(`perception/`, PyTorch cu128). No object poses are read; the segmentation cameras are for the scorer.
-
-```bash
-./run.sh seg-build             # autodemo-perception:latest (weights download to perception/.cache on first use)
-./run.sh seg-capture [DIR]     # one synchronized RGB/depth/camera_info set per camera (simulation/bridge/capture_frames.py)
-./run.sh seg-serve             # HTTP service 127.0.0.1:47200 for tasks 6/7
-./run.sh seg-test              # offline on tools/fixtures/sim/seg_cap1-3 -> IoU vs their sim labels (SEG_LIVE=1: 3 fresh captures)
-```
-Interface, capture layout and model choice: `perception/README.md`. `gen_piperx_rig.py --wrist-seg` adds
-scorer-only segmentation cameras to the wrist cams; `--jitter SEED` moves the objects (+-2 cm, +-10 deg)
-and scales the lights (x0.85-1.15).
-
-## Grasp poses from perception (`./run.sh grasp-test`, task 6)
-
-Plate/bowl grasp poses and the bin drop point from masks + depth + camera intrinsics/poses + the known meshes
-(`perception/object_models/`): fused masked point cloud -> PCA box / rim circle -> planar mesh ICP (x, y, yaw, base on the
-RANSAC table plane; plate flip resolved by the best fit over yaw0 + k*90) -> task 4's grasps in the object frame.
-No sim object poses in the pipeline (the test scores against `<capture>/gt/object_poses.json`).
+Capture -> text-prompted instance masks (Grounding DINO + SAM 2.1 + SigLIP) -> 6D pose of every instance of every known
+mesh (FoundationPose + multi-view ICP + depth-consistency score) -> scene relations (in_bin, on_top_of, rack slots, dish
+occupancy, lying). Everything object-specific is in `perception/object_models/objects.yaml` + the model dirs: **a new
+asset = its model dir + one objects.yaml entry**. One image, `autodemo-perception-pose` (`./run.sh pose-build`; tokyo04 /
+sm_86-89 GPUs, not the laptop). No sim object poses in the pipeline (tests score against `<capture>/gt/`).
 
 ```bash
-./run.sh grasp-build                     # autodemo-perception-grasp:latest (perception image + Open3D)
-./run.sh grasp-estimate CAPTURE [OUT]    # segment + estimate -> OUT/grasps.json + renders
-./run.sh grasp-test                      # offline on tools/fixtures/sim/grasp_cap1-3 (GRASP_LIVE=1: 3 fresh captures)
+./run.sh pose-build                  # autodemo-perception-pose:latest (weights: README of perception/, "EC2")
+./run.sh seg-capture [DIR]           # one synchronized RGB/depth/camera_info set per camera (simulation/bridge/capture_frames.py)
+./run.sh pose-capture OUT vials vials_lying 7   # the same with gt/object_poses.json for any layout
+./run.sh seg-serve                   # HTTP service 127.0.0.1:47200 (/perceive, /perceive_vials, /estimate, /segment*)
+./run.sh seg-test                    # masks vs sim labels on tools/fixtures/sim/seg_cap1-3 (SEG_LIVE=1: fresh captures)
+./run.sh pose-test                   # 6D pose vs sim GT on tools/fixtures/sim/{grasp,pose}_cap* (<= 3 mm / 4 deg)
+./run.sh planner-perceive [LAYOUT]   # step 1 alone through the mock planner -> output/planner_perceive/<LAYOUT>/ (+ perceive.rrd)
 ```
-Interface: `perception/README.md` ("Grasp poses"). `gen_piperx_rig.py --yaw-offset plate=DEG` adds a yaw change.
+Interface, method and numbers: `perception/README.md`. `gen_piperx_rig.py --wrist-seg` adds scorer-only segmentation
+cameras to the wrist cams; `--jitter SEED` moves the objects (+-2 cm, +-10 deg) and scales the lights (x0.85-1.15).
 
 ## Closed-loop table cleaning from perception (`./run.sh table-clean`, task 7)
 
-Capture -> masks (task 5) -> poses / grasps / bin drop point (task 6) -> pick, carry, drop, home -> re-capture,
+Capture -> step 1 (masks, 6D poses, bin drop point, relations) -> pick, carry, drop, home -> re-capture,
 until no plate / bowl is detected outside the bin. No sim ground truth in the loop: the loop process runs in the
 MoveIt image, which has no Gazebo bindings, and sees the world only through camera captures, joint states and the
 gripper opening. Sim GT is read only by the scorer at the end of each episode.
@@ -248,9 +239,9 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 ```
 
 ```
- gz image (per episode)                 MoveIt image (per episode)           grasp image (whole run)
+ gz image (per episode)                 MoveIt image (per episode)           pose image (whole run)
  gz sim + piperx_bridge.py   <--UDP-->  execution/table_clean_loop.py  --HTTP-->  perception server POST /perceive
-   capture -> <ep>/cap<k>/              MoveItPy (planning scene from           masks, poses, grasps, in_bin
+   capture -> <ep>/cap<k>/              MoveItPy (planning scene from           masks, 6D poses, in_bin
    table_clean_score.py (GT, scorer)      perception; candidates: pick_planner) -> <ep>/cap<k>/perception.json
    sim_test.py (MP4, verdict)
 ```
@@ -258,7 +249,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 | Step | How |
 |---|---|
 | Capture | bridge `{"cmd": "capture"}`: every rig camera (capture_frames.py layout, no `gt/`) |
-| Perceive | `/perceive`: masks, `estimate_all`, `in_bin` (fused cloud inside the estimated bin footprint) |
+| Perceive | `/perceive`: masks, `estimator.estimate_capture`, `relations.table_results` (`in_bin` = posed mesh centre inside the bin volume, on_top_of) |
 | Choose | first of `LOOP_ORDER` (default `cup,bowl,plate`: the task list "pink bowl", "beige plate", plus task S's cup) detected outside the bin, < 3 attempts, nothing standing on it |
 | Scene | MoveIt planning scene: table slab at the RANSAC plane, tub and objects as their model meshes (convex pieces) at the estimated poses |
 | Plan | MoveIt only, before moving (90 s budget): per grasp candidate of `execution/pick_planner.py` (and its 180-deg twin) collision-aware IK of the grasp (ACM: fingers may touch the target and the table) and pre-grasp (8 / 5 cm), OMPL to the pre-grasp, Pilz LIN approach, object attached (touch_links = hand), Pilz LIN lift, IK of drop candidates with the object attached, OMPL carry |
@@ -290,7 +281,7 @@ only, no sim state in the pipeline; sim-agnostic (CameraSource / RobotExecutor).
 | Piece | Where |
 |---|---|
 | Scene | `gen_piperx_rig.py --scene vials --layout vials1\|vials2\|vials3` (world `piperx_vials`; rack, tray, dishes static; tubes `vial_1..3`); models `perception/object_models/{vial,rack,dish,tray}` from `gen_table_assets.py` + `vial_scene.yaml` (real sizes; `dish` = beige tray, `tray` = black tray); rack / tray placement from the 2026-11-05 rig captures, dishes on the tray at `vial_scene.yaml` `dish_layout` (real staggered layout: far middle, near left / right); tubes rest in the rack's conical seats (tip 4.3 mm over the rack base) |
-| Perception | `perception/pose/vial_pose.py` via `POST /perceive_vials`: instance masks (`blue cap`, `yellow foam rack`, `square paper dish`, `black tray`); tubes by their caps (the clear body is never segmented): upright or lying from the cap height over its support, a lying tube's axis from the cap extent / body depth points; rack = mesh ICP -> 4 slots, dishes = mesh ICP -> free / occupied (dish-sized "cap" masks count as dishes) |
+| Perception | step 1 via `POST /perceive_vials` (objects.yaml scene `vials`: tube, rack, dish, tray prompts and instances): 6D pose of every tube / dish, the rack and the tray (`perception/pose/estimator.py`); `relations.vials_results`: upright / lying from the posed up axis, rack slots from the rack model's `holes`, dish occupancy from `inner_floor`, positional names |
 | Motion | `execution/vial_task.py`: everything planned before moving: left OMPL pre-grasp + Pilz LIN to the cap + LIN lift; handover search (tube centre x left heading x tube tilt about k = axis x left jaw, k horizontal so the tube cannot swing in the cap pinch; right perpendicular grasps of the body at the CoM (vial model.json: 75 mm over the tip of the empty conical tube; a MuJoCo pinch is a hinge about the jaw axis), closes at 2 N per finger (gripper effort; 10 N sank the sim fingers into the light tube); both grasps put the tube axis at the finger pads' mid-length (`piperx_kin.Rig.finger_pad`, 0.9 mm past the TCP) so the whole cross-section sits on the pads (cap grasps only at pitches where the 34.8 mm cap fits the tapered pad: 30 / 45 deg), checked per plan (`grasp_fit` in the trace); IK with the other arm, closed jaws and the attached tube) -> one `both_arms` OMPL rendezvous, 2 s settle, right LIN approach, transfer (detach / attach), left LIN retreat + home; right OMPL carry to 8 cm over the lying place, LIN down (tube axis horizontal, 15-20 mm over the floor: the centred grasp's fingertips reach 2.6 mm past the tube), release, LIN retreat, home. No handover -> the left arm places directly (fallback, reported) |
 | Skills | `pick_vial_place_in_dish {vial, dish}` (`next` or names from `describe_scene`); `describe_scene` in the vial scene (`AUTODEMO_SCENE=vials`) lists tubes, rack slots, dishes, `vials_to_place`, `free_dishes` |
 | Scorer | `tools/vials_score.py` (GT, scorer only): every tube lying flat (axis < 20 deg from horizontal) with its centre in a dish's inner floor, one per dish, none elsewhere, both arms home |

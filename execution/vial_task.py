@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Task D / V2: one tube from the rack into a free dish, LYING FLAT: the LEFT arm picks it by the cap, hands it over to the
-RIGHT arm, which grasps the body (below the cap, at the CoM) perpendicular to the tube axis and lays the tube on the dish. Perception only (perception/pose/vial_pose.py through the service), MoveIt only (planning/piperx_moveit).
+RIGHT arm, which grasps the body (below the cap, at the CoM) perpendicular to the tube axis and lays the tube on the dish. Perception only (step 1, /perceive_vials through the service), MoveIt only (planning/piperx_moveit).
 
 Runs in the MoveIt image with a CameraSource and a RobotExecutor (execution/interfaces.py; sim or real backend). Never
 talks to Gazebo; never reads a sim pose.

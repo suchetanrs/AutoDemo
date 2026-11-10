@@ -65,12 +65,9 @@ tools = registry.tools()                     # -> Anthropic Messages API `tools=
   `Loop.run` with the full order (`cup,bowl,plate`).
 - `tasks/skills/context.py`: `SkillContext` holds one bridge client (UDP state port: one per process) and, only when an
   action skill needs it, one `Loop` (MoveItPy). Each call writes to `<out_root>/<NN>_<skill>/`.
-- Perception (task S additions, `perception/pose/grasp_pose.py`): cup prompt `red plastic cup`;
-  masks made exclusive (a pixel claimed by two masks goes to the smaller one: the cup in front of the plate);
-  cup pose = rim circle fit + base height from the rim (not the table plane) + 1-D height search + planar ICP;
-  `relations()`: A `on_top_of` B when A's estimated centre is inside B's estimated footprint, A's lowest cloud
-  points lie between B's base and 2 cm above B's top, and A is the smaller object. Objects already in the bin
-  get no relations. The cup in the plate stands only ~3 mm above the table (the plate floor), so the footprint
-  test, not the height, carries the relation.
+- Perception (step 1, `perception/README.md`): the cup is an objects.yaml entry like any other object (prompt
+  `red plastic cup`); `on_top_of` comes from the posed meshes (`perception/pose/relations.py`: A's centre over B's
+  footprint, A's lowest vertex between B's base - 5 mm and B's top + 2 cm, A the smaller object). Objects already in
+  the bin get no relations.
 - Preconditions are checked from perception inside the skill (`object_blocked` when perception says something
   stands on the object, `not_detected`, `bin_not_detected`); postconditions are the re-capture after the attempt.

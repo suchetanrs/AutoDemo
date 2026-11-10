@@ -7,7 +7,7 @@ point), `tests/`, `reports/`, `table_clean_score.py` (the only sim ground-truth 
 
 | Tier | Command | Wall | Contents |
 |---|---|---|---|
-| quick | `./run.sh test-quick` | ~3.5 min | static checks (`check_layers`, `check_moveit_only`, `check_no_gt`), mock planner + skill registry, real_rig fake-arm tests (`--net none`), perception offline on `fixtures/` (T5 masks + T6 grasps vs sim GT, GT-free sanity of the real bowl and vials captures; one segmenter load), T2 `rig`, T3 `moveit-test`. No episodes. |
+| quick | `./run.sh test-quick` | ~4 min | static checks (`check_layers`, `check_moveit_only`, `check_vial_assets`, `check_generic_pose`, `check_no_gt`), mock planner + skill registry, real_rig fake-arm tests (`--net none`), perception offline on `fixtures/` in the pose image (T5 masks + 6D pose vs sim GT, GT-free sanity of the real bowl and vials captures; one segmenter load), T2 `rig`, T3 `moveit-test`. No episodes. Needs the pose image (tokyo04). |
 | e2e | `./run.sh test-e2e` | ~4.7 min | one scored cup_on_plate episode: mock planner -> skills -> MoveIt loop -> scorer. `E2E_SEED` (default 601). |
 | full | `./run.sh test-full` | ~40 min | nightly: test-quick, then 8 scored planner episodes (nominal x3, plate +180 deg, cup_only, cup_on_plate nominal + 2 jittered) on fresh seeds (`FULL_SEED`, default from the date, kept on resume). Resumable (`FULL_FRESH=1` wipes), writes `output/test_full/{summary.txt,DONE}`. |
 
@@ -19,13 +19,13 @@ speeds because the plate's divider pinch slipped at 2x); the real profile is unc
 Task D (vials, not part of the tiers): `./run.sh test-vials` = scored planner episodes in the vials world
 (`VIALS_EPISODES="name|vials1|seed|;..."`, scorer `vials_score.py`), resumable, `output/test_vials/`; dev:
 `./run.sh vials-sim LAYOUT` + `./run.sh vials-task [--plan-only] --out DIR`.
-Single tests are still available: `rig`, `moveit-test`, `seg-test` / `grasp-test` (fixtures, or `SEG_LIVE=1` /
-`GRASP_LIVE=1` for fresh sim captures), `table-clean` (one loop episode), `python3 -m tools.tests.perception_offline`.
+Single tests are still available: `rig`, `moveit-test`, `seg-test` (fixtures, or `SEG_LIVE=1` for fresh sim captures),
+`pose-test` (6D pose vs sim GT on the fixtures), `table-clean` (one loop episode), `python3 -m tools.tests.perception_offline`.
 
 ## Perceive only + 3D view (`./run.sh planner-perceive`, batch GP)
 
 Step 1 of the cycle, started by the mock planner (`planner --perceive-only`: describe_scene is its only tool; no skills, no
-motion), with the generic estimator (default pose backend `foundationpose`, pose image, tokyo04 only; `AUTODEMO_POSE_BACKEND=legacy` = hand fits):
+motion), with the step-1 estimator (pose image, tokyo04 only; `AUTODEMO_POSE_BACKEND=cpu` = the no-GPU fallback):
 - on tokyo04, in tmux from `~/autodemo`: `PATH=~/autodemo_venv/bin:$PATH ./run.sh planner-perceive nominal </dev/null` (table; or
   `cup_on_plate`, `vials3`, `vials_lying`, ...). Result: `output/planner_perceive/<layout>/` (summary.txt, planner.log, transcript),
   the 3D view `planner/skills/01_describe_scene/cap/perceive.rrd` (world frame: posed meshes + names/scores, clouds, cameras with images and masks, table plane).

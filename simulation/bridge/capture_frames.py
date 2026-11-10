@@ -218,7 +218,7 @@ def grab(cap, out, cams, gt_topics, world, timeout=180.0):
                                  "note": "gz sensor frame (x forward, y left, z up); optical = R_OPT_GZ"} if pose else None
         pd = (st or {}).get("cameras", {}).get(f"{cam}_depth")
         if pose and pd:     # depth and colour are separate optical frames (the rig's depth -> colour extrinsic):
-            # grasp_pose maps depth points into the colour frame with it (P_color = T_color_depth @ P_depth)
+            # perception/pose/rgbd.py maps depth points into the colour frame with it (P_color = T_color_depth @ P_depth)
             ci["T_color_depth"] = (np.linalg.inv(pose_T(pose)) @ pose_T(pd)).tolist()
         with open(os.path.join(d_out, "camera_info.json"), "w") as fh:
             json.dump(ci, fh, indent=1)
