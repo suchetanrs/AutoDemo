@@ -1,6 +1,7 @@
 """Quick-tier perception (step 1): T5 (seg_test) + pose-GT (pose_gt_test) on the sim fixtures and a GT-free sanity check
-of the real captures, in ONE process with ONE segmenter load (pose image). Prompts, instances and meshes come from
-assets/objects.yaml only.
+of the real captures, in ONE process with ONE segmenter load (pose image), all through ROS 2: every fixture is played on
+the rig's topics and perception grabs it / is called over its ROS interface (tools/tests/ros_harness.py). Prompts,
+instances and meshes come from assets/objects.yaml only.
 
   python -m tools.tests.perception_offline --out OUT [--fixtures tools/fixtures] [--backend foundationpose|cpu]
 
@@ -38,44 +39,43 @@ def sub(module, argv):
 
 
 def real_sanity(fixtures, out, lines, backend):
-    from perception.capture_io import segment_objects
-    from perception.pose import estimator, rgbd
-    from perception.pose.overlay import render_capture
-    seg = segmenter.make_segmenter(MODEL)
-    specs, scenes = estimator.load_specs()
+    from tools.tests.ros_harness import detections, harness
+    h = harness()
     ok_all = True
     for name, (scene, detect, expect) in REAL.items():
-        cap = os.path.join(fixtures, "real", name, "conv")
+        fx = os.path.join(fixtures, "real", name)
+        cams = list(json.load(open(os.path.join(fx, "raw", "meta_raw.json")))["cams"])
         od = os.path.join(out, "real", name)
-        problems, found, posed, t0 = [], {}, {}, time.time()
+        problems, found, posed, missing, t0 = [], {}, {}, [], time.time()
         try:
-            for c in rgbd.capture_cams(cap):
-                valid = float((rgbd.load_cam(cap, c)["depth"] > 0).mean())
-                if valid < 0.3:
-                    problems.append(f"{c} depth valid {valid:.2f} < 0.3")
-            dets = segment_objects(seg, cap, os.path.join(od, "masks"), scenes[scene], specs, zoom=True)
-            found = {c: sorted(d["objects"]) for c, d in dets.items()}
+            with h.play(fx):
+                frames = h.grab(cams)
+                for c in frames.names():
+                    valid = float((frames[c]["depth"] > 0).mean())
+                    if valid < 0.3:
+                        problems.append(f"{c} depth valid {valid:.2f} < 0.3")
+                resp, det, facts = h.perceive(scene, out_dir=os.path.abspath(od), backend=backend, cams=",".join(cams),
+                                              pose_cams="cam_335lg", zoom=True, rerun=False)
+            if det is None:
+                raise RuntimeError(f"perceive failed: {resp}")
+            found = {c: sorted(d) for c, d in facts["detections"].items()}
             for c, objs in detect.items():
                 problems += [f"{o} not detected in {c}" for o in objs if o not in found.get(c, [])]
-            r = estimator.estimate_capture(cap, os.path.join(od, "masks"), scenes[scene], specs, backend_name=backend,
-                                           cams=["cam_335lg"])
-            render_capture(cap, r, od, specs)
-            json.dump(r, open(os.path.join(od, "estimate.json"), "w"), indent=1, default=float)
-            if not r["_meta"].get("floor"):
+            if not facts["meta"].get("floor"):
                 problems.append("no table plane")
+            dd = detections(det)
             for o in expect:
-                e = r.get(o, {})
-                if not e.get("ok"):
-                    problems.append(f"{o} pose failed: {e.get('error')}")
-                elif not (LIGHTBOX_X[0] < e["pose"]["x"] < LIGHTBOX_X[1] and LIGHTBOX_Y[0] < e["pose"]["y"] < LIGHTBOX_Y[1]):
-                    problems.append(f"{o} pose outside the lightbox {e['pose']}")
-            posed = {k: v["score"] for k, v in r.items() if not k.startswith("_") and v.get("ok")}
-            missing = sorted(k for k, v in r.items() if not k.startswith("_") and not v.get("ok"))
+                hits = [T for cls, _, T in dd.values() if cls == o]
+                if not hits:
+                    problems.append(f"{o} not posed")
+                elif not any(LIGHTBOX_X[0] < T[0, 3] < LIGHTBOX_X[1] and LIGHTBOX_Y[0] < T[1, 3] < LIGHTBOX_Y[1] for T in hits):
+                    problems.append(f"{o} pose outside the lightbox {[T[:3, 3].round(3).tolist() for T in hits]}")
+            posed = {k: round(sc, 3) for k, (_, sc, _) in dd.items()}
+            missing = sorted(set(facts["meta"].get("per_object", {})) - {cls for cls, _, _ in dd.values()})
         except Exception as e:  # noqa: BLE001
             problems.append(f"{type(e).__name__}: {e}")
-            missing = []
         ok_all &= not problems
-        lines.append(f"{'PASS' if not problems else 'FAIL'}  real {name} ({backend}, scene cam): "
+        lines.append(f"{'PASS' if not problems else 'FAIL'}  real {name} ({backend}, scene cam, via ROS): "
                      f"{'; '.join(problems) or 'ok'} (detected {found}, {time.time() - t0:.1f} s)")
         lines.append(f"INFO  real {name}: posed {posed}" + (f", not posed {missing}" if missing else ""))
     return ok_all

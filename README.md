@@ -214,9 +214,10 @@ sm_86-89 GPUs, not the laptop). No sim object poses in the pipeline (tests score
 
 ```bash
 ./run.sh pose-build                  # ThirdParty/fetch.sh (FoundationPose, nvdiffrast, pytorch3d) + autodemo-perception-pose:latest (weights: README of perception/, "EC2")
-./run.sh seg-capture [DIR]           # one synchronized RGB/depth/camera_info set per camera (system_tests/capture_frames.py)
+./run.sh seg-capture [DIR]           # test fixture: one synchronized set per camera in the rig's topic form DIR/raw/ (system_tests/capture_frames.py)
 ./run.sh pose-capture OUT vials vials_lying 7   # the same with gt/object_poses.json for any layout
-./run.sh seg-serve                   # HTTP service 127.0.0.1:47200 (/perceive, /perceive_vials, /estimate, /segment*)
+./run.sh perception                  # the perception ROS 2 node: /perception/perceive/<scene> -> /perception/detections + /perception/scene
+./run.sh perceive-sim [LAYOUT]       # sim + perception node + one perceive over ROS 2 (no MoveIt) -> output/perceive_sim/<LAYOUT>/
 ./run.sh seg-test                    # masks vs sim labels on tools/fixtures/sim/seg_cap1-3 (SEG_LIVE=1: fresh captures)
 ./run.sh pose-test                   # 6D pose vs sim GT on tools/fixtures/sim/{grasp,pose}_cap* (<= 3 mm / 4 deg)
 ./run.sh planner-perceive [LAYOUT]   # step 1 alone through the mock planner -> output/planner_perceive/<LAYOUT>/ (+ perceive.rrd)
@@ -246,7 +247,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 
 | Step | How |
 |---|---|
-| Capture | `simulation/backends.SimCamera`: every rig camera over ROS 2 (raw image + camera_info, first common sim stamp; camera poses = URDF FK at the joint states), capture_format.py layout, no `gt/` |
+| Capture | `simulation/backends.SimCamera`: every rig camera over ROS 2 (raw image + camera_info, first common sim stamp; camera poses = URDF FK at the joint states), capture_format.py layout, no `gt/` (BROKEN since perception_ros: capture_format.py deleted; perception grabs its own frames over ROS 2) |
 | Perceive | `/perceive`: masks, `estimator.estimate_capture`, `relations.table_results` (`in_bin` = posed mesh centre inside the bin volume, on_top_of) |
 | Choose | first of `LOOP_ORDER` (default `cup,bowl,plate`: the task list "pink bowl", "beige plate", plus task S's cup) detected outside the bin, < 3 attempts, nothing standing on it |
 | Scene | MoveIt planning scene: table slab at the RANSAC plane, tub and objects as their model meshes (convex pieces) at the estimated poses |

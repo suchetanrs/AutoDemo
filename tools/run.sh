@@ -18,9 +18,14 @@
 #                       camera_info set per camera in DIR (default output/seg_capture),
 #                       scorer-only label maps in DIR/gt/ (system_tests/capture_frames.py, gz side).
 #                       SEG_JITTER=<seed> perturbs object poses (+-2 cm, +-10 deg) and lights
-#   ./run.sh seg-serve  perception HTTP service on 127.0.0.1:47200 (perception/README.md; pose image)
-#   ./run.sh seg-test   task 5 test (pose image): Grounded-SAM2 masks (objects.yaml prompts) on saved captures (default tools/fixtures/sim/seg_cap*,
-#                       SEG_CAPTURES="DIR ..." others) scored against their sim segmentation labels (gt/):
+#   ./run.sh perception  the perception ROS 2 node (perception/node.py, pose image): /perception/perceive/<scene>
+#                       (std_srvs/Trigger) -> /perception/detections (vision_msgs/Detection3DArray) + /perception/scene
+#   ./run.sh perceive-sim [LAYOUT] [JITTER]  step 1 over ROS 2 only, NO MoveIt: sim (LAYOUT nominal | cup_only |
+#                       cup_on_plate | vials1|2|3 | vials_lying) + perception node + one /perception/perceive/<scene>
+#                       call -> output/perceive_sim/<LAYOUT>/perception/{perception.json,perceive.rrd,overlay_<cam>.png}
+#   ./run.sh seg-test   task 5 test (pose image): Grounded-SAM2 masks (objects.yaml prompts) on fixtures played on the camera
+#                       topics and grabbed over ROS 2 (default tools/fixtures/sim/seg_cap*, SEG_CAPTURES="DIR ..." others)
+#                       scored against their sim segmentation labels (gt/):
 #                       PASS/FAIL in output/seg_test/summary.txt; SEG_LIVE=1: SEG_RUNS (3) fresh sim captures
 #                       instead (run 1 nominal, the others jittered); SEG_MODELS=a,b,..
 #                       benchmarks more models (first = under test); SIM_METRICS_DIR /
@@ -30,8 +35,8 @@
 #                       perception/.cache/foundationpose (README "EC2")
 #   ./run.sh pose-capture OUT [table_clean|vials] [LAYOUT] [JITTER]  one capture with scorer-only gt/ (object_poses.json
 #                       incl. static models) of any layout (vials_lying: + a tube lying in a dish)
-#   ./run.sh pose-test   pose-GT test (tools/tests/pose_gt_test.py) on tools/fixtures/sim/{grasp,pose}_cap* (POSE_CAPTURES=
-#                       "DIR ..."), POSE_BACKENDS (default foundationpose; cpu = no-GPU fallback) -> output/pose_test
+#   ./run.sh pose-test   pose-GT test (tools/tests/pose_gt_test.py; fixtures played on the topics, perception called over
+#                       ROS 2) on tools/fixtures/sim/{grasp,pose}_cap* (POSE_CAPTURES="DIR ..."), POSE_BACKENDS (default foundationpose; cpu = no-GPU fallback) -> output/pose_test
 #   ./run.sh table-clean  task 7: closed loop from perception only (no sim GT in the loop): sim +
 #                       scorer (sim image), perception service (pose image), loop
 #                       (execution/table_clean_loop.py, MoveIt image). One episode in output/table_clean/ep1:
@@ -83,6 +88,7 @@ SCENE=piperx_rig
 [[ "$MODE" == vials* || "$MODE" == test-vials ]] && SCENE=piperx_vials
 [[ "$MODE" == pose-capture ]] && SCENE=piperx_${3:-table_clean}
 [[ "$MODE" == planner-perceive && "${2:-}" == vials* ]] && SCENE=piperx_vials
+[[ "$MODE" == perceive-sim ]] && { SCENE=piperx_table_clean; [[ "${2:-}" == vials* ]] && SCENE=piperx_vials; }
 export AUTODEMO_POSE_BACKEND=${AUTODEMO_POSE_BACKEND:-foundationpose}
 IMAGE=gz-kura-mujoco:latest
 
@@ -208,7 +214,7 @@ fi
 # ---- Perception (step 1): ONE image, autodemo-perception-pose (segmenter + FoundationPose), own container ----
 POSE_IMAGE=autodemo-perception-pose:latest
 SEG_MODEL_DEFAULT=gdino-base+sam2.1-large+siglip
-[[ "$MODE" == seg-* || "$MODE" == pose-* || "$MODE" == table-clean* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-* || "$MODE" == vials* ]] && mkdir -p perception/.cache
+[[ "$MODE" == seg-* || "$MODE" == pose-* || "$MODE" == perce* || "$MODE" == table-clean* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-* || "$MODE" == vials* ]] && mkdir -p perception/.cache
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
   -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo "${ROS_ENV[@]}"
@@ -229,9 +235,9 @@ if [[ "$MODE" == seg-capture ]]; then
   seg_capture "${2:-output/seg_capture}" "${SEG_JITTER:-}"
   exit $?
 fi
-if [[ "$MODE" == seg-serve ]]; then
-  exec docker run "${TTY[@]}" "${SEG_ARGS[@]}" $POSE_IMAGE \
-    python -m perception.service.server --model "${SEG_MODEL:-$SEG_MODEL_DEFAULT}" --port "${SEG_PORT:-47200}"
+if [[ "$MODE" == perception ]]; then
+  exec docker run "${TTY[@]}" "${SEG_ARGS[@]}" -e AUTODEMO_POSE_BACKEND -e AUTODEMO_RERUN -e POSE_CAMS $POSE_IMAGE \
+    python -m perception.node --model "${SEG_MODEL:-$SEG_MODEL_DEFAULT}"
 fi
 if [[ "$MODE" == seg-test ]]; then
   SCENE=piperx_table_clean
@@ -306,7 +312,7 @@ if [[ "$MODE" == test-quick ]]; then
     cat $OUT/$n.res
   }
   GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
-    perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,service/server,service/client,capture_io,segmentation/segmenter}.py
+    perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,node,ros_capture,capture_io,segmentation/segmenter}.py
     tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py)
   host() {   # CPU-only checks, concurrent with the GPU perception step
     step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_vial_assets.py && python3 tools/tests/check_generic_pose.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]} \
@@ -343,7 +349,7 @@ if [[ "$MODE" == planner ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY -e AUTODEMO_SCENE $MOVEIT_IMAGE bash -c \
     "$ROS_SRC"'; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
 fi
-if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials || "$MODE" == planner-perceive ]]; then
+if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials || "$MODE" == planner-perceive || "$MODE" == perceive-sim ]]; then
   set +e   # every step's status is collected below
   GEN_SCENE=table_clean; SCORER=tools/table_clean_score.py
   if [[ "$SCENE" == piperx_vials ]]; then GEN_SCENE=vials; SCORER=tools/vials_score.py; export AUTODEMO_SCENE=vials; fi
@@ -352,21 +358,19 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
   ALLOW='huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
   # GT-free loop code (tools/tests/check_no_gt.py): execution, skills, perception
   GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
-    perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,service/server,service/client,capture_io,segmentation/segmenter}.py)
+    perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,node,ros_capture,capture_io,segmentation/segmenter}.py)
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
   PARGS=(); for a in "${SEG_ARGS[@]}"; do [[ "$a" == --rm ]] || PARGS+=("$a"); done
   cleanup() { docker rm -f $PERC "tc_sim_$TAG" "tc_loop_$TAG" >/dev/null 2>&1 || true; [[ -n "${GPU_PID:-}" ]] && kill $GPU_PID 2>/dev/null || true; }
   trap cleanup EXIT
-  start_perception() {   # step 1 service in the pose image (AUTODEMO_POSE_BACKEND=foundationpose (default) | cpu)
+  start_perception() {   # the perception ROS 2 node in the pose image (AUTODEMO_POSE_BACKEND=foundationpose (default) | cpu)
     docker rm -f $PERC >/dev/null 2>&1 || true
     docker image inspect $POSE_IMAGE >/dev/null 2>&1 || { echo "no image $POSE_IMAGE: ./run.sh pose-build (tokyo04)"; return 1; }
     docker run -d --name $PERC "${PARGS[@]}" -e AUTODEMO_POSE_BACKEND -e AUTODEMO_RERUN -e POSE_CAMS $POSE_IMAGE \
-      python -m perception.service.server --model "${SEG_MODEL:-$SEG_MODEL_DEFAULT}" --port 47200 >/dev/null
-    for _ in $(seq 1 120); do
-      curl -sf http://127.0.0.1:47200/health >/dev/null 2>&1 && return 0
-      docker ps -q -f name=$PERC | grep -q . || { docker logs $PERC | tail -20; return 1; }
-      sleep 2
-    done
+      python -m perception.node --model "${SEG_MODEL:-$SEG_MODEL_DEFAULT}" >/dev/null
+    # up = its services answer discovery (a ROS 2 client in the same container)
+    docker exec $PERC python -m perception.node wait --timeout 300 >/dev/null 2>&1 && return 0
+    docker logs $PERC 2>&1 | tail -20
     return 1
   }
   loop_driver() {   # the task 7 loop: MoveIt image, talks only to the sim's ROS 2 interface and the perception service (HTTP)
@@ -417,6 +421,28 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     docker wait tc_sim_$TAG >/dev/null &
     wait $!
     exit 0
+  fi
+  if [[ "$MODE" == perceive-sim ]]; then   # step 1 over ROS 2 only (no MoveIt): sim + perception node + one perceive call
+    L=${2:-}; [[ -n "$L" ]] || L=nominal
+    PSCENE=table; [[ $GEN_SCENE == vials ]] && PSCENE=vials
+    OUT=output/perceive_sim/$L${3:+_j$3}
+    rm -rf $OUT && mkdir -p $OUT
+    echo "== perceive-sim $L (sim scene $GEN_SCENE, perception scene $PSCENE, pose backend $AUTODEMO_POSE_BACKEND) $(date +%T)"
+    T0=$(date +%s)
+    docker rm -f tc_sim_$TAG >/dev/null 2>&1 || true
+    docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+      cd $OUT && exec /demo/simulation/launch_sim.sh --run --scene $GEN_SCENE --layout $L ${3:+--jitter $3}" >/dev/null
+    start_perception || { echo "perception node did not start"; docker logs tc_sim_$TAG > $OUT/container.log 2>&1; exit 1; }
+    sleep "${PERCEIVE_SETTLE_S:-5}"     # objects settle after the world starts running
+    timeout "${PERCEIVE_TIMEOUT:-900}" docker exec $PERC python -m perception.node call $PSCENE --out-dir /demo/$OUT/perception \
+      --param dump_frames=true > $OUT/call.log 2>&1
+    RC=$?
+    docker logs $PERC > $OUT/perception.log 2>&1 || true
+    docker logs tc_sim_$TAG > $OUT/container.log 2>&1 || true
+    cat $OUT/call.log | cut -c1-400
+    echo "PERCEIVE_SIM $([[ $RC == 0 ]] && echo PASS || echo FAIL) ($L, rc $RC, $(( $(date +%s) - T0 )) s wall)" | tee $OUT/summary.txt
+    find $OUT -name '*.rrd' -exec ls -l {} \; | tee -a $OUT/summary.txt
+    exit $RC
   fi
   if [[ "$MODE" == planner-perceive ]]; then   # step 1 only: sim + perception + mock planner --perceive-only, then stop
     L=${2:-}; [[ -n "$L" ]] || L=nominal

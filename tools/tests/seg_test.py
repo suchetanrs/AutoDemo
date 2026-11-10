@@ -1,8 +1,10 @@
-"""Task 5 scorer: segment capture dirs and compare the masks with the sim segmentation camera.
+"""Task 5 scorer: segment fixtures and compare the masks with the sim segmentation camera.
 
   python -m tools.tests.seg_test --captures DIR [DIR ...] --out OUT [--models m1,m2,...]
 
-The segmenter sees only <capture>/<cam>/color.png. The scorer reads <capture>/gt/<cam>_labels.png
+Each fixture is played on the rig's camera topics (system_tests/fixture_pub.py, DIR/raw/) and grabbed by perception over
+ROS 2 (tools/tests/ros_harness.py -> perception/ros_capture.py, colour only); the segmenter sees only those frames.
+The scorer reads DIR/gt/<cam>_labels.png
 (labels from gen_piperx_rig.LABELS). Per camera with ground truth and per object:
   visible  (>= --min-px GT pixels)  -> must be detected with IoU >= --iou      (counts for PASS)
   partial  (0 < GT pixels < min-px, or cut by the image border with < --edge-min-px) -> reported only
@@ -109,13 +111,19 @@ def evaluate(a, mi, model, prompts, results, lines):
     if getattr(seg, "descriptions", None) is not None:
         seg.descriptions = dict(a.descriptions)       # SigLIP texts from objects.yaml
     load_s = time.time() - t0
-    first = load_rgb(a.captures[0], capture_cams(a.captures[0])[0])
+    if not hasattr(a, "frames"):            # one ROS grab per fixture, shared by every model
+        from tools.tests.ros_harness import harness
+        a.frames = {}
+        for cap in a.captures:
+            with harness().play(cap):
+                a.frames[cap] = harness().grab(depth=False)
+    first = load_rgb(a.frames[a.captures[0]], capture_cams(a.frames[a.captures[0]])[0])
     seg.segment(first, prompts)                                   # warm-up (cudnn autotune, lazy init)
     rows, lat, checks = [], [], []
     for cap in a.captures:
         run = os.path.basename(os.path.normpath(cap))
-        for cam in capture_cams(cap):
-            rgb = load_rgb(cap, cam)
+        for cam in capture_cams(a.frames[cap]):
+            rgb = load_rgb(a.frames[cap], cam)
             for _ in range(a.repeat):
                 dets = seg.segment(rgb, prompts)
                 lat.append(dict(seg.timings))

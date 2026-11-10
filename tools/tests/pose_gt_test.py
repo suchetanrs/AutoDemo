@@ -1,8 +1,9 @@
-"""Pose-GT test (batch GP, SCOPING_POSE.md C6): 6D pose of every object in sim captures (perception/pose/estimator.py,
-objects.yaml prompts) vs the sim ground truth.
+"""Pose-GT test (batch GP, SCOPING_POSE.md C6): 6D pose of every object in sim fixtures vs the sim ground truth, through
+perception's ROS 2 interface: the fixture is played on the rig's topics (system_tests/fixture_pub.py), the perception node
+grabs it and answers /perception/perceive/<scene> (the smallest objects.yaml scene holding the GT objects); the poses
+scored are the ones it publishes on /perception/detections (vision_msgs/Detection3DArray). tools/tests/ros_harness.py.
 
   python -m tools.tests.pose_gt_test --captures DIR [DIR ...] --out OUT [--names N ...] [--backends foundationpose[,cpu]]
-         [--masks-from OUT_OF_AN_EARLIER_RUN]
 
 Scorer only: <capture>/gt/object_poses.json (world poses of the mesh frames). Instances of one model (vial_1.., dish_1..)
 are matched to the GT by position (closest first). Errors: translation of the mesh frame |t - t_gt| (3D, also xy / z),
@@ -29,13 +30,13 @@ def gt_poses(capture):
     return {n: rgbd.pose_matrix(p[:3], rgbd.q2R(*p[3:7])) for n, p in js["poses"].items()}
 
 
-def generic_poses(cap, specs, scenes, objs, seg, out, backend):
-    from perception.capture_io import segment_objects
-    md = os.path.join(out, "masks_generic")
-    if seg is not None:
-        segment_objects(seg, cap, md, objs, specs)
-    r = est.estimate_capture(cap, md, objs, specs, backend_name=backend)
-    return {k: np.array(v["T_obj"]) for k, v in r.items() if k != "_meta" and v.get("ok")}, r
+def scene_for(gt, specs, scenes):
+    """Smallest objects.yaml scene that has every GT object's class."""
+    need = {est.key_class(g, specs) for g in gt}
+    ok = [k for k, objs in scenes.items() if need <= set(objs)]
+    if not ok:
+        raise ValueError(f"no objects.yaml scene holds {sorted(need)}")
+    return min(ok, key=lambda k: len(scenes[k]))
 
 
 def match(gt, est_T, specs):
@@ -67,7 +68,6 @@ def main():
     ap.add_argument("--names", nargs="*", default=None, help="display names of the captures (default: dir basenames)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--backends", default="foundationpose")
-    ap.add_argument("--masks-from", default="", help="reuse OUT/<cap>/masks_* of an earlier run instead of segmenting")
     ap.add_argument("--trans-tol", type=float, default=3.0)
     ap.add_argument("--rot-tol", type=float, default=4.0)
     ap.add_argument("--overlays", type=int, default=1)
@@ -75,31 +75,27 @@ def main():
     specs, scenes = est.load_specs()
     backends = a.backends.split(",")
     names = a.names or [os.path.basename(os.path.normpath(c)) for c in a.captures]
-    seg = None
-    if not a.masks_from:
-        from perception.segmentation.segmenter import make_segmenter
-        seg = make_segmenter("gdino-base+sam2.1-large+siglip")
+    from tools.tests.ros_harness import detections, harness
+    h = harness()
     results, lines, ok_all = {}, [], True
     worst = {b: {} for b in backends}
     for cap, name in zip(a.captures, names):
         gt = gt_poses(cap)
-        objs = [o for o in specs if any(est.key_class(g, specs) == o for g in gt)]
+        scene = scene_for(gt, specs, scenes)
         od = os.path.join(a.out, name)
         os.makedirs(od, exist_ok=True)
-        if a.masks_from:
-            import shutil
-            src = os.path.join(a.masks_from, name)
-            for d in os.listdir(src):
-                if d.startswith("masks_") and not os.path.exists(os.path.join(od, d)):
-                    shutil.copytree(os.path.join(src, d), os.path.join(od, d))
         rec = {}
         for b in backends:
             t0 = time.time()
-            Ts, raw = generic_poses(cap, specs, scenes, objs, seg, od, b)
-            json.dump(raw, open(os.path.join(od, f"{b}.json"), "w"), indent=1, default=float)
-            if a.overlays:
-                from perception.pose.overlay import render_capture
-                render_capture(cap, raw, os.path.join(od, b), specs)
+            with h.play(cap):
+                resp, det, facts = h.perceive(scene, out_dir=os.path.abspath(os.path.join(od, b)), backend=b,
+                                              render=bool(a.overlays), rerun=False)
+            if det is None:
+                print(f"{name} {b}: perceive failed: {resp}", flush=True)
+            dd = detections(det) if det is not None else {}
+            Ts = {k: T for k, (_, _, T) in dd.items()}
+            raw = {k: {"score": sc, "object": cls} for k, (cls, sc, _) in dd.items()}
+            raw["_meta"] = dict((facts or {}).get("meta") or {}, response=resp)
             dt = time.time() - t0
             m = match(gt, Ts, specs)
             per = {}
