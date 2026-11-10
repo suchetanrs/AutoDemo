@@ -11,7 +11,6 @@ tool) talks to the sim or to the rig the same way. Everything runs in ONE contai
 | `rig/piperx_rig_system.py` | in-sim controller (gz Python system, 1 kHz): torque servo + gravity compensation, finger force control (per-command effort cap, centring), trajectory playback against sim time |
 | `ros/bridge.yaml` | ros_gz_bridge topics/services: clock, joint states, trajectory command + progress, cameras (lazy), status, world control |
 | `ros/sim_rig.py` | the rig's interface on top: FollowJointTrajectory + GripperCommand per arm, `/left|right/joint_states`, compressed camera topics |
-| `backends.py` | the pipeline's sim robot backend (`execution/interfaces.py`): a thin ROS 2 client of that interface (MoveIt image); no camera backend (perception reads the camera topics) |
 | `ros/rvl.py` | the rig's compressedDepth RVL encoder + raw depth unit per camera (sim_rig, test fixtures) |
 | `gz/build_gz.sh` | builds Kura (`ThirdParty/gazebo/ws`) and ros_gz (`ThirdParty/ros_gz/ws`) from source; `image` builds the two image stages |
 
@@ -35,7 +34,8 @@ ros_gz has no release for Kura: it is the `jazzy` branch built from source with 
 ```
 Inside the container `simulation/launch_sim.sh [--gui] [--run] [--no-ros] --scene rig|table_clean|vials [gen args]
 [-- CMD]` does the bring-up; the world starts PAUSED (unpause: `ros2 service call /world/<world>/control
-ros_gz_interfaces/srv/ControlWorld "{world_control: {pause: false}}"`, or `simulation/backends.py` does it).
+ros_gz_interfaces/srv/ControlWorld "{world_control: {pause: false}}"`, `--run`, or `system_tests/sim_test.py` in
+scored episodes). Task code has no sim backend: it talks to the perception and planning nodes over ROS 2, like on the rig.
 ROS settings (`tools/run.sh`): `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`, `ROS_DOMAIN_ID=73`,
 host network, CycloneDDS config `dds_configs/cyclonedds_local.xml` (`CYCLONEDDS_URI`: loopback only, big
 receive buffer + 64 KB fragments for camera frames; `ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT`, the XML decides). The MoveIt image (planning node) has its own

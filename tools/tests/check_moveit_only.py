@@ -12,8 +12,7 @@ Rules (comments and docstrings are ignored):
   4. MoveIt's IK (set_from_ik) is called only in planning/server/motion.py; trajectories reach the rig only from the
      planning node (planning/server/: rig.execute of a MoveIt plan), never from task code (no robot.execute
      elsewhere in the pipeline), i.e. only MoveIt trajectories are executed;
-  5. no np.interp / linspace resampling of joint trajectories, except the sim backend's tracking-error measurement
-     against a MoveIt trajectory (simulation/backends.py, never sent) and the in-sim controller's playback (simulation/rig/).
+  5. no np.interp / linspace resampling of joint trajectories, except the in-sim controller's playback (simulation/rig/).
 Allowed: real_rig/executor.py's desired() = expected position for the tracking monitor (linear between MoveIt's
 waypoints, never sent); real_rig/tests/ stimuli; tools/ (tests drive the sim directly).
 """
@@ -32,7 +31,7 @@ FORBIDDEN_DEFS = re.compile(
     r"in_bin_box|arm_points|grid_clearance|box_dist|wall_dist|bowl_clear|find_drop|_search_drop|scripted|exec_tq)\s*\(",
     re.M)
 POLY = re.compile(r"10\s*\*[^\n]{0,40}\*\*\s*3\s*-\s*15\s*\*|3\s*\*[^\n]{0,20}\*\*\s*2\s*-\s*2\s*\*[^\n]{0,20}\*\*\s*3")
-INTERP_OK = ("simulation/backends.py", "simulation/rig/")
+INTERP_OK = ("simulation/rig/",)
 MOTION = "planning/server/motion.py"            # the wrapper around MoveIt's IK / planning
 EXECUTORS = ("planning/server/", "real_rig/")   # planning node + the real rig's own executor (its backend)
 

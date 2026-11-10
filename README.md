@@ -277,22 +277,21 @@ scored episodes with `./run.sh test-e2e` / `test-full` (through the planner). Se
 
 The LEFT arm takes a 50 mL tube out of the yellow 2x2 rack by its blue cap and hands it to the RIGHT arm in front of the robot.
 The right hand grasps the body (at the CoM, below the cap) perpendicular to the tube axis and lays the tube FLAT on a free paper dish on
-the black tray (centred, along the dish diagonal), one tube per dish (V2, branch suchetan/vials_lying; task D placed it upright). Perception and MoveIt
-only, no sim state in the pipeline; sim-agnostic (CameraSource / RobotExecutor).
+the black tray (centred, along the dish diagonal), one tube per dish. The task is a ROS 2 client of the perception node and the
+planning node (`planning/client.py`) only: no MoveIt import, no sim state, the same on the sim and the rig.
 
 | Piece | Where |
 |---|---|
 | Scene | `gen_piperx_rig.py --scene vials --layout vials1\|vials2\|vials3` (world `piperx_vials`; rack, tray, dishes static; tubes `vial_1..3`); models `assets/{vial,rack,dish,tray}` from `assets/gen_assets.py` + `assets/specs.yaml` (real sizes; `dish` = beige tray, `tray` = black tray); rack / tray placement from the 2026-11-05 rig captures, dishes on the tray at `specs.yaml` `dish_layout` (real staggered layout: far middle, near left / right); tubes rest in the rack's conical seats (tip 4.3 mm over the rack base) |
 | Perception | step 1 via `/perception/perceive/vials` (objects.yaml scene `vials`: tube, rack, dish, tray prompts and instances): 6D pose of every tube / dish, the rack and the tray (`perception/pose/estimator.py`); `relations.vials_results`: upright / lying from the posed up axis, rack slots from the rack model's `holes`, dish occupancy from `inner_floor`, positional names |
-| Motion | `execution/vial_task.py`: everything planned before moving: left OMPL pre-grasp + Pilz LIN to the cap + LIN lift; handover search (tube centre x left heading x tube tilt about k = axis x left jaw, k horizontal so the tube cannot swing in the cap pinch; right grasps of the body at the CoM perpendicular to the axis (vial model.json: 75 mm over the tip of the empty conical tube; a MuJoCo pinch is a hinge about the jaw axis), closes at 2 N per finger (gripper effort; 10 N sank the sim fingers into the light tube); grasps = the vial's generated antipodal grasps (objects.yaml `grasps`, pad-centred) at the perceived / held tube pose, selected by `CAP_RULE` (cap, 30-60 deg down, toward the left base) and `BODY_RULE` (CoM +- 1 cm, perpendicular) with `planning/grasps/candidates.py`, jaws planned at the grasp's width, fit reported per plan (`grasp_fit` in the trace); IK with the other arm, closed jaws and the attached tube) -> one `both_arms` OMPL rendezvous, 2 s settle, right LIN approach, transfer (detach / attach), left LIN retreat + home; right OMPL carry to 8 cm over the lying place, LIN down (tube axis horizontal, 15-20 mm over the floor: the centred grasp's fingertips reach 2.6 mm past the tube), release, LIN retreat, home. No handover -> the left arm places directly (fallback, reported) |
-| Skills | `pick_vial_place_in_dish {vial, dish}` (`next` or names from `describe_scene`); `describe_scene` in the vial scene (`AUTODEMO_SCENE=vials`) lists tubes, rack slots, dishes, `vials_to_place`, `free_dishes` |
+| Motion | `execution/vial_task.py` on the planning API: perceive once, `load_scene` once, then per tube (nearest the left arm first): left `choose_grasp` over the vial's generated cap grasps (`CAP_RULE`, `planning/grasps/candidates.py`) -> pre-grasp, straight approach, close at 2 N per finger (10 N sank the sim fingers into the 12.5 g tube), attach, straight lift; left to the first handover pose with IK (tube centre x left heading x tilt about k = axis x left jaw, k horizontal so the tube cannot swing in the cap pinch; smallest left rotation first; a right-IK pre-check before moving), 2 s settle; right `choose_grasp` over the body grasps at the CoM perpendicular to the axis (`BODY_RULE`) on the held tube -> pre-grasp, straight approach, close, tube detached from the left / attached to the right, left opens, retreats, home; right `choose_grasp` over lying places on the free dishes (axis horizontal along a diagonal, 15-20 mm over the floor, hand rolled about the axis) -> carry, straight down, release, retreat, home. One verify perception call at the end; `[loop] LOOP_END` on `/table_clean/status` |
 | Scorer | `tools/vials_score.py` (GT, scorer only): every tube lying flat (axis < 20 deg from horizontal) with its centre in a dish's inner floor, one per dish, none elsewhere, both arms home |
 | Status (V2, 2026-11-06) | 1 tube 3/3, 2 tubes 2/2 (incl. seed 22); 3 tubes not passed: the far dish (0.616, -0.236) has no lying right-arm place with a <= 10 mm release (a 15 mm release reaches it in IK, not finished). The real backend still commands the right arm only |
 
 ```bash
-./run.sh vials-sim vials2          # dev: world + perception, then ./run.sh skill call ... (AUTODEMO_SCENE=vials)
-./run.sh vials-task --out /demo/output/vials_dev/t1      # one tube, no planner
-VIALS_EPISODES="v1|vials1||;v3|vials3|7|" ./run.sh test-vials   # scored planner episodes -> output/test_vials/
+./run.sh vials-sim vials2          # dev: world (running) + perception + planning nodes, idle
+./run.sh vials-task --out /demo/output/vials_dev/t1      # every tube (--max-tubes N, --plan-only: cap grasp choice only)
+VIALS_EPISODES="v1|vials1||;v3|vials3|7|" ./run.sh test-vials   # scored episodes (fresh planning node + vial task) -> output/test_vials/
 ```
 
 ## Notes on the MuJoCo plugin (as pinned)

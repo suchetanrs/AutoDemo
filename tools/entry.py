@@ -3,10 +3,10 @@
   python3 -m tools.entry [--backend sim|real] loop    --out DIR [--order cup,bowl,plate]   (execution/table_clean_loop.py)
   python3 -m tools.entry [--backend sim|real] skill   list | specs | tools | call NAME ... | end   (tasks/skills/cli.py)
   python3 -m tools.entry [--backend sim|real] planner [--backend mock|claude] [--out DIR] ...    (tasks/planner/run.py)
-  python3 -m tools.entry [--backend sim|real] vials   --out DIR [--vial next] [--dish next]   (execution/vial_task.py)
 
---backend (before the command; default $AUTODEMO_BACKEND or sim): sim = simulation/backends.py (ROS 2 client of the
-sim's rig interface), real = real_rig/backends.py (DDS to the rig); it also picks the MoveIt motion profile ($PIPERX_PROFILE). --no-unpause anywhere: another process unpauses the sim world
+--backend (before the command; default $AUTODEMO_BACKEND or sim): real = real_rig/backends.py (DDS to the rig); sim has
+no backend any more (task code talks to the sim over ROS 2 through the perception + planning nodes, e.g.
+execution/vial_task.py); it also picks the MoveIt motion profile ($PIPERX_PROFILE). --no-unpause anywhere: another process unpauses the sim world
 (system_tests/sim_test.py starts the MP4 first). perception/, planning/, execution/ and tasks/ never import a backend themselves.
 """
 import os
@@ -16,8 +16,7 @@ import sys
 def backends(name, unpause=True):
     """-> (CameraSource, RobotExecutor); both connect lazily (on first use)."""
     if name == "sim":
-        from simulation.backends import make
-        return make(unpause=unpause)
+        raise RuntimeError("no sim backend: talk to the sim through the perception + planning nodes (ROS 2)")
     if name == "real":
         from real_rig.backends import make
         return make()
@@ -28,7 +27,7 @@ def main(argv):
     backend = os.environ.get("AUTODEMO_BACKEND", "sim")
     if len(argv) >= 2 and argv[0] == "--backend":
         backend, argv = argv[1], argv[2:]
-    if not argv or argv[0] not in ("loop", "skill", "planner", "vials"):
+    if not argv or argv[0] not in ("loop", "skill", "planner"):
         print(__doc__)
         return 2
     cmd, rest = argv[0], argv[1:]
@@ -36,8 +35,6 @@ def main(argv):
     camera, robot = backends(backend, unpause="--no-unpause" not in rest)
     if cmd == "loop":
         from execution.table_clean_loop import main as run
-    elif cmd == "vials":
-        from execution.vial_task import main as run
     elif cmd == "skill":
         from tasks.skills.cli import main as run
     else:

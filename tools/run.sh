@@ -59,13 +59,15 @@
 #                       planner with --perceive-only (capture -> describe_scene -> stop; no skills, no motion) ->
 #                       output/planner_perceive/<LAYOUT>/: planner.log, planner/{transcript,planner_summary}.json and
 #                       planner/skills/01_describe_scene/cap/{perception.json,perceive.rrd,overlay_<cam>.png}
-# Task D, vials (left arm picks a tube from the rack, hands it to the right arm, which stands it in a free dish):
+# Vials (left arm picks each tube from the rack, hands it to the right arm, which lays it in a free dish):
 #   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; SKILL_JITTER=<seed>) + perception node + planning node,
-#                       idle, for `./run.sh skill ...` (describe_scene / pick_vial_place_in_dish) or `./run.sh vials-task`
-#   ./run.sh vials-task ARGS  one tube with execution/vial_task.py against a running vials-sim (--out DIR --vial --dish)
-#   ./run.sh test-vials  scored planner episodes ("place every tube into a free dish"; mock planner -> skills -> scorer
-#                       tools/vials_score.py): VIALS_EPISODES="name|layout|seed|gen;..." (default one vials1 nominal),
-#                       output/test_vials/<name>/ (summary, frames/), resumable like test-full
+#                       running, idle, for `./run.sh vials-task`
+#   ./run.sh vials-task ARGS  execution/vial_task.py (ROS 2 client of the perception + planning nodes) against a running
+#                       vials-sim: --out /demo/DIR [--max-tubes N] [--plan-only]
+#   ./run.sh test-vials  scored vial task episodes (sim + scorer tools/vials_score.py, perception node, a fresh planning node
+#                       + execution/vial_task.py per episode): VIALS_EPISODES="name|layout|seed|gen;..." (default one vials1
+#                       nominal), output/test_vials/<name>/ (summary, vials/vial_summary.json, frames/), resumable like
+#                       test-full (VIALS_FRESH=1 wipes); VIALS_TIMEOUT (1800 s) per task run
 # Regression tiers (tools/README.md "Regression"): no video (SIM_VIDEO=1 records the episodes; + SIM_CLOSEUP=1: a video-only close-up camera at the vials handover), sim profile at 2x speed
 #   ./run.sh test-quick  ~4 min, no episodes: static checks (layers, MoveIt-only, vial assets, generic pose, GT-free, assets regen in the gz image), mock planner +
 #                       skill registry, real_rig fake-arm tests, perception offline on tools/fixtures (pose image: T5 masks +
@@ -340,9 +342,9 @@ if [[ "$MODE" == skill ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_OUT -e LOOP_PROBE_CAPTURE -e LOOP_INJECT -e AUTODEMO_SCENE \
     -e VIAL_DIRECT $MOVEIT_IMAGE bash -c "$ROS_SRC"'; exec python3 -m tools.entry --backend sim skill "$@"' skill "${@:2}"
 fi
-if [[ "$MODE" == vials-task ]]; then
-  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e VIAL_DIRECT -e VIAL_PROBE_CAPTURE -e VIAL_GRASP_FRAMES -e VIAL_IK_S -e VIAL_PLAN_BUDGET_S $MOVEIT_IMAGE bash -c \
-    "$ROS_SRC"'; exec python3 -m tools.entry --backend sim vials "$@"' vials "${@:2}"
+if [[ "$MODE" == vials-task ]]; then   # ROS 2 client of the perception + planning nodes (vials-sim, or the rig)
+  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c "$ROS_SRC"'; exec python3 -m execution.vial_task "$@"' \
+    vial_task "${@:2}"
 fi
 if [[ "$MODE" == planner ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY -e AUTODEMO_SCENE $MOVEIT_IMAGE bash -c \
@@ -383,6 +385,15 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
       -e LOOP_INJECT -e LOOP_PROBE_CAPTURE -e AUTODEMO_SCENE -e VIAL_DIRECT -e VIAL_GRASP_FRAMES $MOVEIT_IMAGE bash -c \
       "$ROS_SRC; python3 -m tools.entry --backend sim planner --no-unpause --out /demo/$out/planner" > $out/planner.log 2>&1 || true
     tail -n 1 $out/planner.log | cut -c1-300
+  }
+  vial_driver() {   # vial task: a fresh planning node + execution/vial_task.py (MoveIt image); ROS 2 only, like on the rig
+    local out=$1
+    planning_node $PLAN $out/planning.log || { echo "planning node did not start"; return 1; }
+    timeout "${VIALS_TIMEOUT:-1800}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c \
+      "$ROS_SRC; python3 -m execution.vial_task --out /demo/$out/vials" > $out/vials.log 2>&1 || true
+    docker logs $PLAN > $out/planning.log 2>&1 || true
+    docker rm -f $PLAN >/dev/null 2>&1 || true
+    tail -n 1 $out/vials.log | cut -c1-300
   }
   episode() {   # episode <out dir under the repo root> [jitter seed] [extra gen_piperx_rig args] [driver]
     local out=$1 jit=${2:-} gen=${3:-} driver=${4:-loop_driver} rc=0 VIDEO_ARG=""
@@ -486,6 +497,33 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     find $OUT -name '*.rrd' -exec ls -l {} \; | tee -a $OUT/summary.txt
     exit $RC
   fi
+  vials_report() {   # vials_report OUT GT_RC NAMES: per episode the scorer (sim GT) + the vial task's own summary
+    python3 - "$@" <<'PY'
+import json, os, sys
+out, gt_rc, names = sys.argv[1], int(sys.argv[2]), sys.argv[3].split(",")
+def load(p):
+    try:
+        return json.load(open(p))
+    except (OSError, ValueError):
+        return {}
+n = 0
+for name in names:
+    sm, vs = load(f"{out}/{name}/summary.json"), load(f"{out}/{name}/vials/vial_summary.json")
+    ok = bool(sm.get("pass_all"))
+    n += ok
+    failed = [c["name"] for c in sm.get("checks", []) if not c["pass"]]
+    print(f"{'PASS' if ok else 'FAIL'}  {name}: scorer {len(sm.get('checks', [])) - len(failed)}/{len(sm.get('checks', []))}, "
+          f"episode {sm.get('wall_s')} s, task {vs.get('wall_s')} s: {vs.get('outcome')}, verified {vs.get('verified')}"
+          + (f"\n      FAILED checks: {failed}" if failed else ""))
+    for t in vs.get("tubes", []):
+        print(f"      {t['vial']} -> {t.get('dish')}: {t['outcome'][:120]} ({t.get('wall_s')} s, planning {t.get('plan_s')} s, "
+              f"fit {t.get('fit')}, jaws {t.get('jaws')})")
+print(f"{'PASS' if gt_rc == 0 else 'FAIL'}  task code free of sim GT APIs (gt_check.txt)")
+allok = n == len(names) and gt_rc == 0
+print(f"VIALS_TEST {'PASS' if allok else 'FAIL'} ({n}/{len(names)} episodes)")
+sys.exit(0 if allok else 1)
+PY
+  }
   episodes() {   # episodes OUT "name|layout|seed|gen;..." : scored planner episodes, resumable; summary via planner_report
     local OUT=$1 EPS=$2 NAMES="" STARTED=0 name layout seed gen spec t0 RC
     mkdir -p $OUT
@@ -502,11 +540,14 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
       [[ $STARTED == 1 ]] || { start_perception || { echo "perception node did not start"; return 1; }; STARTED=1; }
       echo "== episode $name (layout $layout, jitter seed: ${seed:-none}${gen:+, $gen}) $(date +%T)"
       t0=$(date +%s)
-      RC=0; episode $OUT/$name "$seed" "--layout $layout $gen" planner_driver || RC=$?
-      # key frames instead of a video: the scene camera at every perception capture (skill order)
+      RC=0; episode $OUT/$name "$seed" "--layout $layout $gen" ${EP_DRIVER:-planner_driver} || RC=$?
+      # key frames instead of a video: the scene camera at every perception capture (skill order / vial task calls)
       mkdir -p $OUT/$name/frames
       for c in $OUT/$name/planner/skills/*/cap*/; do
         [[ -f $c/cam_335lg/color.png ]] && cp $c/cam_335lg/color.png "$OUT/$name/frames/$(basename "$(dirname "$c")")_$(basename "$c").png"
+      done
+      for c in $OUT/$name/vials/*/; do
+        for f in $c/overlay_*.png; do [[ -f $f ]] && cp $f "$OUT/$name/frames/$(basename "$c")_$(basename "$f")"; done
       done
       printf '{"name": "%s", "layout": "%s", "seed": "%s", "gen": "%s"}\n' "$name" "$layout" "$seed" "$gen" > $OUT/$name/spec.json
       echo "{\"rc\": $RC, \"wall_s\": $(( $(date +%s) - t0 ))}" > $OUT/$name/result.json
@@ -517,7 +558,8 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
         [[ $RC == 0 ]] || cp -r $OUT/$name/frames "$m"/ 2>/dev/null || true
       fi
     done
-    python3 tools/reports/planner_report.py $OUT $GT_RC "$NAMES" | tee $OUT/summary.txt
+    if [[ "${EP_DRIVER:-}" == vial_driver ]]; then vials_report $OUT $GT_RC "$NAMES" | tee $OUT/summary.txt
+    else python3 tools/reports/planner_report.py $OUT $GT_RC "$NAMES" | tee $OUT/summary.txt; fi
     RC=${PIPESTATUS[0]}
     [[ -n "${SIM_METRICS_DIR:-}" ]] && cp $OUT/summary.txt $OUT/summary.json $OUT/gt_check.txt "$SIM_METRICS_DIR"/ 2>/dev/null
     return $RC
@@ -535,7 +577,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     OUT=output/test_vials
     [[ "${VIALS_FRESH:-0}" == 1 ]] && rm -rf $OUT
     mkdir -p $OUT && rm -f $OUT/DONE
-    episodes $OUT "${VIALS_EPISODES:-v1_nominal|vials1||}"
+    EP_DRIVER=vial_driver episodes $OUT "${VIALS_EPISODES:-v1_nominal|vials1||}"
     RC=$?
     touch $OUT/DONE
     exit $RC
