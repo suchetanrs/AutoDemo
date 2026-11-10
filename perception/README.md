@@ -6,8 +6,8 @@ Open3D + FoundationPose + Rerun; FoundationPose, nvdiffrast and pytorch3d are bu
 `docker/Dockerfile.pose.dockerignore`); sm_86/sm_89, i.e. tokyo04's L4 or the rig GPU, NOT the laptop). Weights are not baked in:
 HF weights download into `perception/.cache/` (git-ignored, mounted as HF_HOME), FoundationPose weights live in
 `perception/.cache/foundationpose/`. Everything object-specific (prompts, SigLIP descriptions, instance counts, symmetry,
-up axis, zoom crops, task role, which objects a scene has) is in `object_models/objects.yaml`; meshes and dimensions in
-`object_models/<model>/model.json`.
+up axis, zoom crops, task role, which objects a scene has) is in `assets/objects.yaml`; meshes and dimensions in
+`assets/<model>/model.json`.
 
 ## Segmentation: Grounding DINO + SAM 2.1 + SigLIP
 Default segmenter `gdino-base+sam2.1-large+siglip`.
@@ -57,7 +57,7 @@ overlay.png). For the scene camera the depth image has other intrinsics (848x480
 
 ## 6D pose of any known mesh: `pose/estimator.py`
 One estimator for any object with a mesh: (rgb, depth, K, mask, mesh) -> pose of the mesh frame (bottom centre, z up: the
-same T_obj execution already uses). **A new asset = its model dir + one entry in `object_models/objects.yaml`** (mesh dir,
+same T_obj execution already uses). **A new asset = its model dir + one entry in `assets/objects.yaml`** (mesh dir,
 prompt, instances, symmetry, up_axis, optional zoom / role); `estimator.py` holds no object names
 (`python3 tools/tests/check_generic_pose.py`, quick tier static step).
 

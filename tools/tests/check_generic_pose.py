@@ -17,7 +17,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 GENERIC = [os.path.join(ROOT, "perception", *p) for p in (("pose", "estimator.py"), ("pose", "rgbd.py"), ("pose", "overlay.py"),
                                                            ("pose", "rerun_view.py"), ("capture_io.py",))]
 REMOVED = [os.path.join(ROOT, "perception", "pose", f) for f in ("grasp_pose.py", "vial_pose.py", "grasp_render.py")]
-MODELS = os.path.join(ROOT, "perception", "object_models")
+sys.path.insert(0, ROOT)
+from assets import ASSETS  # noqa: E402
+MODELS = str(ASSETS)
 
 
 def main():

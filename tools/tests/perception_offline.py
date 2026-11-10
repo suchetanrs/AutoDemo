@@ -1,6 +1,6 @@
 """Quick-tier perception (step 1): T5 (seg_test) + pose-GT (pose_gt_test) on the sim fixtures and a GT-free sanity check
 of the real captures, in ONE process with ONE segmenter load (pose image). Prompts, instances and meshes come from
-perception/object_models/objects.yaml only.
+assets/objects.yaml only.
 
   python -m tools.tests.perception_offline --out OUT [--fixtures tools/fixtures] [--backend foundationpose|cpu]
 

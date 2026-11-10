@@ -15,7 +15,7 @@ Object + gripper only: no scene, no reachability (MoveIt filters later). Offline
 | `render_grasps.py` | MP4: the mesh alone, turning, gripper at the top-N grasps coloured by score; several .npz = side-by-side panels; `--features/--where` = only grasps matching a metrics expression | pyrender (EGL) |
 | `graspgenx_piperx_config.json` | the GraspGen-X `config.json` written for the PiperX (record; regenerate with `graspgenx_gripper.py`) | - |
 
-## Grasps .npz format (e.g. `perception/object_models/vial/grasps_graspgenx.npz`)
+## Grasps .npz format (e.g. `assets/vial/grasps_graspgenx.npz`)
 Sorted by score, best first.
 - `T_obj_tcp` (N,4,4) float32: PiperX TCP pose in the object MESH frame (model.json frame). TCP = `<arm>_tcp` of the URDF:
   X = jaw opening, Y = Z x X, Z = approach; the fingertips are 18 mm past the TCP along Z, the pad centre +0.9 mm.
@@ -27,10 +27,10 @@ Sorted by score, best first.
 
 ## Antipodal sampler (CPU, laptop or box; pip deps in `requirements.txt`)
 ```bash
-python3 -m planning.grasps.antipodal --model_dir perception/object_models/vial --out perception/object_models/vial/grasps_antipodal.npz
+python3 -m planning.grasps.antipodal --model_dir assets/vial --out assets/vial/grasps_antipodal.npz
 # thin walls / shallow features (table objects): also contacts 8 / 14 mm toward the fingertips (tips clear of the floor)
-for o in plate:400 bowl:400 cup:300; do python3 -m planning.grasps.antipodal --model_dir perception/object_models/${o%%:*} \
-  --out perception/object_models/${o%%:*}/grasps_antipodal.npz --points ${o##*:} --depths 0,0.008,0.014; done
+for o in plate:400 bowl:400 cup:300; do python3 -m planning.grasps.antipodal --model_dir assets/${o%%:*} \
+  --out assets/${o%%:*}/grasps_antipodal.npz --points ${o##*:} --depths 0,0.008,0.014; done
 ```
 250 surface samples -> ray to the opposite surface (<= stroke) -> friction cone (mu 0.4) -> contact midpoint on the pad
 centre, 24 approach directions around the jaw axis (random phase) -> python-fcl: no link (fingers, housing) in the object
@@ -46,9 +46,9 @@ cd ~/autodemo; ThirdParty/fetch.sh graspgenx            # GraspGen-X 44eb1d7 + c
 P=ThirdParty/graspgenx/src/.venv/bin/python; O=~/graspgenx_out
 $P -m planning.grasps.graspgenx_gripper --out $O/x_grippers/piperx
 $P -m planning.grasps.graspgenx_generate --object vial --gripper_dir $O/x_grippers/piperx --out $O/grasps_graspgenx.npz
-$P -m planning.grasps.grasp_metrics --grasps $O/grasps_graspgenx.npz --model_dir perception/object_models/vial \
+$P -m planning.grasps.grasp_metrics --grasps $O/grasps_graspgenx.npz --model_dir assets/vial \
    --regions cone:0:0.0163,body:0.0163:0.1025,cap:0.1025:0.1195 --use_case "left_cap=(region=='cap') & (elev_deg<=75)" --out m.json
-PYOPENGL_PLATFORM=egl $P -m planning.grasps.render_grasps --model_dir perception/object_models/vial --grasps $O/grasps_graspgenx.npz --out v.mp4
+PYOPENGL_PLATFORM=egl $P -m planning.grasps.render_grasps --model_dir assets/vial --grasps $O/grasps_graspgenx.npz --out v.mp4
 ```
 (The repo is a one-way mutagen replica on the box: write outputs outside ~/autodemo and rsync them back.)
 

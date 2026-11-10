@@ -1,5 +1,5 @@
 # Objects known to the generic pose estimator (perception/pose/estimator.py). A NEW ASSET = its model dir
-# (perception/object_models/<model>/: model.json + visual mesh, frame = bottom centre, z up, metres) + ONE entry here.
+# (assets/<model>/: model.json + visual mesh, frame = bottom centre, z up, metres) + ONE entry here.
 # The estimator code has no object names; everything object-specific is in this file or in model.json.
 #   model      model dir (default: the key)
 #   prompt     Grounding DINO phrases (segmenter); description: SigLIP verifier text (default: the first phrase)

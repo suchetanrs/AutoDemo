@@ -1,7 +1,7 @@
 """Grasp candidates at run time (step 2): an object's offline grasps -> world TCP poses at its step-1 pose -> task rule
 -> ranked list for MoveIt (IK, planning-scene collisions and paths are MoveIt's). numpy + yaml only (MoveIt image).
 
-The grasp file of an object is `grasps:` of its perception/object_models/objects.yaml entry, in its model dir (format:
+The grasp file of an object is `grasps:` of its assets/objects.yaml entry, in its model dir (format:
 README.md "Grasps .npz format"; TCP pose in the mesh frame). A rule is a dict, every key optional:
   z          (lo, hi)  pad centre height along the object's z axis [m, object frame]
   com        max distance of the pad centre from model.json `com` [m] (also ranks by that distance)
@@ -24,10 +24,10 @@ import os
 import numpy as np
 import yaml
 
+from assets import ASSETS
 from planning import piperx_kin as pk
 
-MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "perception", "object_models")
+MODELS = str(ASSETS)
 PAD_Z = pk.Rig().finger_pad("left")["z_mid"]        # pad centre along the approach, TCP frame (same finger both arms)
 FLIP = np.diag([-1.0, -1.0, 1.0, 1.0])               # 180 deg about the approach (TCP z)
 

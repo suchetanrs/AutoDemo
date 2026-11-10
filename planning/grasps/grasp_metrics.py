@@ -1,6 +1,6 @@
 """Quality of a grasps .npz on its object mesh, object + gripper only (no scene, no reachability) -> JSON.
 
-  python3 -m planning.grasps.grasp_metrics --grasps G.npz --model_dir perception/object_models/vial \
+  python3 -m planning.grasps.grasp_metrics --grasps G.npz --model_dir assets/vial \
       [--regions cone:0:0.0163,body:0.0163:0.1025,cap:0.1025:0.1195] [--axis 0,0,1] \
       [--use_case "left_cap=(region=='cap') & (elev_deg<=75)"] --out metrics.json [--features features.npz]
 

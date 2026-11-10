@@ -16,6 +16,7 @@ import os
 
 import numpy as np
 
+from assets import ASSETS
 from planning import piperx_kin as pk
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -66,7 +67,7 @@ def load_obj(path):
 
 class ObjModel:
     def __init__(self, name):
-        d = os.path.join(ROOT, "perception", "object_models", name)
+        d = os.path.join(ASSETS, name)
         with open(os.path.join(d, "model.json")) as f:
             self.meta = json.load(f)
         self.name = name

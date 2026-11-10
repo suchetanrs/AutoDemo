@@ -1,6 +1,6 @@
 """Antipodal grasps of a parallel gripper (planning/grasps/gripper.py) on an object model mesh -> grasps .npz (CPU).
 
-Generic: any perception/object_models/<model>/ dir (mesh = model.json "visual", convex collision pieces for penetration)
+Generic: any assets/<model>/ dir (mesh = model.json "visual", convex collision pieces for penetration)
 and any ParallelGripper. The ACRONYM / GraspGen data recipe without physics:
   1. sample surface points p with their face normals n; cast a ray from p along -n through the object: the exit point q
      (first hit) within the stroke is the opposite contact
@@ -16,8 +16,8 @@ and any ParallelGripper. The ACRONYM / GraspGen data recipe without physics:
      pad half-length) + 0.2 width margin (stroke - width, saturating at --margin)
 Output: T_obj_tcp / score / width / meta (planning/grasps/README.md) + contacts (N,2,3) (p, q; object frame), best 1st.
 
-  python3 -m planning.grasps.antipodal --model_dir perception/object_models/vial \
-      --out perception/object_models/vial/grasps_antipodal.npz [--points 250 --approaches 24 --mu 0.4]
+  python3 -m planning.grasps.antipodal --model_dir assets/vial \
+      --out assets/vial/grasps_antipodal.npz [--points 250 --approaches 24 --mu 0.4]
 """
 import argparse
 import itertools

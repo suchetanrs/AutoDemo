@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static check (quick tier): the vial-scene object models (perception/object_models/{vial,rack,dish,tray}) match the
+"""Static check (quick tier): the vial-scene object models (assets/{vial,rack,dish,tray}) match the
 real objects within 1 mm. Measures the generated meshes, not model.json alone. The expected numbers are the user's
 (2026-11-09: LabXprt 50 mL tube drawing, rack STL, tray sizes), typed here independently of vial_scene.yaml.
 numpy + pyyaml only (host python).
@@ -13,7 +13,9 @@ import sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-M = os.path.join(ROOT, "perception", "object_models")
+sys.path.insert(0, ROOT)
+from assets import ASSETS  # noqa: E402
+M = str(ASSETS)
 TOL = 0.001
 fails = []
 

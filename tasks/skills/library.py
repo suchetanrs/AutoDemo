@@ -18,7 +18,7 @@ import time
 
 from .registry import RESULT_BASE, Skill, register
 
-# what a planner needs to know about each pickable object (sizes from perception/object_models/<name>/model.json)
+# what a planner needs to know about each pickable object (sizes from assets/<name>/model.json)
 OBJECTS = {
     "bowl": "the pink bowl (21.8 cm across, 8.5 cm deep)",
     "plate": "the beige 3-compartment plate (25 x 20 x 2.2 cm)",

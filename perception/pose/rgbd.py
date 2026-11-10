@@ -12,9 +12,11 @@ import os
 import numpy as np
 from scipy import ndimage
 
+from assets import ASSETS
+
 ROOT = os.environ.get("AUTODEMO_ROOT",
                       os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-MODELS = os.path.join(ROOT, "perception", "object_models")
+MODELS = str(ASSETS)
 R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
 # floor area used for the table plane: the lightbox's inner faces (planning/robot_description/rig_geometry.json, generated)
 _GEO = os.path.join(ROOT, "planning", "robot_description", "rig_geometry.json")

@@ -3,17 +3,18 @@
 VLA data generation on the bimanual PiperX rig: Gazebo Kura + MuJoCo sim, Grounded-SAM2 + FoundationPose perception,
 MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task planner.
 
-## Layout (7 folders + `ThirdParty/`; run everything from the repo root, `./run.sh MODE` -> `tools/run.sh`)
+## Layout (7 folders + `ThirdParty/` + `assets/`; run everything from the repo root, `./run.sh MODE` -> `tools/run.sh`)
 
 | Folder | What | May import |
 |---|---|---|
-| `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`; sources + workspace in `ThirdParty/gazebo/`), rig/world generator + in-sim controller (`rig/`), object assets (`assets/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`), `sim_test.py` | anything |
-| `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `service/` (HTTP server + numpy client), `capture_io.py`, `object_models/` (meshes + `objects.yaml`), `docker/` (the pose image) | planning |
-| `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `object_models/<m>/grasps_*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
+| `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`; sources + workspace in `ThirdParty/gazebo/`), rig/world generator + in-sim controller (`rig/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`), `sim_test.py` | anything |
+| `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `service/` (HTTP server + numpy client), `capture_io.py`, `docker/` (the pose image) | planning |
+| `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `assets/<m>/grasps/*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
 | `tasks/` | `skills/` (registry + skills), `planner/` (LLM task planner) | execution, perception, planning |
 | `tools/` | `run.sh`, `entry.py` (`--backend sim\|real` factory), `tests/`, `reports/`, scorer, fixtures | anything |
 | `ThirdParty/` | third-party modules, one folder each with `MANIFEST` + `patches/` (table: `ThirdParty/README.md`): `gazebo/` (Kura `kura.repos`, 3 patches, git-ignored workspace `ws/`), `agx_arm_urdf/` (AgileX PiperX meshes, MIT), `foundationpose/`, `nvdiffrast/`, `pytorch3d/` (pose image), `graspgenx/` (offline grasps); `fetch.sh` clones the pinned sources into `<module>/src` (git-ignored) and applies the patches | - |
+| `assets/` | object models, the ONE source for sim, perception, MoveIt and grasps: `specs.yaml` (every object's dimensions, mass, colour) -> `gen_assets.py` -> `<obj>/{<obj>.obj, collision/, model.json}` (committed), `<obj>/grasps/<gripper>_<method>.npz`, `objects.yaml` (perception metadata); code finds it via `from assets import ASSETS` | - |
 | `real_rig/` | real backends (DDS camera, FollowJointTrajectory executor), link check, `description/` (rig snapshot -> robot_description generator), `calibration/` | anything |
 
 perception/, planning/, execution/ and tasks/ never import simulation/ or real_rig/ (`python3 tools/tests/check_layers.py`).
@@ -128,7 +129,7 @@ python3 real_rig/description/gen_rig_description.py            # regenerate from
 python3 real_rig/description/gen_rig_description.py --check    # exit 1 if the files on disk differ
 python3 real_rig/description/gen_rig_description.py --from-capture <raw capture>/meta_raw.json   # /tf_static from a capture
 python3 real_rig/description/gen_rig_description.py --live [--dry-run]   # refresh rig_snapshot/ from the running rig, then generate
-python3 simulation/assets/gen_table_assets.py               # perception/object_models/ from measured.yaml (run in the gz image: trimesh)
+python3 simulation/assets/gen_table_assets.py               # assets/ from measured.yaml (run in the gz image: trimesh)
 ```
 `--live` is read-only: one throwaway `--rm` container on the rig (`ros2-ws:jazzy`, host net,
 `ROS_DOMAIN_ID=27`, CycloneDDS) running `real_rig/description/rig_live_dump.py` from stdin: subscriptions to
@@ -190,8 +191,8 @@ The rig plus the real objects (plate, bowl, tub; task S adds a red cup). Sim obj
 
 | Path | What |
 |---|---|
-| `simulation/assets/gen_table_assets.py` -> `perception/object_models/{plate,bowl,bin,cup}/` | Procedural meshes (tracked: the "known object models"): visual OBJ, one OBJ per convex collision piece, `model.json` (size, mass, COM, inertia, colour) |
-| `perception/object_models/vial_scene.yaml` -> `perception/object_models/{vial,rack,dish,tray}/` | The vial scene's REAL objects, single source of their dimensions (same files on the rig and in sim): LabXprt 50 mL conical tube (119.5 mm with the cap, body 29.15 mm, cap 34.79 x 17 mm, 12.5 g, empty), the rack from its exact STL (`rack/centrifuge_vial_rack_v6.stl`, mm; collision = convex pieces of the measured hole profile, so tubes sit IN the conical seats), beige trays (`dish`) 150 x 150 x 25 mm 5 mm over the black tray floor, black tray 350 x 450 mm with 25 mm walls; checked by `tools/tests/check_vial_assets.py` (quick tier, static) |
+| `simulation/assets/gen_table_assets.py` -> `assets/{plate,bowl,bin,cup}/` | Procedural meshes (tracked: the "known object models"): visual OBJ, one OBJ per convex collision piece, `model.json` (size, mass, COM, inertia, colour) |
+| `assets/vial_scene.yaml` -> `assets/{vial,rack,dish,tray}/` | The vial scene's REAL objects, single source of their dimensions (same files on the rig and in sim): LabXprt 50 mL conical tube (119.5 mm with the cap, body 29.15 mm, cap 34.79 x 17 mm, 12.5 g, empty), the rack from its exact STL (`rack/centrifuge_vial_rack_v6.stl`, mm; collision = convex pieces of the measured hole profile, so tubes sit IN the conical seats), beige trays (`dish`) 150 x 150 x 25 mm 5 mm over the black tray floor, black tray 350 x 450 mm with 25 mm walls; checked by `tools/tests/check_vial_assets.py` (quick tier, static) |
 | `simulation/rig/gen_piperx_rig.py --scene table_clean` | `simulation/worlds/piperx_table_clean.sdf` + `simulation/models/table_*` (generated, git-ignored); poses in `TABLE_CLEAN_POSES` (measured on the rig); `--layout cup_only` / `cup_on_plate` (task S) adds the red cup |
 
 - Objects (task M: measured on the real rig, `real_rig/description/measured.yaml`): plate 21 x 21 x 2.1 cm,
@@ -211,7 +212,7 @@ The rig plus the real objects (plate, bowl, tub; task S adds a red cup). Sim obj
 
 Capture -> text-prompted instance masks (Grounding DINO + SAM 2.1 + SigLIP) -> 6D pose of every instance of every known
 mesh (FoundationPose + multi-view ICP + depth-consistency score) -> scene relations (in_bin, on_top_of, rack slots, dish
-occupancy, lying). Everything object-specific is in `perception/object_models/objects.yaml` + the model dirs: **a new
+occupancy, lying). Everything object-specific is in `assets/objects.yaml` + the model dirs: **a new
 asset = its model dir + one objects.yaml entry**. One image, `autodemo-perception-pose` (`./run.sh pose-build`; tokyo04 /
 sm_86-89 GPUs, not the laptop). No sim object poses in the pipeline (tests score against `<capture>/gt/`).
 
@@ -270,7 +271,7 @@ The loop above as callable skills in a registry (`skills/`): `describe_scene`, `
 `go_home`, each with a JSON-schema tool description (LLM tool format) and a structured result (success, failure
 code, retries, timings, perception postcondition). `./run.sh skill-sim [LAYOUT]` + `./run.sh skill call NAME`,
 scored episodes with `./run.sh test-e2e` / `test-full` (through the planner). See [tasks/skills/README.md](tasks/skills/README.md). The red cup
-(`perception/object_models/cup/`, 9 x 9.5 cm, 120 g) can stand on the plate (`--layout cup_on_plate`).
+(`assets/cup/`, 9 x 9.5 cm, 120 g) can stand on the plate (`--layout cup_on_plate`).
 
 ## Vials: rack -> handover -> dish (`./run.sh test-vials`, task D)
 
@@ -281,7 +282,7 @@ only, no sim state in the pipeline; sim-agnostic (CameraSource / RobotExecutor).
 
 | Piece | Where |
 |---|---|
-| Scene | `gen_piperx_rig.py --scene vials --layout vials1\|vials2\|vials3` (world `piperx_vials`; rack, tray, dishes static; tubes `vial_1..3`); models `perception/object_models/{vial,rack,dish,tray}` from `gen_table_assets.py` + `vial_scene.yaml` (real sizes; `dish` = beige tray, `tray` = black tray); rack / tray placement from the 2026-11-05 rig captures, dishes on the tray at `vial_scene.yaml` `dish_layout` (real staggered layout: far middle, near left / right); tubes rest in the rack's conical seats (tip 4.3 mm over the rack base) |
+| Scene | `gen_piperx_rig.py --scene vials --layout vials1\|vials2\|vials3` (world `piperx_vials`; rack, tray, dishes static; tubes `vial_1..3`); models `assets/{vial,rack,dish,tray}` from `gen_table_assets.py` + `vial_scene.yaml` (real sizes; `dish` = beige tray, `tray` = black tray); rack / tray placement from the 2026-11-05 rig captures, dishes on the tray at `vial_scene.yaml` `dish_layout` (real staggered layout: far middle, near left / right); tubes rest in the rack's conical seats (tip 4.3 mm over the rack base) |
 | Perception | step 1 via `POST /perceive_vials` (objects.yaml scene `vials`: tube, rack, dish, tray prompts and instances): 6D pose of every tube / dish, the rack and the tray (`perception/pose/estimator.py`); `relations.vials_results`: upright / lying from the posed up axis, rack slots from the rack model's `holes`, dish occupancy from `inner_floor`, positional names |
 | Motion | `execution/vial_task.py`: everything planned before moving: left OMPL pre-grasp + Pilz LIN to the cap + LIN lift; handover search (tube centre x left heading x tube tilt about k = axis x left jaw, k horizontal so the tube cannot swing in the cap pinch; right grasps of the body at the CoM perpendicular to the axis (vial model.json: 75 mm over the tip of the empty conical tube; a MuJoCo pinch is a hinge about the jaw axis), closes at 2 N per finger (gripper effort; 10 N sank the sim fingers into the light tube); grasps = the vial's generated antipodal grasps (objects.yaml `grasps`, pad-centred) at the perceived / held tube pose, selected by `CAP_RULE` (cap, 30-60 deg down, toward the left base) and `BODY_RULE` (CoM +- 1 cm, perpendicular) with `planning/grasps/candidates.py`, jaws planned at the grasp's width, fit reported per plan (`grasp_fit` in the trace); IK with the other arm, closed jaws and the attached tube) -> one `both_arms` OMPL rendezvous, 2 s settle, right LIN approach, transfer (detach / attach), left LIN retreat + home; right OMPL carry to 8 cm over the lying place, LIN down (tube axis horizontal, 15-20 mm over the floor: the centred grasp's fingertips reach 2.6 mm past the tube), release, LIN retreat, home. No handover -> the left arm places directly (fallback, reported) |
 | Skills | `pick_vial_place_in_dish {vial, dish}` (`next` or names from `describe_scene`); `describe_scene` in the vial scene (`AUTODEMO_SCENE=vials`) lists tubes, rack slots, dishes, `vials_to_place`, `free_dishes` |

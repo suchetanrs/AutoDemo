@@ -1,6 +1,6 @@
 """GraspGen-X grasps for one object model mesh -> grasps .npz in OUR TCP convention (run in the GraspGen-X venv, GPU).
 
-Input: an object model dir (perception/object_models/<model>/, mesh = model.json "visual") or an objects.yaml key, and a
+Input: an object model dir (assets/<model>/, mesh = model.json "visual") or an objects.yaml key, and a
 GraspGen-X gripper dir (planning/grasps/graspgenx_gripper.py). Diffusion sampler of GraspGen-X's mesh demo
 (scripts/demo_object_mesh.py: surface samples centred on their mean, GraspGenXSampler.run_inference), `--passes` passes of
 `--num_grasps` candidates each, ALL candidates kept with their discriminator score (no threshold, no top-k).
@@ -27,11 +27,12 @@ import numpy as np
 import trimesh
 import yaml
 
+from assets import ASSETS
 from planning.grasps.geometry import GraspGeometry, load_model
 from planning.grasps.gripper import ParallelGripper
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-MODELS = os.path.join(REPO, "perception", "object_models")
+MODELS = str(ASSETS)
 
 
 def model_dir_of(obj):
@@ -50,7 +51,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--model_dir")
-    src.add_argument("--object", help="key in perception/object_models/objects.yaml")
+    src.add_argument("--object", help="key in assets/objects.yaml")
     ap.add_argument("--gripper_dir", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--graspgenx", default=os.path.join(REPO, "ThirdParty", "graspgenx", "src"),

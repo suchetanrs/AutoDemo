@@ -25,7 +25,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-# Prompts and verifier descriptions come from the caller (perception/object_models/objects.yaml via
+# Prompts and verifier descriptions come from the caller (assets/objects.yaml via
 # perception/capture_io.segment_objects): the verifier text of an object = seg.descriptions[obj], else its first phrase.
 # Scene negatives for the verifier:
 NEGATIVES = ["a beige floor", "a grey wall", "a black robot gripper", "a grey robot arm"]

@@ -21,7 +21,7 @@ TOUCH = 0.001       # contact band [m]
 
 
 def load_model(model_dir):
-    """(trimesh of the visual mesh, model.json dict, [convex collision pieces]) of a perception/object_models/<model>/."""
+    """(trimesh of the visual mesh, model.json dict, [convex collision pieces]) of a assets/<model>/."""
     import json
     import os
     meta = json.load(open(os.path.join(model_dir, "model.json")))

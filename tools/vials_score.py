@@ -22,9 +22,10 @@ from gz.msgs.pose_v_pb2 import Pose_V
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from planning import piperx_kin as pk  # noqa: E402
 from tools.table_clean_score import GT, check, q2R  # noqa: E402
+from assets import ASSETS  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODELS = os.path.join(ROOT, "perception", "object_models")
+MODELS = str(ASSETS)
 SETTLE_MAX_S = 10.0
 TILT_MAX = 20.0             # axis tilt from HORIZONTAL (V2: the tube lies on the dish)
 

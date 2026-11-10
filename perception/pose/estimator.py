@@ -1,7 +1,7 @@
 """Generic 6D pose of any known mesh (batch GP, SCOPING_POSE.md C2): (rgb, depth, K, mask, mesh) -> pose of the mesh frame.
 
 No object names and no per-object branches in this file: everything object-specific comes from
-perception/object_models/objects.yaml (mesh dir, prompt, instances, symmetry, up_axis) and the model dir's model.json
+assets/objects.yaml (mesh dir, prompt, instances, symmetry, up_axis) and the model dir's model.json
 (colours for render-and-compare). A new asset = a model dir + one objects.yaml entry.
 
 Pipeline (estimate_capture, one capture = several calibrated RGB-D cameras + instance masks <cam>/<key>[_i]_mask.png):
@@ -19,7 +19,7 @@ Backend "cpu" (no GPU, no learned part): hypotheses = mesh up-axis to world z (a
 cloud centre, then the same ICP + scoring. Never reads <capture>/gt/ or any sim object pose.
 
   from perception.pose.estimator import estimate_pose, estimate_capture
-  r = estimate_pose(rgb, depth, K, mask, "perception/object_models/<model>", T_world_cam=T)   # one view
+  r = estimate_pose(rgb, depth, K, mask, "assets/<model>", T_world_cam=T)   # one view
   res = estimate_capture(capture_dir, masks_dir, scenes["<scene>"])     # {instance key: result} (load_specs)
 """
 from __future__ import annotations
