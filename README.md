@@ -13,11 +13,11 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
 | `tasks/` | `skills/` (registry + skills), `planner/` (LLM task planner) | execution, perception, planning |
 | `tools/` | `run.sh`, `entry.py` (`--backend sim\|real` factory), `tests/`, `reports/`, scorer, fixtures | anything |
-| `ThirdParty/` | third-party modules, one folder each with `MANIFEST` + `patches/` (table: `ThirdParty/README.md`): `gazebo/` (Kura `kura.repos`, 3 patches, git-ignored workspace `ws/`), `agx_arm_urdf/` (AgileX PiperX meshes, MIT) | - |
+| `ThirdParty/` | third-party modules, one folder each with `MANIFEST` + `patches/` (table: `ThirdParty/README.md`): `gazebo/` (Kura `kura.repos`, 3 patches, git-ignored workspace `ws/`), `agx_arm_urdf/` (AgileX PiperX meshes, MIT), `foundationpose/`, `nvdiffrast/`, `pytorch3d/` (pose image), `graspgenx/` (offline grasps); `fetch.sh` clones the pinned sources into `<module>/src` (git-ignored) and applies the patches | - |
 | `real_rig/` | real backends (DDS camera, FollowJointTrajectory executor), link check, `description/` (rig snapshot -> robot_description generator), `calibration/` | anything |
 
 perception/, planning/, execution/ and tasks/ never import simulation/ or real_rig/ (`python3 tools/tests/check_layers.py`).
-Generated (git-ignored): `simulation/models/`, `simulation/worlds/`, `ThirdParty/gazebo/ws/`, `output/`, `perception/.cache/`.
+Generated (git-ignored): `simulation/models/`, `simulation/worlds/`, `ThirdParty/gazebo/ws/`, `ThirdParty/*/src/` (`ThirdParty/fetch.sh`), `output/`, `perception/.cache/`.
 
 ## Why it's built from source
 
@@ -216,7 +216,7 @@ asset = its model dir + one objects.yaml entry**. One image, `autodemo-perceptio
 sm_86-89 GPUs, not the laptop). No sim object poses in the pipeline (tests score against `<capture>/gt/`).
 
 ```bash
-./run.sh pose-build                  # autodemo-perception-pose:latest (weights: README of perception/, "EC2")
+./run.sh pose-build                  # ThirdParty/fetch.sh (FoundationPose, nvdiffrast, pytorch3d) + autodemo-perception-pose:latest (weights: README of perception/, "EC2")
 ./run.sh seg-capture [DIR]           # one synchronized RGB/depth/camera_info set per camera (simulation/bridge/capture_frames.py)
 ./run.sh pose-capture OUT vials vials_lying 7   # the same with gt/object_poses.json for any layout
 ./run.sh seg-serve                   # HTTP service 127.0.0.1:47200 (/perceive, /perceive_vials, /estimate, /segment*)

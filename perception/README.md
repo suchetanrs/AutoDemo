@@ -1,7 +1,9 @@
 # Perception (step 1): masks + 6D pose of any known object
 
 One image, `autodemo-perception-pose:latest` (`./run.sh pose-build`, `docker/Dockerfile.pose`: segmenter requirements +
-Open3D + FoundationPose + Rerun; sm_86/sm_89, i.e. tokyo04's L4 or the rig GPU, NOT the laptop). Weights are not baked in:
+Open3D + FoundationPose + Rerun; FoundationPose, nvdiffrast and pytorch3d are built from the pinned clones that
+`ThirdParty/fetch.sh` puts in `ThirdParty/<module>/src` (+ `ThirdParty/<module>/patches`; build context = repo root,
+`docker/Dockerfile.pose.dockerignore`); sm_86/sm_89, i.e. tokyo04's L4 or the rig GPU, NOT the laptop). Weights are not baked in:
 HF weights download into `perception/.cache/` (git-ignored, mounted as HF_HOME), FoundationPose weights live in
 `perception/.cache/foundationpose/`. Everything object-specific (prompts, SigLIP descriptions, instance counts, symmetry,
 up axis, zoom crops, task role, which objects a scene has) is in `object_models/objects.yaml`; meshes and dimensions in
@@ -59,7 +61,7 @@ same T_obj execution already uses). **A new asset = its model dir + one entry in
 prompt, instances, symmetry, up_axis, optional zoom / role); `estimator.py` holds no object names
 (`python3 tools/tests/check_generic_pose.py`, quick tier static step).
 
-- Learned part: NVlabs FoundationPose (model-based registration, commit a1b694b; weights refiner 2023-10-28-18-33-37 /
+- Learned part: NVlabs FoundationPose (model-based registration, commit a1b694b, `ThirdParty/foundationpose/MANIFEST`; weights refiner 2023-10-28-18-33-37 /
   scorer 2024-01-11-20-02-45, `perception/.cache/foundationpose/`, git-ignored) in the image `autodemo-perception-pose`
   (`./run.sh pose-build`, `docker/Dockerfile.pose`: torch 2.7.1 cu128 devel + nvdiffrast 0.4.0 + pytorch3d 0.7.9 CPU + warp
   1.8.1, built for sm_86/sm_89). Runs on tokyo04 (L4) / an Ada GPU, NOT on the laptop (Blackwell unsupported upstream).
