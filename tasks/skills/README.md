@@ -26,7 +26,7 @@ in the tub succeeds without moving ("already in the tub"): calls are idempotent.
 ## Use
 
 ```bash
-./run.sh skill-sim cup_on_plate        # terminal 1: sim + bridge + perception service (layouts: nominal,
+./run.sh skill-sim cup_on_plate        # terminal 1: sim + perception node (layouts: nominal,
                                        #   cup_only, cup_on_plate; SKILL_JITTER=<seed>); Ctrl-C stops everything
 ./run.sh skill list                    # terminal 2
 ./run.sh skill tools                   # LLM tool definitions (JSON)
@@ -37,11 +37,11 @@ in the tub succeeds without moving ("already in the tub"): calls are idempotent.
 python3 -m tools.tests.test_registry        # unit check, host, no sim (from )
 ```
 
-From Python (MoveIt image, next to a running sim + bridge + perception service):
+From Python (MoveIt image, next to a running sim + perception node):
 
 ```python
 from skills import registry, SkillContext
-ctx = SkillContext()                         # lazily: bridge client, then MoveIt only for action skills
+ctx = SkillContext()                         # lazily: robot backend client, then MoveIt only for action skills
 scene = registry.call("describe_scene", {}, ctx)
 res = registry.call("pick_cup_place_in_tub", {"max_attempts": 2}, ctx)
 tools = registry.tools()                     # -> Anthropic Messages API `tools=[...]`
@@ -63,7 +63,7 @@ tools = registry.tools()                     # -> Anthropic Messages API `tools=
   attempts are used up (task 7b rules: no identical retries on an unchanged scene). The loop summary (verdict,
   attempts, last outcome, first / last perception) is mapped to the result. `./run.sh table-clean` uses the same
   `Loop.run` with the full order (`cup,bowl,plate`).
-- `tasks/skills/context.py`: `SkillContext` holds one bridge client (UDP state port: one per process) and, only when an
+- `tasks/skills/context.py`: `SkillContext` holds one robot backend client (one per process) and, only when an
   action skill needs it, one `Loop` (MoveItPy). Each call writes to `<out_root>/<NN>_<skill>/`.
 - Perception (step 1, `perception/README.md`): the cup is an objects.yaml entry like any other object (prompt
   `red plastic cup`); `on_top_of` comes from the posed meshes (`perception/pose/relations.py`: A's centre over B's

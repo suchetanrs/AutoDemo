@@ -1,4 +1,4 @@
-"""Planner episode (MoveIt image, next to a running sim + bridge + perception service):
+"""Planner episode (MoveIt image, next to a running sim + perception node):
 
   python3 -m tools.entry [--backend sim|real] planner [--backend mock|claude] [--out DIR] [--max-turns 40] [--no-unpause] [--goal TEXT]
                                                       [--perceive-only]

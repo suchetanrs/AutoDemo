@@ -1,5 +1,5 @@
 # MoveItPy (moveit_cpp) node parameters. Execution is NOT done by MoveIt's controller
-# manager: piperx_moveit.api streams trajectories to the sim through the UDP bridge.
+# manager: piperx_moveit.api sends trajectories through the backend (the rig's FollowJointTrajectory actions).
 planning_scene_monitor_options:
   name: planning_scene_monitor
   robot_description: robot_description

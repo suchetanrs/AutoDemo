@@ -2,8 +2,8 @@
 """Task 7: closed-loop table cleaning from perception only (no sim ground truth in the loop).
 
 Runs in the MoveIt image (piperx-moveit-jazzy) with a CameraSource and a RobotExecutor (execution/interfaces.py;
-sim backend = UDP bridge to the gz sim, real backend = DDS to the rig, picked by tools/entry.py) next to:
-  - the perception service (pose image, `./run.sh seg-serve`-like, POST /perceive): step 1 = masks,
+sim backend = ROS 2 client of the sim's rig interface, real backend = DDS to the rig, picked by tools/entry.py) next to:
+  - the perception node (pose image, `./run.sh perception`, /perception/perceive/table): step 1 = masks,
     object poses, bin drop point and "in_bin" per object.
 This process never talks to Gazebo: it sees the world only through camera captures, the arm's
 joint state and the gripper opening (what the real rig has).

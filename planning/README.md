@@ -1,29 +1,18 @@
 # MoveIt 2 planning for the bimanual PiperX rig (task 3)
 
 Collision-aware motion planning for both PiperX arms with MoveIt 2 (ROS 2 Jazzy, in
-its own Docker image, like the real rig), executed in the ROS-free Gazebo + MuJoCo
-sim (`../run.sh rig`) over a small UDP bridge.
-
-```
- piperx-moveit-jazzy (ROS 2 Jazzy)           gz-kura-mujoco (no ROS)
- ┌──────────────────────────────┐   UDP     ┌────────────────────────────────────┐
- │ piperx_moveit.api            │ 47100 ──▶ │ simulation/bridge/piperx_bridge.py           │
- │  MoveItPy: OMPL / Pilz,      │           │   -> /piperx/joint_traj, joint_cmd, │
- │  pick_ik, planning scene     │ ◀── 47101 │      gripper_cmd, record_video      │
- │  (URDF+SRDF + objects)       │  state    │   <- /piperx/state (50 Hz JSON)     │
- └──────────────────────────────┘           │ piperx_rig_system.py: plays the    │
-        host networking, localhost          │   trajectory in-loop (1 kHz, sim t) │
-                                            └────────────────────────────────────┘
-```
+its own Docker image, like the real rig), executed in the Gazebo + MuJoCo sim through the rig's ROS 2 interface
+(FollowJointTrajectory / GripperCommand actions, /left|right/joint_states; served by `simulation/ros/sim_rig.py`,
+see `simulation/README.md`), or on the real rig through the same interface.
 
 ## Run
 
 ```bash
 ./run.sh moveit-build        # once: docker build -t piperx-moveit-jazzy planning/docker
-./run.sh moveit-test         # headless sim + bridge + test; PASS/FAIL, exit code = verdict
+./run.sh moveit-test         # headless sim + test; PASS/FAIL, exit code = verdict
                              # output/moveit_test/summary.{txt,json}; SIM_METRICS_DIR copies them;
                              # MOVEIT_VIDEO=1 also records output/moveit_test.mp4
-./run.sh moveit-sim [gui]    # sim + bridge only (terminal 1), then
+./run.sh moveit-sim [gui]    # sim only (terminal 1), then
 ./run.sh moveit-shell        # terminal 2: shell in the MoveIt image, cwd = repo root (/demo)
 ```
 
@@ -32,7 +21,7 @@ In the shell (or any script run in the image from the repo root; the robot is a 
 ```python
 import math
 from planning.piperx_moveit.api import PiperXMoveIt, top_down, tilted
-from simulation.backends import make                   # sim backend (UDP bridge); real: real_rig.backends
+from simulation.backends import make                   # sim backend (ROS 2 client of the rig interface); real: real_rig.backends
 camera, robot = make(unpause=True)                     # unpauses the sim on first use
 rig = PiperXMoveIt(robot)
 r = rig.plan_and_execute("left", top_down(0.30, 0.10, 0.15, yaw=0.0))
@@ -108,22 +97,15 @@ MoveIt's bounds, and the pick search simply takes another lift / drop candidate 
   switches back. TRAC-IK has no Jazzy package (only trac_ik_lib for Kilted / Rolling) and was not built from source.
 - Planners: OMPL (RRTConnect default, RRT*), Pilz (PTP, LIN). Execution is not MoveIt's
   controller manager (the FATAL "moveit_controller_manager not specified" at start-up is
-  expected): the API sends trajectories to the sim through the bridge.
+  expected): the API sends trajectories through the backend (the rig's FollowJointTrajectory actions).
 
-## Bridge
+## Execution
 
-`simulation/bridge/piperx_bridge.py` runs next to `gz sim` in the gz image (it has the Kura
-gz-transport Python bindings; the Jazzy image has none, and ros_gz is not built for
-Kura). JSON over UDP on 127.0.0.1 (both containers use host networking):
-state 47101 (every `/piperx/state` message, forwarded as is), commands 47100 (`traj`,
-`joint`, `grip`, `unpause`, `record`). A trajectory is ONE message: the controller
-(`simulation/rig/piperx_rig_system.py`, topic `/piperx/joint_traj`) interpolates it in-loop
-at 1 kHz against sim time and reports `traj: {id, done}` in `/piperx/state`. Streaming
-50 Hz `joint_cmd` from outside did not work: commands reached the in-sim Python system
-up to seconds late (GIL held almost every physics step), so moves ended short.
+A trajectory goes to the arm's FollowJointTrajectory action as ONE goal (`simulation/backends.py` in the sim: the
+controller `simulation/rig/piperx_rig_system.py` plays it in-loop at 1 kHz against sim time).
 The API does not publish `/joint_states`: it writes the robot state into the planning scene's current state itself
 (`set_state`) before every plan / IK / check (a joint-state listener would overwrite the planned-from state).
-Gripper: `{"cmd": "grip", "w", "v"}` (optional jaw speed, `/piperx/<arm>/gripper_move`).
+Gripper: the GripperCommand action (sim: optional jaw speed as the sim_rig parameter `<arm>_gripper_speed`).
 
 ## IK benchmark (task B, 2026-11-06)
 

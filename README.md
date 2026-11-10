@@ -7,8 +7,8 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 
 | Folder | What | May import |
 |---|---|---|
-| `simulation/` | the rig in Gazebo Kura + MuJoCo behind the real rig's ROS 2 interface ([`simulation/README.md`](simulation/README.md)): `gz/` (one image Kura + ROS 2 Jazzy + ros_gz: `build_gz.sh`, `docker/`; sources + workspaces in `ThirdParty/gazebo/`, `ThirdParty/ros_gz/`), `launch_sim.sh`, rig/world generator + in-sim controller (`rig/`), `ros/` (ros_gz bridge config, the rig-interface node), gz-side GT capture (`bridge/`), sim backends (`backends.py`, a ROS 2 client) | anything |
-| `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `service/` (HTTP server + numpy client), `capture_io.py`, `docker/` (the pose image) | planning |
+| `simulation/` | the rig in Gazebo Kura + MuJoCo behind the real rig's ROS 2 interface ([`simulation/README.md`](simulation/README.md)): `gz/` (one image Kura + ROS 2 Jazzy + ros_gz: `build_gz.sh`, `docker/`; sources + workspaces in `ThirdParty/gazebo/`, `ThirdParty/ros_gz/`), `launch_sim.sh`, rig/world generator + in-sim controller (`rig/`), `ros/` (ros_gz bridge config, the rig-interface node), sim robot backend (`backends.py`, a ROS 2 client) | anything |
+| `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `node.py` (the ROS 2 node: services + detections), `ros_capture.py` (camera topics), `capture_io.py`, `docker/` (the pose image) | planning |
 | `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `assets/<m>/grasps/*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
 | `tasks/` | `skills/` (registry + skills), `planner/` (LLM task planner) | execution, perception, planning |
@@ -239,7 +239,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 
 ```
  sim image (per episode)                MoveIt image (per episode)           pose image (whole run)
- gz sim + ros_gz + sim_rig  <--ROS 2--> execution/table_clean_loop.py  --HTTP-->  perception server POST /perceive
+ gz sim + ros_gz + sim_rig  <--ROS 2--> execution/table_clean_loop.py  --ROS 2-->  perception node /perception/perceive/table
    capture -> <ep>/cap<k>/              MoveItPy (planning scene from           masks, 6D poses, in_bin
    table_clean_score.py (GT, scorer)      perception; candidates: pick_planner) -> <ep>/cap<k>/perception.json
    system_tests/sim_test.py (MP4, verdict)
@@ -247,8 +247,8 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 
 | Step | How |
 |---|---|
-| Capture | `simulation/backends.SimCamera`: every rig camera over ROS 2 (raw image + camera_info, first common sim stamp; camera poses = URDF FK at the joint states), capture_format.py layout, no `gt/` (BROKEN since perception_ros: capture_format.py deleted; perception grabs its own frames over ROS 2) |
-| Perceive | `/perceive`: masks, `estimator.estimate_capture`, `relations.table_results` (`in_bin` = posed mesh centre inside the bin volume, on_top_of) |
+| Capture | the perception node grabs the rig's camera topics itself (`perception/ros_capture.py`) |
+| Perceive | `/perception/perceive/table`: masks, `estimator.estimate_capture`, `relations.table_results` (`in_bin` = posed mesh centre inside the bin volume, on_top_of) |
 | Choose | first of `LOOP_ORDER` (default `cup,bowl,plate`: the task list "pink bowl", "beige plate", plus task S's cup) detected outside the bin, < 3 attempts, nothing standing on it |
 | Scene | MoveIt planning scene: table slab at the RANSAC plane, tub and objects as their model meshes (convex pieces) at the estimated poses |
 | Plan | MoveIt only, before moving (90 s budget): per grasp candidate (the object's generated grasps at its estimated pose, `GRASP_RULE` + rank, `planning/grasps/candidates.py`; and its 180-deg twin) collision-aware IK of the grasp (ACM: fingers may touch the target and the table) and pre-grasp (8 / 5 cm), OMPL to the pre-grasp, Pilz LIN approach, object attached (touch_links = hand), Pilz LIN lift, IK of drop candidates with the object attached, OMPL carry |
@@ -280,7 +280,7 @@ only, no sim state in the pipeline; sim-agnostic (CameraSource / RobotExecutor).
 | Piece | Where |
 |---|---|
 | Scene | `gen_piperx_rig.py --scene vials --layout vials1\|vials2\|vials3` (world `piperx_vials`; rack, tray, dishes static; tubes `vial_1..3`); models `assets/{vial,rack,dish,tray}` from `assets/gen_assets.py` + `assets/specs.yaml` (real sizes; `dish` = beige tray, `tray` = black tray); rack / tray placement from the 2026-11-05 rig captures, dishes on the tray at `specs.yaml` `dish_layout` (real staggered layout: far middle, near left / right); tubes rest in the rack's conical seats (tip 4.3 mm over the rack base) |
-| Perception | step 1 via `POST /perceive_vials` (objects.yaml scene `vials`: tube, rack, dish, tray prompts and instances): 6D pose of every tube / dish, the rack and the tray (`perception/pose/estimator.py`); `relations.vials_results`: upright / lying from the posed up axis, rack slots from the rack model's `holes`, dish occupancy from `inner_floor`, positional names |
+| Perception | step 1 via `/perception/perceive/vials` (objects.yaml scene `vials`: tube, rack, dish, tray prompts and instances): 6D pose of every tube / dish, the rack and the tray (`perception/pose/estimator.py`); `relations.vials_results`: upright / lying from the posed up axis, rack slots from the rack model's `holes`, dish occupancy from `inner_floor`, positional names |
 | Motion | `execution/vial_task.py`: everything planned before moving: left OMPL pre-grasp + Pilz LIN to the cap + LIN lift; handover search (tube centre x left heading x tube tilt about k = axis x left jaw, k horizontal so the tube cannot swing in the cap pinch; right grasps of the body at the CoM perpendicular to the axis (vial model.json: 75 mm over the tip of the empty conical tube; a MuJoCo pinch is a hinge about the jaw axis), closes at 2 N per finger (gripper effort; 10 N sank the sim fingers into the light tube); grasps = the vial's generated antipodal grasps (objects.yaml `grasps`, pad-centred) at the perceived / held tube pose, selected by `CAP_RULE` (cap, 30-60 deg down, toward the left base) and `BODY_RULE` (CoM +- 1 cm, perpendicular) with `planning/grasps/candidates.py`, jaws planned at the grasp's width, fit reported per plan (`grasp_fit` in the trace); IK with the other arm, closed jaws and the attached tube) -> one `both_arms` OMPL rendezvous, 2 s settle, right LIN approach, transfer (detach / attach), left LIN retreat + home; right OMPL carry to 8 cm over the lying place, LIN down (tube axis horizontal, 15-20 mm over the floor: the centred grasp's fingertips reach 2.6 mm past the tube), release, LIN retreat, home. No handover -> the left arm places directly (fallback, reported) |
 | Skills | `pick_vial_place_in_dish {vial, dish}` (`next` or names from `describe_scene`); `describe_scene` in the vial scene (`AUTODEMO_SCENE=vials`) lists tubes, rack slots, dishes, `vials_to_place`, `free_dishes` |
 | Scorer | `tools/vials_score.py` (GT, scorer only): every tube lying flat (axis < 20 deg from horizontal) with its centre in a dish's inner floor, one per dish, none elsewhere, both arms home |

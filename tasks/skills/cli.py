@@ -1,5 +1,5 @@
-"""Skill CLI (`./run.sh skill ...`, runs in the MoveIt image against a running sim + bridge + perception
-service, e.g. `./run.sh skill-sim`; the backend comes from the entry point tools/entry.py):
+"""Skill CLI (`./run.sh skill ...`, runs in the MoveIt image against a running sim + perception
+node, e.g. `./run.sh skill-sim`; the backend comes from the entry point tools/entry.py):
 
   python3 -m tools.entry skill list                    names, kinds, one-line descriptions
   python3 -m tools.entry skill specs                   full specs (parameters, returns, pre/postconditions) as JSON

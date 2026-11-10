@@ -1,5 +1,5 @@
 """The pipeline's only view of the hardware. execution/, tasks/ and planning/ use these two interfaces and never
-import a backend: simulation/backends.py (gz sim over the UDP bridge) or real_rig/backends.py (rig over DDS) is picked
+import a backend: simulation/backends.py (the sim's rig interface over ROS 2) or real_rig/backends.py (rig over DDS) is picked
 at the entry point (tools/entry.py --backend sim|real).
 """
 from abc import ABC, abstractmethod

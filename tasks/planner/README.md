@@ -6,7 +6,7 @@ a deterministic mock today and Claude later, with no other change.
 
 ```bash
 python3 -m tools.tests.test_mock                  # offline: agent loop + mock vs a fake world (8 cases), host
-./run.sh skill-sim cup_on_plate               # terminal 1: sim + bridge + perception
+./run.sh skill-sim cup_on_plate               # terminal 1: sim + perception node
 ./run.sh planner                              # terminal 2: one episode with the mock -> output/planner/
 ./run.sh planner --backend claude             # real Claude (needs `pip install anthropic` in the MoveIt image
                                               #   and SDK credentials, e.g. ANTHROPIC_API_KEY; not tested here)
@@ -32,6 +32,6 @@ python3 -m tools.tests.test_mock                  # offline: agent loop + mock v
 - `claude_model.py` `ClaudeModel`: same `create()` via `anthropic.Anthropic().beta.messages.create`
   (`claude-opus-5-5`, adaptive thinking, effort `PLANNER_CLAUDE_EFFORT` (medium), server-side refusal fallback);
   content blocks are returned as dicts and sent back unchanged. Credentials come from the SDK (never in code).
-- `run.py`: one process per episode with one `SkillContext` (one bridge client, one MoveIt); writes
+- `run.py`: one process per episode with one `SkillContext` (one robot backend client, one MoveIt); writes
   `transcript.json`, `planner_summary.json`, `skills/<NN>_<skill>/`, then sends LOOP_END for the scorer.
 - `report.py`: the test-e2e / test-full verdict per episode (scorer, stop, order, gt/ captures) and the summary.

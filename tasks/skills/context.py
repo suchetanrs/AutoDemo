@@ -1,9 +1,9 @@
 """What a skill runs against: a CameraSource and a RobotExecutor (execution/interfaces.py; sim or real backend,
-picked by tools/entry.py), the perception service and one MoveIt-backed executor (execution/table_clean_loop.Loop),
+picked by tools/entry.py), the perception node and one MoveIt-backed executor (execution/table_clean_loop.Loop),
 created lazily so a read-only skill (describe_scene) never starts MoveIt. One context per process.
 
 Needs the MoveIt image (piperx-moveit-jazzy) for the action skills; describe_scene needs only the camera, the robot
-state and the perception service (numpy + stdlib).
+state and the perception node (numpy + stdlib).
 """
 from __future__ import annotations
 

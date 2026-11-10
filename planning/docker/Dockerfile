@@ -1,6 +1,6 @@
 # MoveIt 2 (ROS 2 Jazzy) planner image for the bimanual PiperX rig.
-# Separate from gz-kura-mujoco (which stays ROS-free); the two talk over the UDP
-# bridge (simulation/bridge/, host networking). Build: ./run.sh moveit-build
+# Separate from the sim image gz-kura-mujoco; the two talk ROS 2 (the rig's interface, host networking).
+# Build: ./run.sh moveit-build
 FROM ros:jazzy-ros-base
 
 ARG DEBIAN_FRONTEND=noninteractive
