@@ -1,0 +1,8 @@
+# nvdiffrast (NVlabs) 0.4.0: CUDA rasteriser used by FoundationPose's render-and-compare
+upstream:  https://github.com/NVlabs/nvdiffrast.git
+pin:       253ac4fcea7de5f396371124af597e6cc957bfae
+licence:   Nvidia Source Code License (1-Way Commercial: non-commercial use, NVIDIA excepted), src/LICENSE.txt
+fetch:     ThirdParty/fetch.sh nvdiffrast -> src/ (git-ignored)
+built:     perception/docker/Dockerfile.pose: `pip install --no-build-isolation` from src/ (bind-mounted, not kept in the image)
+patches:   none
+used by:   FoundationPose (ThirdParty/foundationpose)

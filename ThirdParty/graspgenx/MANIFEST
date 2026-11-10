@@ -1,0 +1,19 @@
+# GraspGen-X (NVlabs): cross-embodiment diffusion grasp generator; OFFLINE option for an object's grasps .npz (GPU, tokyo04)
+upstream:  https://github.com/NVlabs/GraspGenX.git
+pin:       44eb1d77d6d27bc97ee361e3afb717a2115e30a9
+extra:     ext/graspgenx_checkpoints https://huggingface.co/adithyamurali/GraspGenXModel 7c834043c11a11417e31d6d5ea9355801e40a2c1
+extra:     ext/gripper_descriptions https://huggingface.co/datasets/adithyamurali/gripper_descriptions 19a03c00d19aeaf052d0f6801f0041982d676e8a nolfs
+licence:   code Apache-2.0 (src/LICENSE); checkpoints NVIDIA Open Model License; gripper_descriptions MIT
+fetch:     ThirdParty/fetch.sh graspgenx -> src/ (git-ignored), checkpoints (git-lfs, 3.2 GB: release/gen epoch_736,
+           release/dis epoch_1056) and gripper_descriptions (LFS pointers only; we use our own gripper dir) into src/ext/,
+           where GraspGen-X looks first (it would otherwise auto-clone their latest revisions on first import)
+install:   venv src/.venv, NOT `uv sync` (fails at this pin: universal lock conflict numpy==1.26.4 vs ml-dtypes on py>=3.13):
+             cd ThirdParty/graspgenx/src && uv venv --python 3.10 && . .venv/bin/activate
+             uv pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128     (driver 570 = CUDA 12.8)
+             uv pip install -e ".[visualization]" python-fcl imageio imageio-ffmpeg matplotlib h5py hydra-core webdataset \
+               scikit-learn tensorboard
+           (the demo scripts import the dataset utils; pyrender needs PYOPENGL_PLATFORM=egl headless)
+patches:   none
+used by:   planning/grasps/graspgenx_generate.py (--graspgenx, default ThirdParty/graspgenx/src; imports graspgenx and
+           src/scripts/demo_object_pc.py), run in src/.venv; planning/grasps/graspgenx_gripper.py writes our PiperX gripper dir.
+           Output committed: perception/object_models/vial/grasps_graspgenx.npz

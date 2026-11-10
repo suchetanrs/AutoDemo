@@ -1,0 +1,9 @@
+# PyTorch3D (facebookresearch), CPU-only build: FoundationPose's Utils.py imports its transforms/renderer at module level
+upstream:  https://github.com/facebookresearch/pytorch3d.git
+pin:       33824be3cbc87a7dd1db0f6a9a9de9ac81b2d0ba
+licence:   BSD-3-Clause, src/LICENSE
+fetch:     ThirdParty/fetch.sh pytorch3d -> src/ (git-ignored)
+built:     perception/docker/Dockerfile.pose: `pip install --no-build-isolation` from src/ (bind-mounted, not kept in the image;
+           no GPU during docker build -> CPU ops only, which is all FoundationPose uses)
+patches:   none
+used by:   FoundationPose (ThirdParty/foundationpose)

@@ -1,0 +1,12 @@
+# FoundationPose (NVlabs): model-based 6D pose (register + refine with render-and-compare), the generic step-1 pose estimator
+upstream:  https://github.com/NVlabs/FoundationPose.git
+pin:       a1b694b83e633c2cb6115b9063d940a687759392
+licence:   NVIDIA Source Code License (non-commercial research use; allowed per the user decision), src/LICENSE
+fetch:     ThirdParty/fetch.sh foundationpose -> src/ (git-ignored)
+built:     perception/docker/Dockerfile.pose (`./run.sh pose-build`, which runs the fetch first): src/ is copied to
+           /opt/FoundationPose (FOUNDATIONPOSE_DIR) and its mycpp extension is built there (cmake + pybind11)
+weights:   not here: Google Drive (gdown) 2023-10-28-18-33-37 refiner + 2024-01-11-20-02-45 scorer in perception/.cache/foundationpose
+           (git-ignored), mounted at /opt/FoundationPose/weights by tools/run.sh
+needs:     nvdiffrast (ThirdParty/nvdiffrast), pytorch3d (ThirdParty/pytorch3d), warp-lang 1.8.1 (pip)
+patches:   none
+used by:   perception/pose/estimator.py (imports estimater.py / Utils.py from FOUNDATIONPOSE_DIR via sys.path)
