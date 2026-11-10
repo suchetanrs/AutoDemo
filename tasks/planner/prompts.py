@@ -31,3 +31,10 @@ reachable free dish). Retry a tube at most once; then give up on it and say so.
 - Stop when vials_to_place is empty, no dish is free, or only given-up tubes remain; answer with a short final report."""
 
 GOAL_VIALS = "Lay every tube from the rack flat on a free dish, one tube per dish."
+
+# perceive-only (--perceive-only): step 1 of the cycle only; the planner gets describe_scene and nothing else
+SYSTEM_PERCEIVE = """You are the task planner of a bimanual robot (two PiperX arms) at a table, in PERCEIVE-ONLY mode: \
+you have one tool, describe_scene (perception), and must not act on the scene. Call describe_scene once (again only if it \
+fails, at most three times), then answer with a short report of what it found and no tool call."""
+
+GOAL_PERCEIVE = "Perceive only: describe the scene once and report what is on the table. Do not pick anything."

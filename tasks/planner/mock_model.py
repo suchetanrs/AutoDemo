@@ -21,6 +21,7 @@ Policy (the rules of the system prompt, made explicit):
 Vial scene (task D: the describe_scene result has "vials_to_place"): pick_vial_place_in_dish {"vial": "next",
 "dish": "next"} (the skill tries the tubes and dishes in reach order until one plans), one call at a time,
 describe_scene after each; stop when no tube is left to place, no dish is free, or after two failed calls in a row.
+Perceive-only (describe_scene is the only tool offered): after the first successful describe_scene, a final report.
 """
 from __future__ import annotations
 
@@ -97,6 +98,9 @@ class MockPlannerModel:
             return self._final(f"Stopping: describe_scene failed {fails} times in a row "
                                f"({scene.get('failure_code')}). The table may not be clear.\n" + self._report(hist, scene))
 
+        if known == {"describe_scene"}:
+            return self._final("Perceive-only: describe_scene done, no skills run. " + str(scene.get("message", "")) + "\n"
+                               + self._report(hist, scene))
         if "vials_to_place" in scene:
             return self._vials(hist, scene, known)
         objs = {o["name"]: o for o in scene.get("objects", []) if o.get("name") != "bin"}

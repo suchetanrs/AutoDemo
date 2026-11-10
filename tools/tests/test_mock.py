@@ -134,6 +134,16 @@ def main():
           FakeVials(["rack_far_left", "rack_near_left"], script={"vial_rack_far_left": ["grasp_failed"],
                                                                  "vial_rack_near_left": ["no_motion_plan"] * 2}),
           ["D", "V", "D", "V", "D", "V", "D", "V", "D"], want_left=["vial_rack_near_left"])
+    # perceive-only (planner --perceive-only): describe_scene is the only tool -> one call, then the final report
+    for name, world in (("table", FakeWorld(["plate", "bowl", "cup"], on={"cup": "plate"})),
+                        ("vials", FakeVials(["rack_far_left", "rack_near_left"]))):
+        s = run_agent(MockPlannerModel(), [t for t in registry.tools() if t["name"] == "describe_scene"], world,
+                      log=lambda *_: None)
+        seq = [c["name"] for c in s["calls"]]
+        ok = seq == ["describe_scene"] and s["stop"] == "end_turn" and s["final_text"].startswith("Perceive-only")
+        cases.append(ok)
+        print(f"{'PASS' if ok else 'FAIL'}  perceive-only {name}: {' '.join(seq)} | stop {s['stop']}"
+              + ("" if ok else f"\n      final: {s['final_text']}"))
     print(f"PLANNER_MOCK_TEST {'PASS' if all(cases) else 'FAIL'} ({sum(cases)}/{len(cases)})")
     return 0 if all(cases) else 1
 
