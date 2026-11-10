@@ -5,10 +5,13 @@ Source of truth: planning/robot_description/, built by real_rig/description/gen_
 robot_description + /tf_static + measured.yaml: urdf/bimanual_rig.urdf, cameras.yaml (the real
 camera_info), rig_geometry.json (tables, lightbox, bench); meshes/bimanual_rig/. PiperX meshes: ThirdParty/agx_arm_urdf (MIT).
 
-Writes (both git-ignored, regenerated on every run):
-  simulation/models/piperx_rig/   model.sdf (both arms, wrist cameras), meshes/, model.config
-  simulation/worlds/piperx_rig.sdf  lightbox + stands + bench, scene camera (colour, depth,
+Writes into $SIM_GEN_DIR (default /tmp/autodemo_sim: a temp folder inside the sim container, regenerated at every
+launch by simulation/launch_sim.sh, never in the repo tree):
+  models/piperx_rig/   model.sdf (both arms, wrist cameras), meshes/, model.config
+  worlds/piperx_rig.sdf  lightbox + stands + bench, scene camera (colour, depth,
                          segmentation), the arms, controller system
+CoACD collision pieces are cached in $SIM_CACHE_DIR (default $SIM_GEN_DIR/.piperx_collision_cache; run.sh mounts a
+host cache there).
 
 What the conversion does:
 - links welded by fixed joints are merged into one body (flange, gripper_base,
@@ -31,17 +34,17 @@ top at the arm mounts' z, 5 mm above the lightbox floor; its x/y size is a guess
 rail (visual only); materials/colours; light placement.
 
 Scenes (--scene):
-  rig          simulation/worlds/piperx_rig.sdf, no objects (task 2)
-  table_clean  simulation/worlds/piperx_table_clean.sdf (world "piperx_table_clean"): the same rig plus
+  rig          worlds/piperx_rig.sdf, no objects (task 2)
+  table_clean  worlds/piperx_table_clean.sdf (world "piperx_table_clean"): the same rig plus
                the plate, bowl and bin from assets/ (assets/gen_assets.py),
-               copied to simulation/models/table_<name>/ (git-ignored); poses in TABLE_CLEAN_POSES below
+               copied to models/table_<name>/; poses in TABLE_CLEAN_POSES below
                (measured on the rig).
-  vials        simulation/worlds/piperx_vials.sdf (world "piperx_vials", task D): the rig plus the yellow 2x2 rack
+  vials        worlds/piperx_vials.sdf (world "piperx_vials", task D): the rig plus the yellow 2x2 rack
                (left) holding --layout vials1|vials2|vials3 tubes (vial_1..3, dynamic) and the black tray (right) with
                dish_1..3 (rack, tray, dishes static); poses in VIAL_POSES (the 2026-11-05 rig captures). Also writes
-               simulation/worlds/piperx_vials_gt.json (every object's pose: SCORER only).
+               worlds/piperx_vials_gt.json (every object's pose: SCORER only).
 
-Usage: gen_piperx_rig.py [--scene rig|table_clean|vials] [--layout L] [--out simulation/models/piperx_rig] [--world W]
+Usage: gen_piperx_rig.py [--scene rig|table_clean|vials] [--layout L] [--out $SIM_GEN_DIR/models/piperx_rig] [--world W]
 """
 import json
 import argparse
@@ -62,7 +65,7 @@ from assets import ASSETS  # noqa: E402
 
 DESC = ROOT / "planning" / "robot_description"
 OBJ_MODELS = ASSETS
-SIM = ROOT / "simulation"
+GEN = pathlib.Path(os.environ.get("SIM_GEN_DIR", "/tmp/autodemo_sim"))     # generated models/ + worlds/
 NAME = "piperx_rig"
 WORLD = "piperx_rig"
 
@@ -278,7 +281,7 @@ class Gen:
         self.rig = pk.Rig(str(DESC / "urdf" / "bimanual_rig.urdf"))
         self.cams = yaml.safe_load((DESC / "cameras.yaml").read_text())["cameras"]
         self.T0 = self.rig.fk()
-        self.cache = out.parent / ".piperx_collision_cache"
+        self.cache = pathlib.Path(os.environ.get("SIM_CACHE_DIR") or out.parent / ".piperx_collision_cache")
         (out / "meshes" / "collision").mkdir(parents=True, exist_ok=True)
         self.visual_meshes = set()
 
@@ -349,12 +352,12 @@ class Gen:
             <fps>30</fps><bitrate>8000000</bitrate>
           </plugin>""" if scene else ""
         out.append(f"""
-        <sensor name="{cam}_color" type="camera"><pose>{Pc}</pose>
+        <sensor name="{cam}_color" type="camera"><pose>{Pc}</pose><frame_id>{cam}_color</frame_id>
           <update_rate>{c['rate']}</update_rate><always_on>true</always_on>
           <topic>/cam_hal/{cam}/color/image</topic>
           {cam_el(col, 'R8G8B8')}{rec}
         </sensor>
-        <sensor name="{cam}_depth" type="depth_camera"><pose>{P}</pose>
+        <sensor name="{cam}_depth" type="depth_camera"><pose>{P}</pose><frame_id>{cam}_depth</frame_id>
           <update_rate>{c['rate']}</update_rate><always_on>true</always_on>
           <topic>/cam_hal/{cam}/depth/image</topic>
           {cam_el(dep, 'R_FLOAT32', f'''
@@ -424,8 +427,9 @@ class Gen:
       {self.inertial(d)}{geo}{sensors}
     </link>{''.join(frames)}""")
         parts.append("""
-    <plugin filename="gz-sim-joint-state-publisher-system"
-            name="gz::sim::systems::JointStatePublisher"/>""")
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>/piperx/joint_states</topic><update_rate>50</update_rate>
+    </plugin>""")
         sdf = f"""<?xml version="1.0"?>
 <!-- Generated by simulation/rig/gen_piperx_rig.py from planning/robot_description/ (do not edit). -->
 <sdf version="1.11">
@@ -503,7 +507,7 @@ class Gen:
       <render_engine>ogre2</render_engine>
     </plugin>
     <!-- Joint-position servo + gravity compensation for both arms, gripper force control,
-         command topics /piperx/<arm>/joint_cmd and /piperx/<arm>/gripper_cmd -->
+         command topic /piperx/joint_trajectory (simulation/rig/piperx_rig_system.py) -->
     <plugin filename="gz-sim-python-system-loader-system" name="gz::sim::systems::PythonSystemLoader">
       <module_name>piperx_rig_system</module_name>
     </plugin>
@@ -565,7 +569,7 @@ class Gen:
 
 
 def object_model(name, models_dir, inst=None):
-    """simulation/models/table_<inst or name>/ (model.sdf + meshes) from assets/<name>/
+    """models/table_<inst or name>/ (model.sdf + meshes) from assets/<name>/
     (assets/gen_assets.py). model.json "visuals" (one mesh per material, optional transparency) replace the single
     visual; STATIC objects get <static>. inst: one model dir per instance (vial_2, dish_3): MuJoCo names meshes by
     file path and refuses a mesh used twice (gz-physics#1162)."""
@@ -695,7 +699,7 @@ def closeup_camera(eye=(0.80, -0.06, 0.36), at=(0.40, 0.08, 0.15), hfov_deg=55.0
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", choices=("rig", "table_clean", "vials"), default="rig")
-    ap.add_argument("--out", default=str(SIM / "models" / NAME))
+    ap.add_argument("--out", default=str(GEN / "models" / NAME))
     ap.add_argument("--world", default="")
     ap.add_argument("--wrist-seg", action="store_true",
                     help="scorer-only segmentation cameras on the wrist cameras too (task 5 scoring)")
@@ -714,7 +718,8 @@ def main():
     a = ap.parse_args()
     yaw_off = {k: float(v) for k, v in (s.split("=") for s in a.yaw_offset)}
     world_name = WORLD if a.scene == "rig" else f"{WORLD.split('_')[0]}_{a.scene}"
-    world_path = a.world or str(SIM / "worlds" / f"{world_name}.sdf")
+    world_path = a.world or str(GEN / "worlds" / f"{world_name}.sdf")
+    pathlib.Path(world_path).parent.mkdir(parents=True, exist_ok=True)   # new in a fresh container
     out = pathlib.Path(a.out)
     if (out / "meshes").exists():
         shutil.rmtree(out / "meshes")

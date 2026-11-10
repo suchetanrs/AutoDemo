@@ -1,0 +1,23 @@
+# ros_gz_bridge parameter_bridge config (simulation/launch_sim.sh fills in @WORLD@). gz side: the world, the in-sim
+# controller (simulation/rig/piperx_rig_system.py), the camera sensors (gen_piperx_rig.py). The rig's own interface
+# (actions, /left|right/joint_states, compressed camera topics) is served by simulation/ros/sim_rig.py on top of this.
+# lazy: the bridge subscribes on the gz side only while a ROS subscriber exists (gz renders a camera only then).
+- {ros_topic_name: /clock, gz_topic_name: /world/@WORLD@/clock, ros_type_name: rosgraph_msgs/msg/Clock, gz_type_name: gz.msgs.Clock, direction: GZ_TO_ROS}
+- {ros_topic_name: /sim/joint_states, gz_topic_name: /piperx/joint_states, ros_type_name: sensor_msgs/msg/JointState, gz_type_name: gz.msgs.Model, direction: GZ_TO_ROS}
+- {ros_topic_name: /piperx/joint_trajectory, gz_topic_name: /piperx/joint_trajectory, ros_type_name: trajectory_msgs/msg/JointTrajectory, gz_type_name: gz.msgs.JointTrajectory, direction: ROS_TO_GZ}
+- {ros_topic_name: /piperx/left/trajectory_done, gz_topic_name: /piperx/left/trajectory_done, ros_type_name: std_msgs/msg/Int32, gz_type_name: gz.msgs.Int32, direction: GZ_TO_ROS}
+- {ros_topic_name: /piperx/right/trajectory_done, gz_topic_name: /piperx/right/trajectory_done, ros_type_name: std_msgs/msg/Int32, gz_type_name: gz.msgs.Int32, direction: GZ_TO_ROS}
+- {ros_topic_name: /table_clean/status, gz_topic_name: /table_clean/status, ros_type_name: std_msgs/msg/String, gz_type_name: gz.msgs.StringMsg, direction: ROS_TO_GZ}
+- {service_name: /world/@WORLD@/control, ros_type_name: ros_gz_interfaces/srv/ControlWorld, gz_req_type_name: gz.msgs.WorldControl, gz_rep_type_name: gz.msgs.Boolean}
+- {ros_topic_name: /cam_hal/cam_335lg/color/image_raw, gz_topic_name: /cam_hal/cam_335lg/color/image, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_335lg/color/camera_info, gz_topic_name: /cam_hal/cam_335lg/color/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_335lg/depth/image_raw, gz_topic_name: /cam_hal/cam_335lg/depth/image, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_335lg/depth/camera_info, gz_topic_name: /cam_hal/cam_335lg/depth/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_305g/color/image_raw, gz_topic_name: /cam_hal/cam_305g/color/image, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_305g/color/camera_info, gz_topic_name: /cam_hal/cam_305g/color/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_305g/depth/image_raw, gz_topic_name: /cam_hal/cam_305g/depth/image, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_305g/depth/camera_info, gz_topic_name: /cam_hal/cam_305g/depth/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_305g_b/color/image_raw, gz_topic_name: /cam_hal/cam_305g_b/color/image, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_305g_b/color/camera_info, gz_topic_name: /cam_hal/cam_305g_b/color/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_305g_b/depth/image_raw, gz_topic_name: /cam_hal/cam_305g_b/depth/image, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS, lazy: true}
+- {ros_topic_name: /cam_hal/cam_305g_b/depth/camera_info, gz_topic_name: /cam_hal/cam_305g_b/depth/camera_info, ros_type_name: sensor_msgs/msg/CameraInfo, gz_type_name: gz.msgs.CameraInfo, direction: GZ_TO_ROS, lazy: true}

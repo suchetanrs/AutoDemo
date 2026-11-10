@@ -5,7 +5,7 @@ Waits for "LOOP_END" on the status topic (the planner / vial task), lets the tub
 layout: lying flat (axis tilt from horizontal < 20 deg), on a dish (tube centre within the dish's inner floor, axis
 height at most 3 cm over the dish floor), one tube per dish, nothing dropped (no tube elsewhere), settled, both arms
 home. Dynamic poses: the world's
-dynamic_pose/info; rack / tray / dishes are static: simulation/worlds/<world>_gt.json (written by gen_piperx_rig.py).
+dynamic_pose/info; rack / tray / dishes are static: $SIM_GEN_DIR/worlds/<world>_gt.json (written by gen_piperx_rig.py).
 
   vials_score.py --out DIR [--world piperx_vials] [--timeout 2400]
 """
@@ -54,7 +54,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     if os.path.exists(result):
         os.remove(result)
-    static = json.load(open(os.path.join(ROOT, "simulation", "worlds", f"{a.world}_gt.json")))
+    static = json.load(open(os.path.join(os.environ.get("SIM_GEN_DIR", "/tmp/autodemo_sim"), "worlds", f"{a.world}_gt.json")))
     names = sorted(n for n in static["poses"] if n.startswith("vial_"))
     dishes = {n: p for n, p in static["poses"].items() if n.startswith("dish_")}
     dm = json.load(open(os.path.join(MODELS, "dish", "model.json")))

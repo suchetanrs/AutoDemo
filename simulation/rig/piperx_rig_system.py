@@ -1,29 +1,27 @@
 """gz-sim Python system: joint-position servo for the two PiperX arms of the
-bimanual rig (simulation/worlds/piperx_rig.sdf), run in-loop every 1 ms physics step.
+bimanual rig (worlds from gen_piperx_rig.py), run in-loop every 1 ms physics step.
 
-Command interface (gz transport; any process on the same GZ_PARTITION):
-  /piperx/<arm>/joint_cmd    gz.msgs.Double_V   6 joint targets [rad] (joint1..joint6)
-  /piperx/<arm>/gripper_cmd  gz.msgs.Double     gripper opening [m], 0 (closed) .. 0.1
-      (the rig's <arm>_gripper joint: total jaw opening; each finger moves half)
-  /piperx/<arm>/gripper_move gz.msgs.Double_V   [opening m, speed m/s(, force N)]: the jaw target moves there at that
-      speed (0 = at once, like gripper_cmd); a slow close keeps a small curved wall (the cup) from being hit hard;
-      force caps each finger's squeeze until the next command (default FINGER_FMAX)
-  <arm> = left | right. Targets are clipped to the URDF limits. The servo setpoint
-  moves toward the target at <= PIPERX_MAX_JOINT_VEL rad/s (default 2.5), so a far
-  target is a smooth move and a densely streamed trajectory is followed as is.
-  /piperx/joint_traj         gz.msgs.StringMsg   JSON time-parameterised trajectory for
-      one or both arms, played in-loop against sim time (1 kHz, linear interpolation):
-      {"id": 7, "arms": {"left": {"t": [0, ..], "q": [[6], ..]}, "right": {..}}}
-      (t relative to the start = the first physics step after it arrives). It replaces
-      the target of the arms it names; a joint_cmd for an arm cancels it. Progress is in
-      /piperx/state "traj": {"id", "done"}. (Streaming joint_cmd at 50 Hz from another
-      process lagged by up to seconds: the Python system holds the GIL nearly every
-      physics step, so gz-transport callbacks queue up. One message per move avoids it.)
+Command interface (gz transport; ROS 2 reaches it through ros_gz_bridge, simulation/ros/bridge.yaml;
+simulation/ros/sim_rig.py turns the rig's FollowJointTrajectory / GripperCommand actions into it):
+  /piperx/joint_trajectory   gz.msgs.JointTrajectory, played in-loop against sim time (1 kHz, linear
+      interpolation; t relative to the first physics step after it arrives). joint_names select what it drives:
+      - <arm>_joint1..6 (all six of an arm): replaces that arm's trajectory; one point = a joint target at once
+        (the servo setpoint moves toward a target at <= PIPERX_MAX_JOINT_VEL rad/s, default 2.5).
+        header frame_id = the trajectory id; /piperx/<arm>/trajectory_done (gz.msgs.Int32, 50 Hz) = the id of the
+        arm's last finished trajectory.
+      - <arm>_gripper: the LAST point: positions [opening m, 0 (closed) .. 0.1] (the rig's <arm>_gripper joint:
+        total jaw opening; each finger moves half), velocities [jaw speed m/s] (0 or none = at once; a slow close
+        keeps a small curved wall (the cup) from being hit hard), effort [N] (caps each finger's squeeze until the
+        next command; 0 or none = FINGER_FMAX).
+      Targets are clipped to the URDF limits. (Streaming joint targets at 50 Hz from another process lagged by up
+      to seconds: the Python system holds the GIL nearly every physics step, so gz-transport callbacks queue up.
+      One message per move avoids it.)
+  <arm> = left | right.
 State:
-  /world/piperx_rig/model/piperx_rig/joint_state   gz.msgs.Model (JointStatePublisher)
-  /piperx/state   gz.msgs.StringMsg, JSON at 50 Hz (sim time): joint positions,
-      setpoints, gripper openings, tcp and arm base world poses, and the world pose
-      of every camera sensor ([x, y, z, qw, qx, qy, qz]); straight from the ECM.
+  /piperx/joint_states   gz.msgs.Model (JointStatePublisher, 50 Hz) -> ROS /sim/joint_states -> sim_rig.py
+  /piperx/state   gz.msgs.StringMsg, JSON at 50 Hz (sim time), gz-side only (scorers, rig_test, capture_frames
+      --gt; never bridged): joint positions, setpoints, gripper openings, tcp and arm base world poses, and the
+      world pose of every camera sensor ([x, y, z, qw, qx, qy, qz]); straight from the ECM.
 
 Control (see README "Notes on the MuJoCo plugin"): arm torque = Kp (q_sp - q)
 + damping feed-forward + gravity compensation (rig URDF inertials); the D term is
@@ -38,8 +36,8 @@ import sys
 import threading
 
 import numpy as np
-from gz.msgs.double_pb2 import Double
-from gz.msgs.double_v_pb2 import Double_V
+from gz.msgs.int32_pb2 import Int32
+from gz.msgs.joint_trajectory_pb2 import JointTrajectory
 from gz.msgs.stringmsg_pb2 import StringMsg
 from gz.sim import Joint, Link, Model, Sensor, World
 from gz.transport import Node
@@ -105,82 +103,71 @@ class PiperXRig:
             self.sensors += [(Sensor(s), link) for s in link.sensors(ecm)]
         self.lock = threading.Lock()
         self.node = Node()
-        for a in pk.ARMS:
-            self.node.subscribe(Double_V, f"/piperx/{a}/joint_cmd",
-                                lambda m, a=a: self.on_joint_cmd(a, m))
-            self.node.subscribe(Double, f"/piperx/{a}/gripper_cmd",
-                                lambda m, a=a: self.on_grip_cmd(a, m))
-            self.node.subscribe(Double_V, f"/piperx/{a}/gripper_move",
-                                lambda m, a=a: self.on_grip_move(a, m))
-        self.node.subscribe(StringMsg, "/piperx/joint_traj", self.on_traj)
+        self.node.subscribe(JointTrajectory, "/piperx/joint_trajectory", self.on_traj)
         self.pub = self.node.advertise("/piperx/state", StringMsg)
-        self.traj, self.traj_id, self.traj_done = None, -1, True
+        self.pub_done = {a: self.node.advertise(f"/piperx/{a}/trajectory_done", Int32) for a in pk.ARMS}
+        self.traj = {}                                   # arm -> {"t", "q", "t0", "id"}
+        self.done_id = {a: -1 for a in pk.ARMS}
         self.step = 0
         print(f"[piperx_rig] configured: arms {list(self.arms)}, {len(self.sensors)} camera sensors, "
               f"max joint vel {MAX_VEL} rad/s", flush=True)
 
-    def on_joint_cmd(self, arm, msg):
-        if len(msg.data) != 6:
-            print(f"[piperx_rig] {arm}: joint_cmd needs 6 values, got {len(msg.data)}", flush=True)
-            return
-        a = self.arms[arm]
-        with self.lock:
-            a.target = np.clip(np.array(msg.data), a.lo, a.hi)
-            if self.traj is not None and arm in self.traj["arms"]:
-                self.traj, self.traj_done = None, True
-
     def on_traj(self, msg):
+        names = list(msg.joint_names)
+        pts = list(msg.points)
+        tid = next((int(d.value[0]) for d in msg.header.data if d.key == "frame_id" and d.value and d.value[0].lstrip("-").isdigit()), 0)
         try:
-            d = json.loads(msg.data)
-            arms = {}
-            for arm, v in d["arms"].items():
-                t, q = np.asarray(v["t"], float), np.asarray(v["q"], float)
-                if arm not in self.arms or q.shape != (len(t), 6) or len(t) < 1 or np.any(np.diff(t) < 0):
-                    raise ValueError(f"bad trajectory for {arm!r}")
-                a = self.arms[arm]
-                arms[arm] = (t, np.clip(q, a.lo, a.hi))
-        except (ValueError, KeyError, TypeError) as e:
-            print(f"[piperx_rig] joint_traj rejected: {e}", flush=True)
+            if not pts:
+                raise ValueError("no points")
+            t = np.array([p.time_from_start.sec + p.time_from_start.nsec * 1e-9 for p in pts])
+            if np.any(np.diff(t) < 0):
+                raise ValueError("time_from_start decreases")
+            arms, grips = {}, {}
+            for arm, a in self.arms.items():
+                idx = [names.index(f"{arm}_{j}") for j in pk.ARM_JOINTS if f"{arm}_{j}" in names]
+                if idx and len(idx) != 6:
+                    raise ValueError(f"{arm}: needs all 6 joints, got {len(idx)}")
+                if idx:
+                    q = np.array([[p.positions[i] for i in idx] for p in pts])
+                    arms[arm] = (t, np.clip(q, a.lo, a.hi))
+                if f"{arm}_gripper" in names:
+                    k, p = names.index(f"{arm}_gripper"), pts[-1]
+                    val = lambda xs: float(xs[k]) if len(xs) > k else 0.0  # noqa: E731
+                    grips[arm] = (val(p.positions), val(p.velocities), val(p.effort))
+            if not arms and not grips:
+                raise ValueError(f"no rig joints in {names}")
+        except (ValueError, IndexError) as e:
+            print(f"[piperx_rig] joint_trajectory rejected: {e}", flush=True)
             return
         with self.lock:
-            self.traj = {"arms": arms, "t0": None}
-            self.traj_id, self.traj_done = int(d.get("id", 0)), False
-
-    def on_grip_cmd(self, arm, msg):
-        with self.lock:
-            a = self.arms[arm]
-            a.grip_target = a.grip_goal = float(np.clip(msg.data, 0.0, 0.1))
-            a.grip_speed, a.grip_fmax = 0.0, FINGER_FMAX
-
-    def on_grip_move(self, arm, msg):
-        w, v, f = (list(msg.data) + [0.0])[:3]
-        with self.lock:
-            a = self.arms[arm]
-            a.grip_goal, a.grip_speed = float(np.clip(w, 0.0, 0.1)), max(0.0, float(v))
-            a.grip_fmax = float(np.clip(f, 0.0, FINGER_FMAX)) if f > 0 else FINGER_FMAX
-            if a.grip_speed == 0.0:
-                a.grip_target = a.grip_goal
+            for arm, (tt, q) in arms.items():
+                self.traj[arm] = {"t": tt, "q": q, "t0": None, "id": tid}
+            for arm, (w, v, f) in grips.items():
+                a = self.arms[arm]
+                a.grip_goal, a.grip_speed = float(np.clip(w, 0.0, 0.1)), max(0.0, v)
+                a.grip_fmax = float(np.clip(f, 0.0, FINGER_FMAX)) if f > 0 else FINGER_FMAX
+                if a.grip_speed == 0.0:
+                    a.grip_target = a.grip_goal
 
     def pre_update(self, info, ecm):
         if info.paused:
             return
         dt = info.dt.total_seconds()
         with self.lock:
-            tr = self.traj
-            if tr is not None:
-                now = info.sim_time.total_seconds()
+            now = info.sim_time.total_seconds()
+            for arm in list(self.traj):
+                tr = self.traj[arm]
                 if tr["t0"] is None:
                     tr["t0"] = now
-                tau = now - tr["t0"]
-                for arm, (t, q) in tr["arms"].items():
-                    k = int(np.clip(np.searchsorted(t, tau) - 1, 0, max(len(t) - 2, 0)))
-                    if tau >= t[-1] or len(t) == 1:
-                        self.arms[arm].target = q[-1].copy()
-                    else:
-                        w = (tau - t[k]) / (t[k + 1] - t[k]) if t[k + 1] > t[k] else 1.0
-                        self.arms[arm].target = q[k] + max(0.0, w) * (q[k + 1] - q[k])
-                if all(tau >= t[-1] for t, _ in tr["arms"].values()):
-                    self.traj, self.traj_done = None, True
+                tau, t, q = now - tr["t0"], tr["t"], tr["q"]
+                k = int(np.clip(np.searchsorted(t, tau) - 1, 0, max(len(t) - 2, 0)))
+                if tau >= t[-1] or len(t) == 1:
+                    self.arms[arm].target = q[-1].copy()
+                    self.done_id[arm] = tr["id"]
+                    del self.traj[arm]
+                else:
+                    w = (tau - t[k]) / (t[k + 1] - t[k]) if t[k + 1] > t[k] else 1.0
+                    self.arms[arm].target = q[k] + max(0.0, w) * (q[k + 1] - q[k])
         for a in self.arms.values():
             with self.lock:
                 if a.grip_speed > 0.0:
@@ -208,8 +195,9 @@ class PiperXRig:
     def post_update(self, info, ecm):
         if self.step % STATE_EVERY or info.paused:
             return
-        st = {"t": info.sim_time.total_seconds(), "arms": {}, "cameras": {},
-              "traj": {"id": self.traj_id, "done": self.traj_done}}
+        for arm, pub in self.pub_done.items():
+            pub.publish(Int32(data=self.done_id[arm]))
+        st = {"t": info.sim_time.total_seconds(), "arms": {}, "cameras": {}}
         for n, a in self.arms.items():
             p = a.link6.world_pose(ecm)
             tcp = p.pos() + p.rot().rotate_vector(_vec3(a.tcp_offset))

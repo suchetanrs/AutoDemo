@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""PASS/FAIL test of the bimanual PiperX rig world (simulation/worlds/piperx_rig.sdf).
+"""PASS/FAIL test of the bimanual PiperX rig world (worlds/piperx_rig.sdf, simulation/launch_sim.sh).
 
-Drives a paused gz sim from outside over gz transport (the same interface task 3
-uses) and checks:
+Drives a paused gz sim from outside over gz transport (the in-sim controller's /piperx/joint_trajectory, which the
+rig's ROS 2 actions also end in) and checks:
   a) arm base and camera poses (sim truth from /piperx/state, read off the ECM)
      against the expanded rig URDF (forward kinematics at the sim's joint values),
      <= 2 cm / 2 deg; camera intrinsics (camera_info) against
@@ -27,9 +27,8 @@ import time
 
 import numpy as np
 from gz.msgs.camera_info_pb2 import CameraInfo
-from gz.msgs.double_pb2 import Double
-from gz.msgs.double_v_pb2 import Double_V
 from gz.msgs.image_pb2 import Image
+from gz.msgs.joint_trajectory_pb2 import JointTrajectory
 from gz.msgs.stringmsg_pb2 import StringMsg
 from gz.msgs.boolean_pb2 import Boolean
 from gz.msgs.world_control_pb2 import WorldControl
@@ -70,8 +69,7 @@ class Client:
         self.state, self.history, self.info, self.images = None, [], {}, {}
         self.want_images = False
         self.node.subscribe(StringMsg, "/piperx/state", self.on_state)
-        self.pubs = {a: (self.node.advertise(f"/piperx/{a}/joint_cmd", Double_V),
-                         self.node.advertise(f"/piperx/{a}/gripper_cmd", Double)) for a in pk.ARMS}
+        self.pub = self.node.advertise("/piperx/joint_trajectory", JointTrajectory)
         self.topics = []
         for cam, c in CAMS.items():
             for kind in ("color", "depth"):
@@ -121,12 +119,11 @@ class Client:
             return self.state
 
     def command(self, arm, q6, grip):
-        m = Double_V()
-        m.data.extend([float(v) for v in q6])
-        self.pubs[arm][0].publish(m)
-        g = Double()
-        g.data = float(grip)
-        self.pubs[arm][1].publish(g)
+        """Joint target + jaw opening at once: a one-point trajectory (the servo slews to it)."""
+        m = JointTrajectory()
+        m.joint_names.extend([f"{arm}_{j}" for j in pk.ARM_JOINTS] + [f"{arm}_gripper"])
+        m.points.add().positions.extend([float(v) for v in q6] + [float(grip)])
+        self.pub.publish(m)
 
 
 def check(name, ok, value, limit):
