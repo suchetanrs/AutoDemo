@@ -6,7 +6,7 @@ and any ParallelGripper. The ACRONYM / GraspGen data recipe without physics:
      (first hit) within the stroke is the opposite contact
   2. keep pairs inside the friction cone: the jaw axis d = (q - p)/|q - p| within atan(mu) of -n_p and of n_q
   3. the contact midpoint goes to the finger pad centre (TCP frame, gripper.pad_centre(): the object centred on the
-     pads, as execution/vial_task.py VialGeometry); X = d, the approach Z swept around d
+     pads); X = d, the approach Z swept around d
      (--approaches steps, random phase per pair)
   4. reject any gripper link (fingers, base housing) colliding with the object (python-fcl) with the jaws open (max
      width) at the grasp and backed off along the approach every 1 cm up to --pre (the approach path), and closed to the
@@ -20,6 +20,7 @@ Output: T_obj_tcp / score / width / meta (planning/grasps/README.md) + contacts 
       --out perception/object_models/vial/grasps_antipodal.npz [--points 250 --approaches 24 --mu 0.4]
 """
 import argparse
+import itertools
 import json
 import math
 import os
@@ -62,7 +63,8 @@ def frames(d, n, phase=0.0):
     return out
 
 
-def sample(model_dir, gripper=None, n_points=250, n_approach=24, mu=0.4, margin=0.010, pre=0.06, seed=0, log=print):
+def sample(model_dir, gripper=None, n_points=250, n_approach=24, mu=0.4, margin=0.010, pre=0.06, seed=0, depths=(0.0,),
+           log=print):
     g = gripper or ParallelGripper()
     mesh, meta, pieces = load_model(model_dir)
     geo = GraspGeometry(g, mesh, pieces, seed=seed)
@@ -80,19 +82,20 @@ def sample(model_dir, gripper=None, n_points=250, n_approach=24, mu=0.4, margin=
     n_tested = n_open = n_closed = 0
     for p, q, d, s_anti in zip(P, Q, D, anti):
         c, w_pair = 0.5 * (p + q), float(np.linalg.norm(q - p))
-        for R in frames(d, n_approach, rng.uniform(0, 2 * math.pi / n_approach)):   # random phase per pair
-            T = np.eye(4)
-            T[:3, :3], T[:3, 3] = R, c - R @ pc
+        for R, dz in itertools.product(frames(d, n_approach, rng.uniform(0, 2 * math.pi / n_approach)), depths):
+            T = np.eye(4)                                   # random phase per pair; dz: contact dz toward the tips
+            T[:3, :3], T[:3, 3] = R, c - R @ pc - dz * R[:, 2]
             n_tested += 1
             if any(any(geo.collisions(T @ back, g.max_width)[0].values()) for back in backs):   # open-jaw approach
                 n_open += 1
                 continue
-            hit, _ = geo.collisions(T, min(g.max_width, w_pair + 0.001))   # closed on the pair, 0.5 mm per finger
-            if any(hit.values()):
-                n_closed += 1
-                continue
             j = geo.jaw(T)
             if j["width"] is None or j["width"] > g.max_width:
+                continue
+            # closed on the pair (0.5 mm per finger) at the jaw gap: a flat pad on a curved wall touches before the pair
+            hit, _ = geo.collisions(T, min(g.max_width, max(w_pair, j["width"]) + 0.001))
+            if any(hit.values()):
+                n_closed += 1
                 continue
             s_pad = max(0.0, 1.0 - j["pad_dist"] / half_pad)
             s_w = min(1.0, (g.max_width - j["width"]) / margin)
@@ -107,7 +110,7 @@ def sample(model_dir, gripper=None, n_points=250, n_approach=24, mu=0.4, margin=
     out["meta"] = json.dumps(dict(
         method="antipodal", sampler="planning/grasps/antipodal.py (trimesh rays + python-fcl, no learning)",
         gripper=g.name, max_width=g.max_width, mesh=os.path.join(model_dir, meta["visual"]), points=n_points,
-        approaches=n_approach, mu=mu, margin=margin, pre=pre, seed=seed, pairs=int(len(P)), poses=n_tested,
+        approaches=n_approach, depths=list(depths), mu=mu, margin=margin, pre=pre, seed=seed, pairs=int(len(P)), poses=n_tested,
         hit_open=n_open, hit_closed=n_closed, seconds=round(time.time() - t0, 1),
         score="0.5 antipodality + 0.3 pad centring + 0.2 width margin",
         width="jaw gap at contact [m], planning/grasps/geometry.py", contacts="(p, q) object frame"))
@@ -124,8 +127,11 @@ def main():
     ap.add_argument("--margin", type=float, default=0.010, help="width margin to the stroke that scores full [m]")
     ap.add_argument("--pre", type=float, default=0.06, help="open-jaw approach path checked this far back [m]")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--depths", default="0", help="contact this far from the pad centre toward the tips, tried per "
+                    "approach [m, comma list]: shallow features (rims, dividers) need the tips clear of the floor")
     a = ap.parse_args()
-    out = sample(a.model_dir, None, a.points, a.approaches, a.mu, a.margin, a.pre, a.seed)
+    out = sample(a.model_dir, None, a.points, a.approaches, a.mu, a.margin, a.pre, a.seed,
+                 [float(v) for v in a.depths.split(",")])
     np.savez_compressed(a.out, **out)
     print(f"{len(out['score'])} grasps, score {out['score'].min() if len(out['score']) else 0:.3f}.."
           f"{out['score'].max() if len(out['score']) else 0:.3f} -> {a.out}")
