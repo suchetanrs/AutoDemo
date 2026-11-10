@@ -53,7 +53,12 @@
 #   ./run.sh skill ARGS  task S skill CLI (tasks/skills/cli.py, MoveIt image) against a running skill-sim:
 #                       skill list | specs | tools | call NAME ['{"max_attempts": 2}'] (tasks/skills/README.md)
 #   ./run.sh planner ARGS  task P planner episode (tasks/planner/run.py, MoveIt image) against a running skill-sim:
-#                       planner [--backend mock|claude] [--out output/planner] (tasks/planner/README.md)
+#                       planner [--backend mock|claude] [--out output/planner] [--perceive-only] (tasks/planner/README.md)
+#   ./run.sh planner-perceive [LAYOUT] [JITTER]  step 1 only, self-contained: sim (LAYOUT nominal (default) | cup_only |
+#                       cup_on_plate | vials1|2|3 | vials_lying: vials* = the vials scene) + perception service + the mock
+#                       planner with --perceive-only (capture -> describe_scene -> stop; no skills, no motion) ->
+#                       output/planner_perceive/<LAYOUT>/: planner.log, planner/{transcript,planner_summary}.json and
+#                       planner/skills/01_describe_scene/cap/{perception.json,perceive.rrd,overlay_<cam>.png}
 # Task D, vials (left arm picks a tube from the rack, hands it to the right arm, which stands it in a free dish):
 #   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; SKILL_JITTER=<seed>) + bridge + perception service,
 #                       idle, for `./run.sh skill ...` (describe_scene / pick_vial_place_in_dish) or `./run.sh vials-task`
@@ -71,6 +76,8 @@
 #                       nominal + 2 jittered, seeds FULL_SEED+k, FULL_SEED fixed per output dir) with one warm perception
 #                       service; resumable (episodes with result.json are skipped; FULL_FRESH=1 wipes);
 #                       output/test_full/{summary.txt,DONE}; SIM_METRICS_DIR gets each episode as it ends
+# Pose backend of the perception service (start_perception): AUTODEMO_POSE_BACKEND, default foundationpose (generic
+# estimator, pose image autodemo-perception-pose, tokyo04 only); legacy = the hand fits in the grasp image (one cycle).
 # Gazebo itself comes from simulation/gz/gz_ws (built by simulation/gz/build_gz.sh), mounted at /opt/gz_ws.
 set -euo pipefail
 SELF=$(realpath "$0")
@@ -82,6 +89,8 @@ SCENE=piperx_rig
 [[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-e2e || "$MODE" == test-full ]] && SCENE=piperx_table_clean
 [[ "$MODE" == vials* || "$MODE" == test-vials ]] && SCENE=piperx_vials
 [[ "$MODE" == pose-capture ]] && SCENE=piperx_${3:-table_clean}
+[[ "$MODE" == planner-perceive && "${2:-}" == vials* ]] && SCENE=piperx_vials
+export AUTODEMO_POSE_BACKEND=${AUTODEMO_POSE_BACKEND:-foundationpose}   # GP2: the generic estimator is the default
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
@@ -351,7 +360,7 @@ if [[ "$MODE" == test-quick ]]; then
     cat $OUT/$n.res
   }
   GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
-    perception/{pose/grasp_pose,pose/vial_pose,pose/estimator,pose/relations,service/server,service/client,capture_io,segmentation/segmenter}.py
+    perception/{pose/grasp_pose,pose/vial_pose,pose/estimator,pose/relations,pose/rerun_view,service/server,service/client,capture_io,segmentation/segmenter}.py
     tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py)
   host() {   # CPU-only checks, concurrent with the GPU perception step
     step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_vial_assets.py && python3 tools/tests/check_generic_pose.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]}"
@@ -387,7 +396,7 @@ if [[ "$MODE" == planner ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY -e AUTODEMO_SCENE $MOVEIT_IMAGE bash -c \
     'source /opt/ros/jazzy/setup.bash; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
 fi
-if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials ]]; then
+if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials || "$MODE" == planner-perceive ]]; then
   set +e   # every step's status is collected below
   GEN_SCENE=table_clean; SCORER=tools/table_clean_score.py
   if [[ "$SCENE" == piperx_vials ]]; then GEN_SCENE=vials; SCORER=tools/vials_score.py; export AUTODEMO_SCENE=vials; fi
@@ -396,17 +405,19 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
   ALLOW='huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
   # GT-free loop code (tools/tests/check_no_gt.py): execution, skills, perception
   GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
-    perception/{pose/grasp_pose,pose/vial_pose,pose/estimator,pose/relations,service/server,service/client,capture_io,segmentation/segmenter}.py)
+    perception/{pose/grasp_pose,pose/vial_pose,pose/estimator,pose/relations,pose/rerun_view,service/server,service/client,capture_io,segmentation/segmenter}.py)
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
   PARGS=(); for a in "${SEG_ARGS[@]}"; do [[ "$a" == --rm ]] || PARGS+=("$a"); done
   cleanup() { docker rm -f $PERC "tc_sim_$TAG" "tc_loop_$TAG" >/dev/null 2>&1 || true; [[ -n "${GPU_PID:-}" ]] && kill $GPU_PID 2>/dev/null || true; }
   trap cleanup EXIT
-  start_perception() {   # AUTODEMO_POSE_BACKEND=foundationpose|cpu: generic estimator (pose image), default legacy hand fits
+  start_perception() {   # AUTODEMO_POSE_BACKEND=foundationpose (default) | cpu: generic estimator (pose image); legacy: hand fits
     docker rm -f $PERC >/dev/null 2>&1 || true
-    local IMG=$GRASP_IMAGE PA=("${PARGS[@]}")
-    if [[ "${AUTODEMO_POSE_BACKEND:-legacy}" != legacy ]]; then
-      IMG=$POSE_IMAGE; PA+=(-v "$PWD/perception/.cache/foundationpose":/opt/FoundationPose/weights:ro -e AUTODEMO_POSE_BACKEND)
+    local IMG=$GRASP_IMAGE PA=("${PARGS[@]}" -e AUTODEMO_POSE_BACKEND -e AUTODEMO_RERUN -e POSE_CAMS)
+    if [[ "$AUTODEMO_POSE_BACKEND" != legacy ]]; then
+      IMG=$POSE_IMAGE; PA+=(-v "$PWD/perception/.cache/foundationpose":/opt/FoundationPose/weights:ro)
     fi
+    docker image inspect $IMG >/dev/null 2>&1 || { echo "no image $IMG (pose backend $AUTODEMO_POSE_BACKEND): ./run.sh pose-build" \
+      "on tokyo04, or AUTODEMO_POSE_BACKEND=legacy"; return 1; }
     docker run -d --name $PERC "${PA[@]}" $IMG \
       python -m perception.service.server --model "${SEG_MODEL:-$SEG_MODEL_DEFAULT}" --port 47200 >/dev/null
     for _ in $(seq 1 120); do
@@ -471,6 +482,30 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     docker wait tc_sim_$TAG >/dev/null &
     wait $!
     exit 0
+  fi
+  if [[ "$MODE" == planner-perceive ]]; then   # step 1 only: sim + perception + mock planner --perceive-only, then stop
+    L=${2:-}; [[ -n "$L" ]] || L=nominal
+    OUT=output/planner_perceive/$L${3:+_j$3}
+    rm -rf $OUT && mkdir -p $OUT
+    echo "== planner-perceive $L (scene $GEN_SCENE, pose backend $AUTODEMO_POSE_BACKEND) $(date +%T)"
+    T0=$(date +%s)
+    start_perception || { echo "perception service did not start"; exit 1; }
+    docker rm -f tc_sim_$TAG >/dev/null 2>&1 || true
+    docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
+      set +u; source /opt/gz_ws/install/setup.bash; set -u
+      python3 simulation/rig/gen_piperx_rig.py --scene $GEN_SCENE --layout $L ${3:+--jitter $3} > $OUT/gen.log 2>&1
+      cd $OUT && rm -f MUJOCO_LOG.TXT
+      python3 /demo/simulation/bridge/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
+      exec gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1" >/dev/null
+    timeout "${PLANNER_TIMEOUT:-900}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e AUTODEMO_SCENE \
+      $MOVEIT_IMAGE bash -c "source /opt/ros/jazzy/setup.bash; python3 -m tools.entry --backend sim planner --perceive-only --out /demo/$OUT/planner" \
+      > $OUT/planner.log 2>&1
+    RC=$?
+    docker logs $PERC > $OUT/perception.log 2>&1 || true
+    grep -E '\[planner\]|^\{' $OUT/planner.log | cut -c1-400
+    echo "PLANNER_PERCEIVE $([[ $RC == 0 ]] && echo PASS || echo FAIL) ($L, rc $RC, $(( $(date +%s) - T0 )) s wall)" | tee $OUT/summary.txt
+    find $OUT -name '*.rrd' -exec ls -l {} \; | tee -a $OUT/summary.txt
+    exit $RC
   fi
   episodes() {   # episodes OUT "name|layout|seed|gen;..." : scored planner episodes, resumable; summary via planner_report
     local OUT=$1 EPS=$2 NAMES="" STARTED=0 name layout seed gen spec t0 RC

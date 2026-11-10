@@ -21,3 +21,14 @@ Task D (vials, not part of the tiers): `./run.sh test-vials` = scored planner ep
 `./run.sh vials-sim LAYOUT` + `./run.sh vials-task [--plan-only] --out DIR`.
 Single tests are still available: `rig`, `moveit-test`, `seg-test` / `grasp-test` (fixtures, or `SEG_LIVE=1` /
 `GRASP_LIVE=1` for fresh sim captures), `table-clean` (one loop episode), `python3 -m tools.tests.perception_offline`.
+
+## Perceive only + 3D view (`./run.sh planner-perceive`, batch GP)
+
+Step 1 of the cycle, started by the mock planner (`planner --perceive-only`: describe_scene is its only tool; no skills, no
+motion), with the generic estimator (default pose backend `foundationpose`, pose image, tokyo04 only; `AUTODEMO_POSE_BACKEND=legacy` = hand fits):
+- on tokyo04, in tmux from `~/autodemo`: `PATH=~/autodemo_venv/bin:$PATH ./run.sh planner-perceive nominal </dev/null` (table; or
+  `cup_on_plate`, `vials3`, `vials_lying`, ...). Result: `output/planner_perceive/<layout>/` (summary.txt, planner.log, transcript),
+  the 3D view `planner/skills/01_describe_scene/cap/perceive.rrd` (world frame: posed meshes + names/scores, clouds, cameras with images and masks, table plane).
+- laptop: `rsync -a tokyo04:autodemo/output/planner_perceive/ ~/clutterbot/AutoDemo_archive/autodemo/data/generic_pose/rrd/`, then open it with the
+  SAME Rerun version: `~/clutterbot/AutoDemo_archive/autodemo/rerun_venv/bin/rerun <file>.rrd` (venv = `pip install rerun-sdk==0.24.1`).
+- re-create a recording from an earlier perceive (pose image): `python -m perception.pose.rerun_view CAPTURE_DIR`.
