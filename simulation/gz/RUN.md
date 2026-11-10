@@ -14,7 +14,8 @@ simulation/gz/build_gz.sh
 ```
 
 This builds the dependency image if it's missing, then compiles Gazebo Kura
-with MuJoCo into `simulation/gz/gz_ws/`.
+with MuJoCo into `ThirdParty/gazebo/ws/` (sources pinned in `ThirdParty/gazebo/kura.repos`,
+our patches in `ThirdParty/gazebo/patches/`; mounted at `/opt/gz_ws` in the containers).
 
 ## 2. Run
 
@@ -29,12 +30,12 @@ with MuJoCo into `simulation/gz/gz_ws/`.
 | You changed | Run |
 |---|---|
 | `simulation/`, `execution/`, ... (Python) | nothing (no build needed) |
-| Gazebo source in `simulation/gz/gz_ws/src/` | `simulation/gz/build_gz.sh` (only changed files recompile) |
+| Gazebo source in `ThirdParty/gazebo/ws/src/` | `simulation/gz/build_gz.sh` (only changed files recompile); keep the change as a patch: `git -C ThirdParty/gazebo/ws/src/<repo> diff > ThirdParty/gazebo/patches/<repo>-<topic>.patch` |
 | One Gazebo package | `simulation/gz/build_gz.sh --packages-select gz-physics` |
 | `simulation/gz/docker/Dockerfile` | `simulation/gz/build_gz.sh image` |
 
 ## Physics settings
 
 `run.sh` turns on MuJoCo's noslip solver (`GZ_MUJOCO_NOSLIP_ITERATIONS=10`, via
-the local patch in `simulation/gz/docker/patches/`); without it, grasped objects creep out of the
+the local patch in `ThirdParty/gazebo/patches/`); without it, grasped objects creep out of the
 grip. To compare, run with `GZ_MUJOCO_NOSLIP_ITERATIONS=0`.
