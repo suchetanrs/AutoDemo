@@ -8,7 +8,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 | Folder | What | May import |
 |---|---|---|
 | `simulation/` | the rig in Gazebo Kura + MuJoCo behind the real rig's ROS 2 interface ([`simulation/README.md`](simulation/README.md)): `gz/` (one image Kura + ROS 2 Jazzy + ros_gz: `build_gz.sh`, `docker/`; sources + workspaces in `ThirdParty/gazebo/`, `ThirdParty/ros_gz/`), `launch_sim.sh`, rig/world generator + in-sim controller (`rig/`), `ros/` (ros_gz bridge config, the rig-interface node), sim robot backend (`backends.py`, a ROS 2 client) | anything |
-| `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `node.py` (the ROS 2 node: services + detections), `ros_capture.py` (camera topics), `capture_io.py`, `docker/` (the pose image) | planning |
+| `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `node.py` (the ROS 2 node: services + detections), `ros_capture.py` (camera topics + tf), `capture_io.py`, `docker/` (the pose image) | assets |
 | `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `assets/<m>/grasps/*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
 | `tasks/` | `skills/` (registry + skills), `planner/` (LLM task planner) | execution, perception, planning |
@@ -247,7 +247,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
 
 | Step | How |
 |---|---|
-| Capture | the perception node grabs the rig's camera topics itself (`perception/ros_capture.py`) |
+| Capture | the perception node grabs the rig's camera topics itself (`perception/ros_capture.py`; camera poses from tf) |
 | Perceive | `/perception/perceive/table`: masks, `estimator.estimate_capture`, `relations.table_results` (`in_bin` = posed mesh centre inside the bin volume, on_top_of) |
 | Choose | first of `LOOP_ORDER` (default `cup,bowl,plate`: the task list "pink bowl", "beige plate", plus task S's cup) detected outside the bin, < 3 attempts, nothing standing on it |
 | Scene | MoveIt planning scene: table slab at the RANSAC plane, tub and objects as their model meshes (convex pieces) at the estimated poses |

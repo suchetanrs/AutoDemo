@@ -7,6 +7,11 @@ Published unchanged, re-stamped with ONE stamp per round (now), at --rate Hz unt
   /cam_hal/<cam>/color/compressed, /cam_hal/<cam>/depth/compressedDepth   sensor_msgs/CompressedImage (sensor-data QoS)
   /cam_hal/<cam>/{color,depth}/camera_info                               sensor_msgs/CameraInfo
   /<arm>/joint_states                                                    sensor_msgs/JointState
+  /tf_static (once, transient local), /tf (every round)                  tf2_msgs/TFMessage
+The tf is what robot_state_publisher publishes from the rig URDF (planning/robot_description/urdf/bimanual_rig.urdf, the
+sim's too) at the fixture's joint states: one transform per joint, fixed joints static. Real fixtures also hold the rig's
+recorded tf, which is NOT played: the rig's tf_publisher still has the uncalibrated scene camera pose (36 mm / 9.8 deg off
+the measured one in our URDF, real_rig/description/measured.yaml).
 
   python3 -m system_tests.fixture_pub DIR [--rate 5]     (pose image or any Jazzy image with rclpy; ROS env from run.sh)
 """
@@ -16,8 +21,29 @@ import json
 import os
 
 import rclpy
-from rclpy.qos import qos_profile_sensor_data
+from geometry_msgs.msg import TransformStamped
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import CameraInfo, CompressedImage, JointState
+from tf2_msgs.msg import TFMessage
+
+from planning import piperx_kin as pk
+
+
+def rig_tf(positions):
+    """robot_state_publisher's transforms at joint `positions` -> (static, moving) [TransformStamped] (stamp unset)."""
+    rig = pk.Rig()
+    q = rig.joint_values(positions)
+    static, moving = [], []
+    for j in rig.joints.values():
+        T = j["origin"] @ rig.joint_motion(j, q.get(j["name"], 0.0))
+        t = TransformStamped()
+        t.header.frame_id, t.child_frame_id = j["parent"], j["child"]
+        t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = (float(v) for v in T[:3, 3])
+        r = t.transform.rotation
+        r.x, r.y, r.z, r.w = (float(v) for v in Rotation.from_matrix(T[:3, :3]).as_quat())
+        (static if j["type"] == "fixed" else moving).append(t)
+    return static, moving
 
 
 def main():
@@ -46,17 +72,30 @@ def main():
                 ci.r = [float(v) for v in i["r"]]
             ci.header.frame_id = i.get("frame_id", m["frame_id"])
             out.append((node.create_publisher(CameraInfo, f"/cam_hal/{cam}/{kind}/camera_info", 10), ci))
+    positions = {}
     for arm, js in meta["joint_states"].items():
         out.append((node.create_publisher(JointState, f"/{arm}/joint_states", 10),
                     JointState(name=list(js["name"]), position=[float(v) for v in js["position"]])))
+        positions.update(zip(js["name"], js["position"]))
+    static, moving = rig_tf(positions)
+    now = node.get_clock().now().to_msg()
+    for t in static:
+        t.header.stamp = now
+    pub_static = node.create_publisher(TFMessage, "/tf_static", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    pub_static.publish(TFMessage(transforms=static))
+    pub_tf = node.create_publisher(TFMessage, "/tf", 100)
 
     def tick():
         now = node.get_clock().now().to_msg()
+        for t in moving:
+            t.header.stamp = now
+        pub_tf.publish(TFMessage(transforms=moving))        # tf first: it is there when the images arrive
         for pub, msg in out:
             msg.header.stamp = now
             pub.publish(msg)
     node.create_timer(1.0 / a.rate, tick)
-    print(f"fixture_pub: {a.fixture}: {len(out)} streams at {a.rate} Hz", flush=True)
+    print(f"fixture_pub: {a.fixture}: {len(out)} streams + tf ({len(static)} static, {len(moving)} moving) at {a.rate} Hz",
+          flush=True)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):

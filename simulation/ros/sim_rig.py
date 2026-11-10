@@ -7,6 +7,8 @@ link_check.py, dds_capture.py, description/real_camera_info.yaml), so a client c
   /<arm>/arm_controller/gripper_cmd              control_msgs/action/GripperCommand: position = jaw opening [m]
                                                  (0..0.1), max_effort = squeeze per finger [N] (0 = the gripper's 10 N)
   /<arm>/joint_states                            sensor_msgs/JointState <arm>_joint1..6 + <arm>_gripper (jaw opening m)
+  /joint_states                                  both arms in one message (the same names), input of robot_state_publisher
+                                                 (simulation/launch_sim.sh: /tf + /tf_static from the rig URDF)
   /cam_hal/<cam>/color/compressed                sensor_msgs/CompressedImage, JPEG ("bgr8; jpeg compressed bgr8")
   /cam_hal/<cam>/depth/compressedDepth           sensor_msgs/CompressedImage "16UC1; compressedDepth rvl", the rig's raw
                                                  unit (cam_335lg 1 mm, cam_305g* 0.1 mm), frame <cam>_depth
@@ -58,6 +60,7 @@ class SimRig(Node):
         self.active = {}              # (arm, kind) -> goal id currently owning that arm / gripper
         self.pub_traj = self.create_publisher(JointTrajectory, "/piperx/joint_trajectory", 10)
         self.pub_js = {a: self.create_publisher(JointState, f"/{a}/joint_states", 10) for a in ARMS}
+        self.pub_js_all = self.create_publisher(JointState, "/joint_states", 10)
         self.create_subscription(JointState, "/sim/joint_states", self.on_sim_js, 10, callback_group=self.cbg)
         for a in ARMS:
             self.declare_parameter(f"{a}_gripper_speed", 0.0)
@@ -82,6 +85,7 @@ class SimRig(Node):
     def on_sim_js(self, m):
         pos = dict(zip(m.name, m.position))
         vel = dict(zip(m.name, m.velocity)) if len(m.velocity) == len(m.name) else {}
+        all_names, all_pos = [], []
         for a in ARMS:
             names = [f"{a}_joint{i}" for i in range(1, 7)]
             if not all(n in pos for n in names):
@@ -97,6 +101,12 @@ class SimRig(Node):
             out.position = q + [grip]
             out.velocity = qd + [vel.get(f"{a}_gripper_joint1", 0.0) - vel.get(f"{a}_gripper_joint2", 0.0)]
             self.pub_js[a].publish(out)
+            all_names += out.name
+            all_pos += q + [grip]
+        if all_names:
+            both = JointState(name=all_names, position=all_pos)
+            both.header.stamp = m.header.stamp
+            self.pub_js_all.publish(both)
 
     def now(self, a):
         """(sim time [s], q, grip) of the arm's latest joint state."""

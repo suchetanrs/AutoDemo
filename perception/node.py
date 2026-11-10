@@ -12,7 +12,7 @@ ROS 2 only: no other comms. Standard interfaces (no custom package):
                                            camera), meta}: the relations adapters' scene facts (perception/pose/relations.py)
             both RELIABLE + TRANSIENT_LOCAL depth 1 (a late subscriber gets the last result)
   parameters out_dir (output/perception/<scene>; files only: masks, overlays, perception.json, perceive.rrd), zoom
-            (objects.yaml zoom crops, real scene cam), cams (comma list of cameras to grab; default perception/cameras.yaml),
+            (objects.yaml zoom crops, real scene cam), cams (comma list of cameras to grab; default perception/config.yaml),
             pose_cams (comma list of cameras the pose uses; default $POSE_CAMS / every camera with depth; real rig until
             the wrist cameras are calibrated: cam_335lg), render, rerun ($AUTODEMO_RERUN, default true),
             dump_frames (out_dir/frames.npz for perception/pose/rerun_view.py)

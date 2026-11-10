@@ -1,12 +1,11 @@
 """Perception's camera input over ROS 2: one synchronized RGB-D set of every configured camera, read from the rig's topics
-(the sim serves the same ones). Config: perception/cameras.yaml (topics, depth units, tolerances); camera list, near/far:
-planning/robot_description/cameras.yaml. No per-camera code.
+(the sim serves the same ones), with the camera poses from tf. Config: perception/config.yaml. No per-camera code.
 
 Per camera: colour (CompressedImage JPEG), depth (CompressedImage compressedDepth RVL, raw unit per camera), colour + depth
-camera_info, and /left|right/joint_states. QoS: sensor data (BEST_EFFORT, keep last; matches the rig's and the sim's
-publishers). The set = the latest stamp at which every stream has a message within sync_tol_s; the joint states nearest
-to it (joint_tol_s) give the camera poses by URDF FK (planning.piperx_kin). Subscriptions exist only during grab() (the sim
-renders a camera only while someone listens). Retries until a full set arrives or timeout_s.
+camera_info. QoS: sensor data (BEST_EFFORT, keep last; matches the rig's and the sim's publishers). The set = the latest
+stamp at which every stream has a message within sync_tol_s; camera poses = tf world_frame -> each camera_info frame_id at
+that stamp (the rig's robot_state_publisher; in the sim the same one on the same URDF). Image subscriptions exist only
+during grab() (the sim renders a camera only while someone listens). Retries until a full set with tf arrives or timeout_s.
 
   cam = RosCamera(node)            # node: an rclpy Node spun by a (multi-threaded) executor elsewhere
   frames = cam.grab()              # Frames: frames[cam] = dict(rgb, depth, Kc, Kd, color_hw, T_world_color, T_color_depth, stamp)
@@ -24,14 +23,13 @@ import yaml
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CFG = os.path.join(ROOT, "perception", "cameras.yaml")
-RIG_CAMS = os.path.join(ROOT, "planning", "robot_description", "cameras.yaml")
+CFG = os.path.join(ROOT, "perception", "config.yaml")
 
 
 class Frames:
     """One synchronized multi-camera RGB-D set in memory. frames[cam] = dict(rgb HxWx3 uint8, depth float64 m (0 = invalid)
     or None, Kc, Kd 3x3, color_hw, T_world_color (colour optical frame in the world), T_color_depth, stamp); meta = stamp,
-    arm joints, timing. save()/load(): optional .npz debug dump (not an input format of the pipeline)."""
+    frame ids, timing. save()/load(): optional .npz debug dump (not an input format of the pipeline)."""
 
     def __init__(self, cams, meta=None):
         self.cams, self.meta = cams, meta or {}
@@ -108,49 +106,47 @@ def stamp_of(msg):
     return msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
 
 
-def load_config(path=CFG):
-    cfg = yaml.safe_load(open(path))
-    rig = yaml.safe_load(open(RIG_CAMS))["cameras"]
-    cams = list(rig) if cfg.get("cameras", "all") == "all" else list(cfg["cameras"])
-    missing = [c for c in cams if c not in cfg["depth_unit_m"]]
-    if missing:
-        raise ValueError(f"{path}: no depth_unit_m for {missing}")
-    return cfg, cams, rig
+def T_of(tf):
+    """geometry_msgs/TransformStamped -> 4x4."""
+    from scipy.spatial.transform import Rotation
+    t, q = tf.transform.translation, tf.transform.rotation
+    T = np.eye(4)
+    T[:3, :3] = Rotation.from_quat([q.x, q.y, q.z, q.w]).as_matrix()
+    T[:3, 3] = t.x, t.y, t.z
+    return T
 
 
 class RosCamera:
     def __init__(self, node, cfg_path=CFG, callback_group=None):
         from rclpy.callback_groups import ReentrantCallbackGroup
+        from rclpy.duration import Duration
+        from tf2_ros import Buffer, TransformListener
         self.node = node
-        self.cfg, self.cams, self.rig_cams = load_config(cfg_path)
+        self.cfg = yaml.safe_load(open(cfg_path))
+        self.cams = list(self.cfg["cameras"])
         self.cbg = callback_group or ReentrantCallbackGroup()
-        self.kin = None
+        self.tf = Buffer(cache_time=Duration(seconds=30))
+        self.tf_listener = TransformListener(self.tf, node)
         self.grab_lock = threading.Lock()
 
     def grab(self, cams=None, depth=True, timeout=None):
-        """-> Frames of `cams` (default: the config's). depth=False: colour only (Frames depth None, no camera poses
-        needed beyond FK). Raises TimeoutError with what was missing."""
+        """-> Frames of `cams` (default: the config's). depth=False: colour only (Frames depth None).
+        Raises TimeoutError with what was missing."""
         from rclpy.qos import qos_profile_sensor_data
-        from sensor_msgs.msg import CameraInfo, CompressedImage, JointState
+        from sensor_msgs.msg import CameraInfo, CompressedImage
+        from tf2_ros import TransformException
         cams = list(cams or self.cams)
         cfg, top = self.cfg, self.cfg["topics"]
-        timeout = float(timeout or cfg.get("timeout_s", 60))
+        timeout = float(timeout or cfg["timeout_s"])
         kinds = ("color", "depth") if depth else ("color",)
         streams = [(c, k) for c in cams for k in kinds]
-        lock, buf, info, js = threading.Lock(), {}, {}, {}
+        lock, buf, info = threading.Lock(), {}, {}
 
         def on_img(key, m):
             with lock:
                 d = buf.setdefault(key, {})
                 d[stamp_of(m)] = m
                 while len(d) > 30:
-                    del d[min(d)]
-
-        def on_js(t, m):
-            with lock:
-                d = js.setdefault(t, {})
-                d[stamp_of(m)] = m
-                while len(d) > 400:
                     del d[min(d)]
         with self.grab_lock:
             subs = []
@@ -161,36 +157,32 @@ class RosCamera:
                 subs.append(self.node.create_subscription(CameraInfo, top[f"{k}_info"].format(cam=c),
                                                           lambda m, key=(c, k): info.__setitem__(key, m),
                                                           qos_profile_sensor_data, callback_group=self.cbg))
-            for t in cfg["joint_states"]:
-                subs.append(self.node.create_subscription(JointState, t, lambda m, t=t: on_js(t, m), qos_profile_sensor_data,
-                                                          callback_group=self.cbg))
-            t0 = time.time()
+            t0, tf_err, out = time.time(), None, None
             try:
-                while True:
-                    sel = self._select(streams, buf, info, js, lock, cfg)
+                while out is None:
+                    sel = self._select(streams, buf, info, lock, float(cfg["sync_tol_s"]))
                     if sel is not None:
-                        break
-                    if time.time() - t0 > timeout:
+                        try:
+                            out = self._frames(cams, depth, *sel, dict(info), time.time() - t0)
+                        except TransformException as e:     # tf not there (yet) at that stamp: next set
+                            tf_err = f"{type(e).__name__}: {e}"
+                    if out is None and time.time() - t0 > timeout:
                         with lock:
                             have = {f"{c}/{k}": len(buf.get((c, k), {})) for c, k in streams}
-                            raise TimeoutError(f"ros_capture: no complete set within {timeout:.0f} s: images {have}, "
-                                               f"camera_info {len(info)}/{len(streams)}, joint_states "
-                                               f"{ {t: len(v) for t, v in js.items()} } of {cfg['joint_states']}")
-                    time.sleep(0.02)
+                        raise TimeoutError(f"ros_capture: no complete set within {timeout:.0f} s: images {have}, "
+                                           f"camera_info {len(info)}/{len(streams)}, tf: {tf_err or 'not tried'}")
+                    if out is None:
+                        time.sleep(0.02)
             finally:
                 for s in subs:
                     self.node.destroy_subscription(s)
-        ts, msgs, jmsgs, err = sel
-        return self._frames(cams, depth, ts, msgs, dict(info), jmsgs, err, time.time() - t0)
+        return out
 
     @staticmethod
-    def _select(streams, buf, info, js, lock, cfg):
-        """Latest stamp of the first stream with every stream within sync_tol_s and a joint state per topic within
-        joint_tol_s -> (stamp, {stream: msg}, {topic: JointState}, max sync error) or None."""
-        tol, jtol = float(cfg.get("sync_tol_s", 0.02)), float(cfg.get("joint_tol_s", 0.1))
+    def _select(streams, buf, info, lock, tol):
+        """Latest stamp of the first stream with every stream within tol -> (stamp, {stream: msg}, max sync error) or None."""
         with lock:
-            if any(k not in buf for k in streams) or any(k not in info for k in streams) \
-                    or any(t not in js for t in cfg["joint_states"]):
+            if any(k not in buf for k in streams) or any(k not in info for k in streams):
                 return None
             for t in sorted(buf[streams[0]], reverse=True):
                 msgs, err = {}, 0.0
@@ -198,45 +190,36 @@ class RosCamera:
                     s = min(buf[k], key=lambda x: abs(x - t))
                     err = max(err, abs(s - t))
                     msgs[k] = buf[k][s]
-                if err > tol:
-                    continue
-                jm = {}
-                for topic in cfg["joint_states"]:
-                    s = min(js[topic], key=lambda x: abs(x - t))
-                    if abs(s - t) > jtol:
-                        break
-                    jm[topic] = js[topic][s]
-                if len(jm) == len(cfg["joint_states"]):
-                    return t, msgs, jm, err
+                if err <= tol:
+                    return t, msgs, err
         return None
 
-    def _frames(self, cams, depth, ts, msgs, info, jmsgs, err, wait_s):
-        from planning import piperx_kin as pk
-        self.kin = self.kin or pk.Rig()
-        q, arms = {}, {}
-        for topic, m in jmsgs.items():
-            jp = dict(zip(m.name, m.position))
-            q.update({n: v for n, v in jp.items() if not n.endswith("gripper")})
-            arm = topic.strip("/").split("/")[0]
-            arms[arm] = {"q": [v for n, v in zip(m.name, m.position) if not n.endswith("gripper")],
-                         "grip": next((v for n, v in jp.items() if n.endswith("gripper")), 0.0),
-                         "stamp": stamp_of(m)}
-        T = self.kin.fk(q)
-        out = {}
+    def pose(self, target, source, stamp):
+        """tf target <- source at stamp [s] (waits up to tf_timeout_s) -> 4x4."""
+        from rclpy.duration import Duration
+        from rclpy.time import Time
+        return T_of(self.tf.lookup_transform(target, source, Time(nanoseconds=int(round(stamp * 1e9))),
+                                             timeout=Duration(seconds=float(self.cfg["tf_timeout_s"]))))
+
+    def _frames(self, cams, depth, ts, msgs, err, info, wait_s):
+        world, out, fids = self.cfg["world_frame"], {}, {}
         for c in cams:
             ci = info[(c, "color")]
+            fc = ci.header.frame_id
             d = {"rgb": decode_color(msgs[(c, "color")].format, bytes(msgs[(c, "color")].data)),
                  "Kc": np.asarray(ci.k, float).reshape(3, 3), "color_hw": (int(ci.height), int(ci.width)),
-                 "T_world_color": T[f"{c}_color"], "stamp": stamp_of(msgs[(c, "color")]), "depth": None,
-                 "Kd": None, "T_color_depth": np.eye(4)}
+                 "T_world_color": self.pose(world, fc, stamp_of(msgs[(c, "color")])), "stamp": stamp_of(msgs[(c, "color")]),
+                 "depth": None, "Kd": None, "T_color_depth": np.eye(4)}
+            fids[c] = [fc]
             if depth:
                 md, di = msgs[(c, "depth")], info[(c, "depth")]
-                z = decode_depth(md.format, bytes(md.data)).astype(np.float64) * float(self.cfg["depth_unit_m"][c])
-                ref = self.rig_cams.get(c, {}).get("depth", {})
-                z[(z < ref.get("near", 0.0)) | (z > ref.get("far", np.inf))] = 0.0     # the Orbbec's valid range
+                cc = self.cfg["cameras"][c]
+                z = decode_depth(md.format, bytes(md.data)).astype(np.float64) * float(cc["depth_unit_m"])
+                z[(z < cc["near"]) | (z > cc["far"])] = 0.0     # the Orbbec's valid range
                 d.update(depth=z, Kd=np.asarray(di.k, float).reshape(3, 3),
-                         T_color_depth=np.linalg.inv(T[f"{c}_color"]) @ T[f"{c}_depth"])
+                         T_color_depth=self.pose(fc, di.header.frame_id, stamp_of(md)))
+                fids[c].append(di.header.frame_id)
             out[c] = d
-        meta = {"stamp": ts, "cams": cams, "arms": arms, "sync_err_s": round(err, 4), "wait_s": round(wait_s, 2),
-                "source": "ros"}
+        meta = {"stamp": ts, "cams": cams, "frames": fids, "world_frame": world, "sync_err_s": round(err, 4),
+                "wait_s": round(wait_s, 2), "source": "ros"}
         return Frames(out, meta)

@@ -1,20 +1,19 @@
 """RGB-D geometry for step 1 (any object): calibrated cameras of one synchronized set (perception/ros_capture.Frames:
-depth in m, colour + depth K, camera poses by URDF FK at the joint states) -> world points, and the table plane."""
+depth in m, colour + depth K, camera poses from tf) -> world points, and the table plane."""
 from __future__ import annotations
 
-import json
 import os
 
 import numpy as np
+import yaml
 from scipy import ndimage
 
 from assets import ASSETS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODELS = str(ASSETS)
-# floor area used for the table plane: the lightbox's inner faces (planning/robot_description/rig_geometry.json, generated)
-LIGHTBOX = {k: tuple(v) for k, v in json.load(open(os.path.join(ROOT, "planning", "robot_description", "rig_geometry.json")))
-            ["lightbox_inner"].items() if k in "xy"}
+# floor area used for the table plane: the lightbox's inner faces (perception/config.yaml table_area)
+LIGHTBOX = {k: tuple(v) for k, v in yaml.safe_load(open(os.path.join(ROOT, "perception", "config.yaml")))["table_area"].items()}
 EDGE_M, EDGE_REL = 0.005, 0.015   # depth edge: 3x3 depth range > EDGE_M + EDGE_REL * z (noise grows with z)
 
 

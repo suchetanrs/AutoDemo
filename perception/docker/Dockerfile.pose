@@ -1,5 +1,5 @@
 # THE perception image: the segmenter (Grounding DINO + SAM 2.1 + SigLIP) + Open3D + FoundationPose (NVlabs, model-based registration)
-# + ROS 2 Jazzy (rclpy, sensor_msgs, rmw_cyclonedds_cpp): perception reads the rig's camera topics itself
+# + ROS 2 Jazzy (rclpy, sensor_msgs, tf2_ros, rmw_cyclonedds_cpp): perception reads the rig's camera topics + tf itself
 # (perception/ros_capture.py). Ubuntu 24.04, Python 3.12 (venv /opt/venv over the system Python, so rclpy imports), CUDA 12.8,
 # for sm_89 (tokyo04 L4, rig RTX 6000 Ada) and sm_86. NOT built for the laptop (Blackwell sm_120 unsupported upstream).
 # Build: `./run.sh pose-build`: runs `ThirdParty/fetch.sh foundationpose nvdiffrast pytorch3d` (pinned clones + our patches in
@@ -10,14 +10,14 @@
 FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 HF_HUB_DISABLE_TELEMETRY=1 DEBIAN_FRONTEND=noninteractive \
     TORCH_CUDA_ARCH_LIST="8.6;8.9" TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1
-# ROS 2 Jazzy, only what perception needs: rclpy, sensor_msgs (camera input), std_srvs + vision_msgs (the perceive service +
-# results, perception/node.py), the CycloneDDS rmw (no ros-base / CLI)
+# ROS 2 Jazzy, only what perception needs: rclpy, sensor_msgs (camera input), tf2_ros (camera poses), std_srvs + vision_msgs
+# (the perceive service + results, perception/node.py), the CycloneDDS rmw (no ros-base / CLI)
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
     && curl -sSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key -o /usr/share/keyrings/ros-archive-keyring.gpg \
     && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu noble main" \
        > /etc/apt/sources.list.d/ros2.list \
     && apt-get update && apt-get install -y --no-install-recommends \
-      ros-jazzy-rclpy ros-jazzy-sensor-msgs ros-jazzy-std-srvs ros-jazzy-vision-msgs ros-jazzy-rmw-cyclonedds-cpp \
+      ros-jazzy-rclpy ros-jazzy-sensor-msgs ros-jazzy-tf2-ros-py ros-jazzy-std-srvs ros-jazzy-vision-msgs ros-jazzy-rmw-cyclonedds-cpp \
       python3 python3-venv python3-dev git cmake build-essential ninja-build \
       libboost-system-dev libboost-program-options-dev libeigen3-dev libgl1 libegl1 libgomp1 libglib2.0-0t64 \
     && rm -rf /var/lib/apt/lists/*
@@ -62,4 +62,4 @@ ARG RERUN_VERSION=0.24.1
 RUN pip install --no-deps rerun-sdk==${RERUN_VERSION} && pip install pyarrow==19.0.1 "attrs>=23.1.0" typing_extensions \
     && python -c "import numpy as np, rerun as rr, tempfile, os; f = os.path.join(tempfile.mkdtemp(), 't.rrd'); r = rr.RecordingStream('t'); r.save(f); r.log('p', rr.Points3D(np.zeros((3, 3)))); r.log('i', rr.Image(np.zeros((4, 4, 3), np.uint8))); r.flush(blocking=True); r.disconnect(); assert os.path.getsize(f) > 0" \
     && python -c "import rerun; assert rerun.__version__ == '${RERUN_VERSION}'" \
-    && python -c "import rclpy, sensor_msgs.msg, std_srvs.srv, vision_msgs.msg, numpy, torch, open3d, nvdiffrast.torch, pytorch3d; print('imports ok', numpy.__version__, torch.__version__)"
+    && python -c "import rclpy, sensor_msgs.msg, tf2_ros, std_srvs.srv, vision_msgs.msg, numpy, torch, open3d, nvdiffrast.torch, pytorch3d; print('imports ok', numpy.__version__, torch.__version__)"

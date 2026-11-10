@@ -6,7 +6,7 @@ tool) talks to the sim or to the rig the same way. Everything runs in ONE contai
 
 | Part | What |
 |---|---|
-| `launch_sim.sh` | brings the sim up inside the container: generate model + world into a temp folder, `gz sim`, `ros_gz_bridge`, `ros/sim_rig.py`; then a command or wait |
+| `launch_sim.sh` | brings the sim up inside the container: generate model + world into a temp folder, `gz sim`, `ros_gz_bridge`, `ros/sim_rig.py`, `robot_state_publisher` (/tf); then a command or wait |
 | `rig/gen_piperx_rig.py` | rig model + worlds (rig, table_clean, vials; layouts, jitter) from `planning/robot_description/` and `assets/` |
 | `rig/piperx_rig_system.py` | in-sim controller (gz Python system, 1 kHz): torque servo + gravity compensation, finger force control (per-command effort cap, centring), trajectory playback against sim time |
 | `ros/bridge.yaml` | ros_gz_bridge topics/services: clock, joint states, trajectory command + progress, cameras (lazy), status, world control |
@@ -63,7 +63,8 @@ the repo tree, and it is gone with the container. `SIM_KEEP_GENERATED=1 ./run.sh
 | `/world/<world>/control` | ros_gz_interfaces/srv/ControlWorld | sim extra: pause / unpause / step | none |
 | `/sim_rig` parameters `left_gripper_speed`, `right_gripper_speed` | double [m/s] | sim extra: jaw speed of the next GripperCommand goals (0 = at once); GripperCommand has no speed field | fixed speed |
 | `/table_clean/status` | std_msgs/String | sim extra: progress lines to the gz-side scorer / sim_test | none |
-| `/tf`, `/tf_static` | | not published (camera poses: URDF FK at the joint states, like `real_rig/convert.py`) | published |
+| `/tf`, `/tf_static` | tf2_msgs/TFMessage | robot_state_publisher on the rig URDF (`planning/robot_description/urdf/bimanual_rig.urdf`, root `world`), fed by `/joint_states`, sim-time stamps: arm links, gripper, camera frames `<cam>_link`, `<cam>_depth`, `<cam>_color` (= the camera_info frame ids) | same tree (the rig's tf_publisher URDF; its scene camera pose is the uncalibrated one) |
+| `/joint_states` | sensor_msgs/JointState | both arms in one message (names as above), robot_state_publisher's input | - |
 
 Internal (sim only, not part of the rig interface): `/sim/joint_states` (all gz joints), `/piperx/joint_trajectory`
 (trajectory_msgs/JointTrajectory -> the controller), `/piperx/<arm>/trajectory_done` (std_msgs/Int32).

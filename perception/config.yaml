@@ -1,0 +1,17 @@
+# Perception's input config (perception/ros_capture.py, perception/pose/rgbd.py): the rig's ROS 2 camera topics and tf
+# (the sim serves the same ones, simulation/README.md). Nothing here is read from planning/.
+world_frame: world            # camera poses = tf world -> the camera_info frame_id at the image stamp
+cameras:                      # raw 16UC1 depth unit [m] and the valid depth range [m] (Orbbec 335Lg / 305g) per camera
+  cam_335lg: {depth_unit_m: 0.001, near: 0.34, far: 6.0}
+  cam_305g: {depth_unit_m: 0.0001, near: 0.04, far: 1.0}
+  cam_305g_b: {depth_unit_m: 0.0001, near: 0.04, far: 1.0}
+topics:                       # {cam} = camera name
+  color: /cam_hal/{cam}/color/compressed           # sensor_msgs/CompressedImage, JPEG
+  depth: /cam_hal/{cam}/depth/compressedDepth      # sensor_msgs/CompressedImage, "16UC1; compressedDepth rvl" (or png)
+  color_info: /cam_hal/{cam}/color/camera_info
+  depth_info: /cam_hal/{cam}/depth/camera_info
+sync_tol_s: 0.02              # colour + depth of every camera within this of one stamp (sim: identical stamps)
+tf_timeout_s: 1.0             # wait this long for tf at the image stamp
+timeout_s: 60                 # grab() gives up after this (it retries until a full set with tf arrives)
+# table plane fit (rgbd.LIGHTBOX): world x / y range of the lightbox's inner faces (= the rig's rig_geometry.json lightbox_inner)
+table_area: {x: [0.10, 0.99], y: [-0.975, 0.79]}

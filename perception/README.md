@@ -25,7 +25,8 @@ wrist close-ups; SigLIP removes those false positives; CLIP ViT-L/14 made 3-5/45
 Perception reads the rig's ROS 2 topics itself (below). Test fixtures are those topics frozen:
 `./run.sh seg-capture [DIR]` (system_tests/capture_frames.py, gz image) writes one synchronized set (same sim stamp)
 per camera in the rig's topic form `DIR/raw/` (JPEG q95 + RVL depth in the rig's units + meta_raw.json: camera_info, joint
-states; = real_rig/dds_capture.py grabs) and `DIR/meta.json`; system_tests/fixture_pub.py plays it on the topics. `DIR/gt/<cam>_labels.png` are the segmentation
+states; = real_rig/dds_capture.py grabs) and `DIR/meta.json`; system_tests/fixture_pub.py plays it on the topics, plus
+the rig's tf at the fixture's joint states (robot_state_publisher's transforms from the rig URDF). `DIR/gt/<cam>_labels.png` are the segmentation
 camera labels (plate 30, bowl 40, bin 50, cup 60) for SCORERS only: the pipeline never reads them, and nothing reads
 object poses. The capture world adds scorer-only segmentation cameras to the wrist cams (`--wrist-seg`).
 
@@ -77,10 +78,12 @@ prompt, instances, symmetry, up_axis, optional zoom / role); `estimator.py` hold
   (std_msgs/String JSON: results, relations, 2D detections, meta), both transient-local. Parameters: out_dir,
   zoom, cams, pose_cams, render, rerun, dump_frames. Files in out_dir: masks, `perception.json`, overlays, `perceive.rrd`.
   Client: `python -m perception.node call <scene> [--out-dir D] [--param k=v]` (or `perception.node.Client`).
-- Input (`ros_capture.py`, config `cameras.yaml`): per camera `/cam_hal/<cam>/color/compressed` (JPEG),
-  `/depth/compressedDepth` (RVL, raw unit per camera), both camera_info, `/left|right/joint_states`; sensor-data QoS;
-  latest stamp with every stream within `sync_tol_s`; camera poses = URDF FK (planning.piperx_kin) at the joint states;
-  near/far cut from planning/robot_description/cameras.yaml; retries until a full set (timeout_s).
+- Input (`ros_capture.py`, config `config.yaml`): per camera `/cam_hal/<cam>/color/compressed` (JPEG),
+  `/depth/compressedDepth` (RVL, raw unit per camera), both camera_info; sensor-data QoS; latest stamp with every stream
+  within `sync_tol_s`; camera poses from tf (tf2_ros Buffer): `world` -> the camera_info frame_id (`<cam>_color`,
+  `<cam>_depth`) at the image stamp, published by the rig's / the sim's robot_state_publisher; depth units, valid range and
+  the table area in `config.yaml`; retries until a full set with tf (timeout_s). perception/ imports nothing from
+  planning/ (`tools/tests/check_layers.py`).
 - Tests (all through ROS 2, tools/tests/ros_harness.py: system_tests/fixture_pub.py plays a fixture's `raw/` on the
   topics, the node runs in the test process on a private domain): `./run.sh pose-test` (tools/tests/pose_gt_test.py) on
   `tools/fixtures/sim/{grasp,pose}_cap*` vs sim GT (PASS = every object within 3 mm / 4 deg modulo symmetry, lying /
