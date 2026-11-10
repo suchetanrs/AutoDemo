@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static check (quick tier): the vial-scene object models (assets/{vial,rack,dish,tray}) match the
 real objects within 1 mm. Measures the generated meshes, not model.json alone. The expected numbers are the user's
-(2026-11-09: LabXprt 50 mL tube drawing, rack STL, tray sizes), typed here independently of vial_scene.yaml.
+(2026-11-09: LabXprt 50 mL tube drawing, rack STL, tray sizes), typed here independently of assets/specs.yaml.
 numpy + pyyaml only (host python).
 
   python3 tools/tests/check_vial_assets.py
@@ -115,7 +115,7 @@ check("tray collision extent", extent(np.vstack(pieces("tray"))), [0.35, 0.45, 0
 
 # --- beige trays fit on the black tray's floor (rims may overhang the walls: they are above the 25 mm wall top) ---------
 import yaml  # noqa: E402
-lay = yaml.safe_load(open(os.path.join(M, "vial_scene.yaml")))["dish_layout"]
+lay = yaml.safe_load(open(os.path.join(M, "specs.yaml")))["dish_layout"]
 half_in = np.array(tm["inner"]) / 2
 for n, (u, v, _) in lay.items():
     ok = abs(u) + dm["bottom"] / 2 <= half_in[0] and abs(v) + dm["bottom"] / 2 <= half_in[1]

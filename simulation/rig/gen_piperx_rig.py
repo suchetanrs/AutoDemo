@@ -33,7 +33,7 @@ rail (visual only); materials/colours; light placement.
 Scenes (--scene):
   rig          simulation/worlds/piperx_rig.sdf, no objects (task 2)
   table_clean  simulation/worlds/piperx_table_clean.sdf (world "piperx_table_clean"): the same rig plus
-               the plate, bowl and bin from assets/ (simulation/assets/gen_table_assets.py),
+               the plate, bowl and bin from assets/ (assets/gen_assets.py),
                copied to simulation/models/table_<name>/ (git-ignored); poses in TABLE_CLEAN_POSES below
                (measured on the rig).
   vials        simulation/worlds/piperx_vials.sdf (world "piperx_vials", task D): the rig plus the yellow 2x2 rack
@@ -91,9 +91,10 @@ LABELS = {"lightbox": 1, "bench": 2, "left": 10, "right": 20, "plate": 30, "bowl
 GEO = pk.GEOMETRY                      # planning/robot_description/rig_geometry.json (gen_rig_description.py)
 TABLE_Z = GEO["bowl_table_z"]          # lightbox floor (bowl table) top
 INNER = GEO["lightbox_inner"]          # lightbox inner faces: x front/back, y right/left
-MEASURED = yaml.safe_load((ROOT / "real_rig" / "description" / "measured.yaml").read_text())["objects"]
+SPECS = yaml.safe_load((OBJ_MODELS / "specs.yaml").read_text())
+MEASURED = SPECS["real_layout"]
 # Object poses in the world frame (x, y, z above the floor, yaw_deg), origin = bottom centre.
-# Where the real plate, bowl and tub stood on 2026-11-04 (measured.yaml, arm frame).
+# Where the real plate, bowl and tub stood on 2026-11-04 (assets/specs.yaml real_layout, arm frame).
 #   The bowl and the tub are far out (x ~0.6) for the T3/T4 top-down reach band: grasps there are tilted.
 TABLE_CLEAN_POSES = {n: (*MEASURED[n]["opening_xy" if n == "bin" else "xy"], 0.0005, MEASURED[n]["yaw_deg"])
                      for n in ("plate", "bowl", "bin")}
@@ -108,9 +109,8 @@ CUP_ON_PLATE = (0.03, -0.042)
 OBJECT_MU = {"plate": 0.6, "bowl": 0.5, "bin": 0.5, "cup": 0.5, "vial": 0.5, "rack": 0.8, "dish": 0.5, "tray": 0.5}
 # Task D (vials), arm frame (x, y, yaw_deg), from the 2026-11-05 captures (VIALS_FEASIBILITY.md, scene_measure.json):
 # rack top centre (0.50, 0.20) +- 1 cm and caps at (0.529, 0.249), (0.473, 0.252), (0.543, 0.195) -> rack (0.505, 0.222);
-# tray centre (0.52, -0.225). The dishes sit on the tray at assets/vial_scene.yaml dish_layout (tray
+# tray centre (0.52, -0.225). The dishes sit on the tray at assets/specs.yaml dish_layout (tray
 # frame), lift_on_tray above its floor. Rack, tray and dishes are static.
-VIAL_SPEC = yaml.safe_load((OBJ_MODELS / "vial_scene.yaml").read_text())
 VIAL_POSES = {"rack": (0.505, 0.222, 0.0), "tray": (0.52, -0.225, 0.0)}
 STATIC = ("rack", "tray", "dish")
 # rack holes holding a vial, by name (rack/model.json "holes" sorted far+Y, far-Y, near+Y, near-Y; the real rig: far+Y,
@@ -566,7 +566,7 @@ class Gen:
 
 def object_model(name, models_dir, inst=None):
     """simulation/models/table_<inst or name>/ (model.sdf + meshes) from assets/<name>/
-    (gen_table_assets.py). model.json "visuals" (one mesh per material, optional transparency) replace the single
+    (assets/gen_assets.py). model.json "visuals" (one mesh per material, optional transparency) replace the single
     visual; STATIC objects get <static>. inst: one model dir per instance (vial_2, dish_3): MuJoCo names meshes by
     file path and refuses a mesh used twice (gz-physics#1162)."""
     src = OBJ_MODELS / name
@@ -614,7 +614,7 @@ def vials_scene(layout, rng, models_dir, world_path):
     poses = dict(VIAL_POSES)
     tx, ty, tyaw = poses["tray"]
     ct, st = math.cos(math.radians(tyaw)), math.sin(math.radians(tyaw))
-    for n, (u, v, yaw) in VIAL_SPEC["dish_layout"].items():
+    for n, (u, v, yaw) in SPECS["dish_layout"].items():
         poses[n] = (tx + ct * u - st * v, ty + st * u + ct * v, tyaw + yaw)
     if rng is not None:
         def jit(p, d=0.01, yaw=8.0):

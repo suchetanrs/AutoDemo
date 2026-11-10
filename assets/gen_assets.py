@@ -11,11 +11,9 @@
   dish   beige moulded-paper tray, 150 x 150 x 25 mm (static)
   tray   black tray, 350 x 450 mm, 25 mm side walls (static)
 
-Vial-scene objects (vial, rack, dish, tray): every dimension comes from perception/object_models/vial_scene.yaml
-(the single source, real objects; the rack's from its STL), checked by tools/tests/check_vial_assets.py.
-Plate, bowl and bin dimensions: real_rig/description/measured.yaml (depth fits of the real objects,
-2026-11-03/04); the cup's are estimates from the 2026-11-02 screenshots. Masses are typical for
-such items (see MASS). Writes, per object, to perception/object_models/<name>/:
+Every dimension, mass and colour comes from assets/specs.yaml (the single source: real objects; the rack's
+shape from its STL); the vial scene is checked by tools/tests/check_vial_assets.py, the regeneration by
+tools/tests/check_assets.py. Writes, per object, to assets/<name>/:
 
   <name>.obj            visual mesh (watertight, metres, origin = bottom centre, z up)
   collision/<name>_cNN.obj  convex pieces, one file each (gz-physics#1162: collisions
@@ -28,7 +26,7 @@ such items (see MASS). Writes, per object, to perception/object_models/<name>/:
 These are the "known object models" for later tasks (they would exist for the real
 objects too). Deterministic: re-running gives byte-identical files.
 
-  gen_table_assets.py [--out perception/object_models] [--objects plate,bowl,...]
+  gen_assets.py [--out assets] [--objects plate,bowl,...]   (needs trimesh: the gz image)
 """
 import argparse
 import json
@@ -39,22 +37,11 @@ import numpy as np
 import trimesh
 import yaml
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-MEASURED = yaml.safe_load((ROOT / "real_rig" / "description" / "measured.yaml").read_text())["objects"]
-OBJ_DIR = ROOT / "perception" / "object_models"
-SPEC = yaml.safe_load((OBJ_DIR / "vial_scene.yaml").read_text())     # vial, rack, dish, tray (+ dish_layout)
-
-# Real-object estimates. Plate: bagasse/fibre 3-compartment plates of this size weigh
-# 30-80 g (melamine ones ~250 g; the screenshots look like fibre). Bowl: thin PP bowl
-# ~2.5 mm wall. Bin: PP storage box ~45x35x27 cm.
-# Cup: 120 g, a heavy reusable tumbler rather than a 10-15 g party cup: light objects get very soft
-# contacts in the MuJoCo plugin and at 40 g / 3 mm wall a closing finger sank into the wall and hooked
-# the cup (task S dev run 1; BRIEF T4).
-# Vial-scene masses / colours: vial_scene.yaml (rack, dish and tray are static in the sim).
-MASS = {"plate": 0.07, "bowl": 0.13, "bin": 1.4, "cup": 0.12, **{n: SPEC[n]["mass"] for n in ("vial", "rack", "dish", "tray")}}
-COLOUR = {"plate": (0.80, 0.77, 0.66), "bowl": (0.98, 0.16, 0.56), "bin": (0.06, 0.09, 0.30),
-          "cup": (0.78, 0.07, 0.09), "vial": tuple(SPEC["vial"]["colour_body"]),
-          **{n: tuple(SPEC[n]["colour"]) for n in ("rack", "dish", "tray")}}
+OBJ_DIR = pathlib.Path(__file__).resolve().parent      # assets/ (this file lives in it)
+SPEC = yaml.safe_load((OBJ_DIR / "specs.yaml").read_text())
+OBJECTS = ("plate", "bowl", "bin", "cup", "vial", "rack", "dish", "tray")
+MASS = {n: SPEC[n]["mass"] for n in OBJECTS}
+COLOUR = {n: tuple(SPEC[n]["colour_body" if n == "vial" else "colour"]) for n in OBJECTS}
 
 
 def rounded_rect(hx, hy, r, n_corner=5, n_side=(0, 0)):
@@ -144,7 +131,7 @@ def offset_rr(hx, hy, r, d, n_corner, n_side=(0, 0)):
 
 # --- objects -----------------------------------------------------------------
 def make_plate():
-    (L, W), H = MEASURED["plate"]["size"], MEASURED["plate"]["height"]   # outer top extent, rim height
+    (L, W), H = SPEC["plate"]["size"], SPEC["plate"]["height"]   # outer top extent, rim height
     t, tf, draft = 0.003, 0.003, 0.005    # wall, floor thickness, inward draft at the foot
     r = 0.03
     nc = 5
@@ -186,7 +173,7 @@ def make_plate():
 
 
 def make_bowl():
-    m = MEASURED["bowl"]
+    m = SPEC["bowl"]
     t, tb, lip_w, lip_h = 0.0025, 0.003, 0.004, 0.004
     H = m["height"]
     R_top = m["rim_radius_outer"] - lip_w   # outer wall radius at the rim (the fitted rim radius includes the lip)
@@ -215,7 +202,7 @@ def make_cup():
     """Tapered cup like the bowl, smaller and steeper: rim pinch (one finger inside) like the bowl.
     4 mm wall (thicker than a real 1 mm party cup: thin light walls let the fingers sink in, BRIEF T4),
     cut into 24 azimuth segments x 3 height bands (one MuJoCo contact per convex pair)."""
-    R_top, R_bot, H = 0.043, 0.030, 0.095
+    R_top, R_bot, H = SPEC["cup"]["rim_radius"], SPEC["cup"]["foot_radius"], SPEC["cup"]["height"]
     t, tb, lip_w, lip_h = 0.004, 0.004, 0.002, 0.003
     n = 24
     c = lambda rr: circle(rr, n)            # noqa: E731
@@ -238,7 +225,7 @@ def make_cup():
 
 
 def make_bin():
-    m = MEASURED["bin"]
+    m = SPEC["bin"]
     t, tb, r, lip_h, taper = 0.004, 0.005, 0.03, 0.012, 0.02   # wall, floor, corner, lip height, foot inset/side
     (Ll, Wl), (Li, Wi), H = m["outer"], m["inner_opening"], m["height"]   # lip outline, opening, rim height
     Lt, Wt = Li + 2 * t, Wi + 2 * t          # outer wall under the lip
@@ -289,7 +276,7 @@ def frustum(r0, r1, z0, z1, n):
 
 
 def make_vial():
-    """LabXprt 50 mL conical centrifuge tube, empty (vial_scene.yaml). Origin = the cone tip (bottom centre), z = axis.
+    """LabXprt 50 mL conical centrifuge tube, empty (specs.yaml). Origin = the cone tip (bottom centre), z = axis.
     It cannot stand on a flat surface: it stands only in the rack, held by its cone in the rack's seat.
     Collision: the cone in 2 bands, the body in 6, the cap in 2 (MuJoCo: one contact per convex pair; a pad needs several
     pieces under it, BRIEF T4). Mass: a 0.875 mm PP shell (body) + a hollow cap, CoM from those (empty tube)."""
@@ -322,7 +309,7 @@ def make_vial():
     meta = dict(size=[2 * r_c, 2 * r_c, L], length=L, length_no_cap=L_tube, body_radius=r_b, body_inner_radius=r_i,
                 body_length=z_cap, cap_radius=r_c, cap_height=h_cap, cone_length=h_cone, tip_radius=r_tip,
                 cone_half_angle_deg=round(math.degrees(math.atan((r_b - r_tip) / h_cone)), 2), cap_mass=v["cap_mass"],
-                self_standing=False, source="perception/object_models/vial_scene.yaml (LabXprt 50 mL product drawing)",
+                self_standing=False, source="assets/specs.yaml (LabXprt 50 mL product drawing)",
                 material="clear polypropylene body, blue screw cap, empty",
                 visuals=[dict(mesh="vial_body.obj", colour_rgb=list(v["colour_body"]), transparency=v["body_transparency"]),
                          dict(mesh="vial_cap.obj", colour_rgb=list(v["colour_cap"]))])
@@ -363,7 +350,7 @@ def simplify(z, r, tol):
 
 
 def make_rack():
-    """The real rack from its STL (vial_scene.yaml): visual = the STL in metres, origin moved to the bottom centre.
+    """The real rack from its STL (specs.yaml): visual = the STL in metres, origin moved to the bottom centre.
     Collision: MuJoCo collides with the convex hull of each mesh, so the holes are rebuilt from convex pieces: each hole's
     cell (the square quadrant around it) x 16 azimuth segments x height bands of the hole profile r(z) measured from STL
     sections (Douglas-Peucker, 0.3 mm). Hole polygons circumscribe the measured circles (exact at the segment middles,
@@ -427,13 +414,13 @@ def make_rack():
                           top_z=round(float(zs[j]), 5),
                           note="conical seat (r grows with z) up to top_radius at top_z, then a flat shelf out to the bore"),
                 profile=[[round(float(z), 5), round(float(r), 5)] for z, r in zip(zb, rb)],
-                source=f"perception/object_models/rack/{v['stl']} (exact STL, mm -> m, origin moved to the bottom centre)",
+                source=f"assets/rack/{v['stl']} (exact STL, mm -> m, origin moved to the bottom centre)",
                 material="3D-printed, pale yellow")
     return m, pieces, meta
 
 
 def make_dish():
-    """Beige moulded-paper tray (vial_scene.yaml "dish"): rounded square, walls sloping out from the bottom to the rim."""
+    """Beige moulded-paper tray (specs.yaml "dish"): rounded square, walls sloping out from the bottom to the rim."""
     v = SPEC["dish"]
     S, H, t, tf, rc = v["size"], v["height"], v["wall"], v["floor"], v["corner_radius"]
     flare = (S - v["bottom"]) / 2
@@ -448,12 +435,12 @@ def make_dish():
     visual = trimesh.util.concatenate([loft(loops, closed=True), pieces[0]])
     meta = dict(size=[S, S, H], floor=tf, wall=t, flare=round(flare, 5), bottom=v["bottom"],
                 inner_floor=[round(v["bottom"] - 2 * t, 5)] * 2, corner_radius=rc, lift_on_tray=v["lift_on_tray"],
-                source="perception/object_models/vial_scene.yaml", material="beige moulded paper")
+                source="assets/specs.yaml", material="beige moulded paper")
     return visual, pieces, meta
 
 
 def make_tray():
-    """Black serving tray (vial_scene.yaml "tray"): floor + vertical side walls, rounded corners."""
+    """Black serving tray (specs.yaml "tray"): floor + vertical side walls, rounded corners."""
     v = SPEC["tray"]
     (L, W), H, t, tf, rc = v["size"], v["height"], v["wall"], v["floor"], v["corner_radius"]
     nc = 5
@@ -464,7 +451,7 @@ def make_tray():
     pieces = [prism(o, 0.0, tf)] + segment_pieces(loops)
     visual = trimesh.util.concatenate([loft(loops, closed=True), pieces[0]])
     meta = dict(size=[L, W, H], floor=tf, wall=t, corner_radius=rc, inner=[L - 2 * t, W - 2 * t],
-                source="perception/object_models/vial_scene.yaml", material="black plastic")
+                source="assets/specs.yaml", material="black plastic")
     return visual, pieces, meta
 
 
@@ -472,7 +459,7 @@ def write_obj(path, m, normals):
     """normals: True (smooth, per vertex), "face" (flat, one per face: sharp-edged meshes without duplicating vertices)
     or False."""
     m = m.copy()
-    lines = [f"# {path.name}: generated by simulation/assets/gen_table_assets.py (metres)\n"]
+    lines = [f"# {path.name}: generated by assets/gen_assets.py (metres)\n"]
     lines += [f"v {x:.6f} {y:.6f} {z:.6f}\n" for x, y, z in m.vertices]
     if normals == "face":
         lines += [f"vn {x:.4f} {y:.4f} {z:.4f}\n" for x, y, z in m.face_normals]
@@ -515,7 +502,7 @@ def build(name, out):
     if len(made) > 4:       # the object's own mass model (vial: an empty PP shell + cap, not the solid collision pieces)
         com, I = made[4]
     lo, hi = visual.bounds
-    meta = dict(name=name, generator="simulation/assets/gen_table_assets.py",
+    meta = dict(name=name, generator="assets/gen_assets.py",
                 frame="origin at the centre of the bottom face, z up, metres",
                 mass=MASS[name], density_effective=round(rho, 2),
                 com=[round(v, 6) for v in com],
@@ -532,8 +519,8 @@ def build(name, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(ROOT / "perception" / "object_models"))
-    ap.add_argument("--objects", default="plate,bowl,bin,cup,vial,rack,dish,tray")
+    ap.add_argument("--out", default=str(OBJ_DIR))
+    ap.add_argument("--objects", default=",".join(OBJECTS))
     a = ap.parse_args()
     out = pathlib.Path(a.out)
     for name in a.objects.split(","):

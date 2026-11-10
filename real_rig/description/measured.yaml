@@ -40,24 +40,4 @@ gripper:
                                       # A motor-side setting: the jaw force it gives is not documented.
   sim_squeeze_N: 1.5                  # sim: FINGER_KP x half wall thickness (piperx_rig_system.py), not changed
 
-# Object sizes (gen_table_assets.py) and where the real objects stood (gen_piperx_rig.py --layout nominal).
-# Positions in the ARM frame (camera-frame fit minus residual_cam_minus_arm in x, y). z = on the bowl table.
-objects:
-  bowl:
-    rim_radius_outer: 0.111           # bowl_pose.py 2026-11-04 (rim fit incl. the lip, 0.1107)
-    height: 0.073                     # bowl_pose.py (0.0729)
-    wall_from_vertical_deg: 18.0      # bowl_pose.py (18.4 +- 1.5)
-    xy: [0.6126, -0.3233]             # bowl_pose_final.json (arm frame), 19:46 captures
-    yaw_deg: 0.0
-  plate:
-    size: [0.21, 0.21]                # 11-03 visible-cloud extents ~0.21 square; 11-04 box 0.207 x 0.209
-    height: 0.021                     # 11-04 box (0.0210; 11-03: 1.8 cm)
-    xy: [0.4045, -0.0849]             # bowl_pose_final.json plate box centre (0.4245, -0.1049) minus residual
-    yaw_deg: 180.0                    # 11-03 fit 166-176 deg; 11-04 image: long divider along x, big compartment at +y
-  bin:                                # the navy tub
-    outer: [0.57, 0.40]               # outer size at the lip (11-03 estimate; 11-04 bin_fit outer 0.582 x 0.389)
-    inner_opening: [0.55, 0.354]      # bin_fit.json inner (0.5502 x 0.3537)
-    height: 0.313                     # bin_fit rim top p99.5 0.3266 minus the table under it 0.0141 (both camera frame);
-                                      # the nominal "0.30 m" is the body under the lip
-    opening_xy: [0.581, -0.7415]      # bin_fit centre (0.601, -0.7615) minus residual
-    yaw_deg: 0.0
+# Object sizes, masses, colours and where the real objects stood: assets/specs.yaml (moved from here 2026-11-10).

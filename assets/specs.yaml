@@ -1,0 +1,104 @@
+# Every object's dimensions, mass and colour (metres, kg, colours 0-1): the ONE hand-edited input of assets/gen_assets.py,
+# which builds assets/<obj>/ (visual mesh, convex collision pieces, model.json) from this file (and the rack STL).
+# simulation/rig/gen_piperx_rig.py places the objects from `real_layout` / `dish_layout` (and its own layouts).
+# Perception / execution / MoveIt / grasps / scorers read the generated model.json (same files on the real rig and in sim).
+# tools/tests/check_vial_assets.py checks the generated vial-scene models against the user's numbers, and
+# tools/tests/check_assets.py that regenerating from this file reproduces the committed files (both quick tier).
+# Names: "dish" = a beige tray (dish_1..3), "tray" = the black tray (names kept from task D: prompts, skills, scorers).
+
+# --- table-clean objects. Plate, bowl, bin: depth fits of the real objects (2026-11-03/04, was real_rig/description/
+# measured.yaml `objects:`); cup: estimates from the 2026-11-02 screenshots. Masses: typical for such items.
+plate:  # beige 3-compartment plate. Bagasse/fibre plates of this size weigh 30-80 g (melamine ~250 g; looks like fibre)
+  size: [0.21, 0.21]                # 11-03 visible-cloud extents ~0.21 square; 11-04 box 0.207 x 0.209
+  height: 0.021                     # 11-04 box (0.0210; 11-03: 1.8 cm)
+  mass: 0.07
+  colour: [0.80, 0.77, 0.66]
+bowl:   # pink thin PP bowl, ~2.5 mm wall
+  rim_radius_outer: 0.111           # bowl_pose.py 2026-11-04 (rim fit incl. the lip, 0.1107)
+  height: 0.073                     # bowl_pose.py (0.0729)
+  wall_from_vertical_deg: 18.0      # bowl_pose.py (18.4 +- 1.5)
+  mass: 0.13
+  colour: [0.98, 0.16, 0.56]
+bin:    # the navy tub (PP storage box)
+  outer: [0.57, 0.40]               # outer size at the lip (11-03 estimate; 11-04 bin_fit outer 0.582 x 0.389)
+  inner_opening: [0.55, 0.354]      # bin_fit.json inner (0.5502 x 0.3537)
+  height: 0.313                     # bin_fit rim top p99.5 0.3266 minus the table under it 0.0141 (both camera frame);
+                                    # the nominal "0.30 m" is the body under the lip
+  mass: 1.4
+  colour: [0.06, 0.09, 0.30]
+cup:    # red plastic (party) cup, task S (screenshot 2026-11-02 22-24-46; may stand on the plate)
+  rim_radius: 0.043                 # outer wall radius at the rim (under the lip)
+  foot_radius: 0.030
+  height: 0.095
+  mass: 0.12                        # a heavy reusable tumbler rather than a 10-15 g party cup: light objects get very soft
+                                    # contacts in the MuJoCo plugin and at 40 g / 3 mm wall a closing finger sank into the
+                                    # wall and hooked the cup (task S dev run 1; BRIEF T4)
+  colour: [0.78, 0.07, 0.09]
+
+# --- vial-scene objects as they are on the real rig
+vial:   # LabXprt 50 mL centrifuge tube, empty, clear PP body, blue screw cap, CONICAL bottom (stands only in the rack)
+  length: 0.1195          # tip to cap top (drawing "total length with cap")
+  length_no_cap: 0.11634  # tip to the tube rim (drawing)
+  body_od: 0.02915        # drawing
+  body_id: 0.0274         # drawing
+  cap_od: 0.03479         # drawing
+  # inferred from the product drawing (Screenshot 2026-11-09 21-30-33, 0.2108 mm/px from the 119.5 mm / 34.79 mm
+  # dimensions, both agree): cap 80.5 px tall (top edge to the bottom of the cap skirt), cone 77.5 px from where the body
+  # silhouette starts to narrow to the tip, tip ~28 px wide just above the end (rounded tip, modelled flat)
+  cap_height: 0.0170      # cap top to cap skirt; the cap covers the top 13.8 mm of the tube (119.5 - 116.34 = 3.16 mm above the rim)
+  cone_length: 0.0163     # tip to the cone / body junction (half angle ~35 deg)
+  tip_diameter: 0.006
+  mass: 0.0125            # empty tube + cap (user: ~12-13 g; listing 330 g per 10 with packaging)
+  cap_mass: 0.0035        # of the 12.5 g (user: "a few g")
+  colour_body: [0.85, 0.88, 0.90]
+  body_transparency: 0.6
+  colour_cap: [0.06, 0.18, 0.80]
+
+rack:   # 3D-printed 2x2 centrifuge-tube rack: the exact STL (mm, origin at a bottom corner + 6 mm, z up)
+  stl: centrifuge_vial_rack_v6.stl
+  stl_unit: 0.001         # STL is in millimetres
+  # everything else (120 x 120 x 79 mm, holes at 60 mm pitch, the hole profile: 8 mm through hole, 30 deg conical seat,
+  # 1 mm shelf at 20 mm, 33.78 mm bore, rounded entry) is MEASURED from the STL by the generator -> rack/model.json
+  mass: 0.30              # estimate (printed, ~885 cm^3 solid); static in sim
+  colour: [0.93, 0.88, 0.36]   # pale yellow (real captures: R ~ G, B ~ 0.65 R relative to the table)
+
+dish:   # beige moulded-paper tray, one tube each (3 of them)
+  size: 0.150             # outer, at the rim (square)
+  height: 0.025           # bottom to rim ("2.5 cm deep")
+  bottom: 0.128           # outer, at the bottom (assumed: walls ~24 deg from vertical, like the real moulded trays)
+  wall: 0.002
+  floor: 0.002
+  corner_radius: 0.020    # at the rim
+  mass: 0.012             # estimate; static in sim
+  colour: [0.90, 0.87, 0.78]   # off-white / cream (real: ~1.04 x the table, slightly warm)
+  lift_on_tray: 0.005     # real: a dish's bottom is 5 mm above the black tray's floor (user). Sim: static at that height.
+
+tray:   # black serving tray
+  size: [0.35, 0.45]      # outer, x (depth, toward the far wall) x y (across the rig)
+  height: 0.025           # side walls (from the bottom)
+  wall: 0.006
+  floor: 0.004            # floor top above the bottom (2026-11-05 captures: ~4 mm)
+  corner_radius: 0.04
+  mass: 0.5
+  colour: [0.10, 0.10, 0.11]
+
+# dish centres in the TRAY frame (x, y, yaw_deg): the real staggered "one up, one down" layout (1 far in the middle,
+# 2 near at the sides; scene / wrist captures 2026-11-05..07), from the measured dish centres far (0.616, -0.236),
+# near-left (0.434, -0.094), near-right (0.453, -0.336) minus the measured tray centre (0.52, -0.225); squared up (yaw 0).
+dish_layout:
+  dish_1: [0.096, -0.011, 0.0]   # far
+  dish_2: [-0.086, 0.131, 0.0]   # near-left
+  dish_3: [-0.067, -0.111, 0.0]  # near-right
+
+# Where the real plate, bowl and tub stood on 2026-11-04 (gen_piperx_rig.py --layout nominal; was measured.yaml `objects:`).
+# Arm frame (camera-frame fit minus measured.yaml scene_camera.residual_cam_minus_arm in x, y); z = on the bowl table.
+real_layout:
+  bowl:
+    xy: [0.6126, -0.3233]           # bowl_pose_final.json (arm frame), 19:46 captures
+    yaw_deg: 0.0
+  plate:
+    xy: [0.4045, -0.0849]           # bowl_pose_final.json plate box centre (0.4245, -0.1049) minus residual
+    yaw_deg: 180.0                  # 11-03 fit 166-176 deg; 11-04 image: long divider along x, big compartment at +y
+  bin:
+    opening_xy: [0.581, -0.7415]    # bin_fit centre (0.601, -0.7615) minus residual
+    yaw_deg: 0.0
