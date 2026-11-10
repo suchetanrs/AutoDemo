@@ -43,10 +43,19 @@ from gz.transport import Node
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, ROOT)
-from simulation.sim_test import call  # noqa: E402
 
 CAMS = yaml.safe_load(open(os.path.join(ROOT, "planning", "robot_description", "cameras.yaml")))["cameras"]
 R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
+
+
+def call(node, service, req, req_type, rep_type, tries=40):
+    """gz service request, retried until it answers data=true (False after `tries`)."""
+    for _ in range(tries):
+        ok, rep = node.request(service, req, req_type, rep_type, 2000)
+        if ok and rep.data:
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def write_png(path, a):

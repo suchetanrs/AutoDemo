@@ -392,7 +392,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
       gz sim -s --headless-rendering -v 3 /demo/simulation/worlds/$SCENE.sdf > gz_sim.log 2>&1 &
       python3 /demo/simulation/bridge/piperx_bridge.py --world $SCENE > bridge.log 2>&1 &
       python3 /demo/$SCORER --out /demo/$out --world $SCENE --timeout ${TC_TIMEOUT:-2400} > score.log 2>&1 &
-      python3 /demo/simulation/sim_test.py --out /demo/$out --log gz_sim.log --world $SCENE --camera $CAMS \
+      python3 /demo/system_tests/sim_test.py --out /demo/$out --log gz_sim.log --world $SCENE --camera $CAMS \
         --status /table_clean/status --label TABLE_CLEAN ${VIDEO_ARG} \
         --timeout $(( ${TC_TIMEOUT:-2400} + 120 )) --allow '$ALLOW' > sim_test.log 2>&1
     " >/dev/null

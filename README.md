@@ -3,11 +3,11 @@
 VLA data generation on the bimanual PiperX rig: Gazebo Kura + MuJoCo sim, Grounded-SAM2 + FoundationPose perception,
 MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task planner.
 
-## Layout (7 folders + `ThirdParty/` + `assets/`; run everything from the repo root, `./run.sh MODE` -> `tools/run.sh`)
+## Layout (7 folders + `ThirdParty/` + `assets/` + `system_tests/`; run everything from the repo root, `./run.sh MODE` -> `tools/run.sh`)
 
 | Folder | What | May import |
 |---|---|---|
-| `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`; sources + workspace in `ThirdParty/gazebo/`), rig/world generator + in-sim controller (`rig/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`), `sim_test.py` | anything |
+| `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`; sources + workspace in `ThirdParty/gazebo/`), rig/world generator + in-sim controller (`rig/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`) | anything |
 | `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `service/` (HTTP server + numpy client), `capture_io.py`, `docker/` (the pose image) | planning |
 | `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `assets/<m>/grasps/*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
@@ -15,6 +15,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 | `tools/` | `run.sh`, `entry.py` (`--backend sim\|real` factory), `tests/`, `reports/`, scorer, fixtures | anything |
 | `ThirdParty/` | third-party modules, one folder each with `MANIFEST` + `patches/` (table: `ThirdParty/README.md`): `gazebo/` (Kura `kura.repos`, 3 patches, git-ignored workspace `ws/`), `agx_arm_urdf/` (AgileX PiperX meshes, MIT), `foundationpose/`, `nvdiffrast/`, `pytorch3d/` (pose image), `graspgenx/` (offline grasps); `fetch.sh` clones the pinned sources into `<module>/src` (git-ignored) and applies the patches | - |
 | `assets/` | object models, the ONE source for sim, perception, MoveIt and grasps: `specs.yaml` (every object's dimensions, mass, colour) -> `gen_assets.py` -> `<obj>/{<obj>.obj, collision/, model.json}` (committed), `<obj>/grasps/<gripper>_<method>.npz`, `objects.yaml` (perception metadata); code finds it via `from assets import ASSETS` | - |
+| `system_tests/` | regression test drivers: `sim_test.py` (generic PASS/FAIL driver of a scripted sim run); the rest of `tools/tests/` moves here later | anything |
 | `real_rig/` | real backends (DDS camera, FollowJointTrajectory executor), link check, `description/` (rig snapshot -> robot_description generator), `calibration/` | anything |
 
 perception/, planning/, execution/ and tasks/ never import simulation/ or real_rig/ (`python3 tools/tests/check_layers.py`).
@@ -35,7 +36,7 @@ So `simulation/gz/build_gz.sh` builds the unreleased **Gazebo Kura** collection 
 | `simulation/gz/docker/Dockerfile` | Ubuntu 24.04 image with build/run **dependencies only** |
 | `ThirdParty/gazebo/kura.repos`, `ThirdParty/gazebo/patches/` | Pinned Kura sources; our patches (applied once by `build_gz.sh`); see `ThirdParty/gazebo/MANIFEST` |
 | `simulation/gz/build_gz.sh` | Builds Gazebo into `ThirdParty/gazebo/ws/` on the host (mounted at `/opt/gz_ws`); incremental + ccache |
-| `simulation/sim_test.py` | Generic PASS/FAIL driver used by `run.sh`: MP4, status relay, gz / MuJoCo log scan, `summary.{json,txt}` |
+| `system_tests/sim_test.py` | Generic PASS/FAIL driver used by `run.sh`: MP4, status relay, gz / MuJoCo log scan, `summary.{json,txt}` |
 | `run.sh` -> `tools/run.sh` | Launcher (every mode; `./run.sh` lists them; run from the repo root) |
 
 ```bash
@@ -244,7 +245,7 @@ gripper opening. Sim GT is read only by the scorer at the end of each episode.
  gz sim + piperx_bridge.py   <--UDP-->  execution/table_clean_loop.py  --HTTP-->  perception server POST /perceive
    capture -> <ep>/cap<k>/              MoveItPy (planning scene from           masks, 6D poses, in_bin
    table_clean_score.py (GT, scorer)      perception; candidates: pick_planner) -> <ep>/cap<k>/perception.json
-   sim_test.py (MP4, verdict)
+   system_tests/sim_test.py (MP4, verdict)
 ```
 
 | Step | How |

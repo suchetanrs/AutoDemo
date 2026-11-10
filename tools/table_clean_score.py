@@ -6,7 +6,7 @@ waits for the loop's "LOOP_END {...}" line on the status topic (execution/table_
 relayed by the bridge), lets everything settle and checks, like task 4: each object inside the
 bin footprint (all hull points), centre of mass below the rim, settled; nothing fell off the
 lightbox floor; bin not pushed / tipped; arm home. Writes --result (checks, merged by
-simulation/sim_test.py) and says "DONE SUCCESS|FAILED" on the status topic.
+system_tests/sim_test.py) and says "DONE SUCCESS|FAILED" on the status topic.
 
   table_clean_score.py --out DIR [--world piperx_table_clean] [--timeout 2400]
 """

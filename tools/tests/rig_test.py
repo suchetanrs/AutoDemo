@@ -12,7 +12,7 @@ uses) and checks:
   c) joint targets per arm reach < 0.05 rad, gripper open/close < 5 mm;
   d) saves RGB / depth (16-bit mm PNG + false colour) / segmentation frames of the
      scene camera and both wrist cameras;
-  plus the gz / MuJoCo log scan of sim_test.py.
+  plus the gz / MuJoCo log scan of system_tests/sim_test.py.
 
   rig_test.py --out DIR [--frames DIR] [--log gz_sim.log] [--allow REGEX]
 Writes DIR/summary.json, DIR/summary.txt; exit code 0 = all checks pass.
@@ -37,8 +37,8 @@ from gz.transport import Node
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from planning import piperx_kin as pk  # noqa: E402
-from simulation.bridge.capture_frames import CAMS, R_OPT_GZ, false_colour, write_png  # noqa: E402,F401
-from simulation.sim_test import call, log_problems  # noqa: E402
+from simulation.bridge.capture_frames import CAMS, R_OPT_GZ, call, false_colour, write_png  # noqa: E402,F401
+from system_tests.sim_test import log_problems  # noqa: E402
 
 WORLD = "piperx_rig"
 POS_TOL, ROT_TOL, FOV_TOL, PP_TOL = 0.02, 2.0, 2.0, 2.0

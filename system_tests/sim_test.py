@@ -28,13 +28,8 @@ from gz.msgs.video_record_pb2 import VideoRecord
 from gz.msgs.world_control_pb2 import WorldControl
 from gz.transport import Node
 
-def call(node, service, req, req_type, rep_type, tries=40):
-    for _ in range(tries):
-        ok, rep = node.request(service, req, req_type, rep_type, 2000)
-        if ok and rep.data:
-            return True
-        time.sleep(0.5)
-    return False
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from simulation.bridge.capture_frames import call  # noqa: E402
 
 
 def record(node, camera, start, path):

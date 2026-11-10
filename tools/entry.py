@@ -7,7 +7,7 @@
 
 --backend (before the command; default $AUTODEMO_BACKEND or sim): sim = simulation/backends.py (UDP bridge to the
 gz sim), real = real_rig/backends.py (DDS to the rig); it also picks the MoveIt motion profile ($PIPERX_PROFILE). --no-unpause anywhere: another process unpauses the sim world
-(sim_test.py starts the MP4 first). perception/, planning/, execution/ and tasks/ never import a backend themselves.
+(system_tests/sim_test.py starts the MP4 first). perception/, planning/, execution/ and tasks/ never import a backend themselves.
 """
 import os
 import sys
