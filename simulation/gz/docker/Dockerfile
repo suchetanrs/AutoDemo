@@ -50,10 +50,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN apt-get update && apt-get install -y --no-install-recommends ccache \
     && rm -rf /var/lib/apt/lists/*
 
-# --- Franka (Panda / FER) description for visual meshes + kinematic params (Apache-2.0) ---
-RUN git clone https://github.com/frankaemika/franka_description.git /opt/franka_description \
-    && git -C /opt/franka_description checkout 7aeeddc449edf8d62b594f9e36a81da53e7796f9
-
 ENV GZ_WS=/opt/gz_ws/install
 ENV PATH=${GZ_WS}/bin:${PATH} \
     LD_LIBRARY_PATH=${GZ_WS}/lib \
