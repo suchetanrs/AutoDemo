@@ -28,6 +28,7 @@ import trimesh
 import yaml
 
 from assets import ASSETS
+from planning.grasps.candidates import mesh_sha256
 from planning.grasps.geometry import GraspGeometry, load_model
 from planning.grasps.gripper import ParallelGripper
 
@@ -113,6 +114,7 @@ def main():
                 graspgenx_commit=git_head(a.graspgenx),
                 checkpoint=os.path.relpath(ck, a.graspgenx), checkpoint_commit=git_head(os.path.dirname(ck)),
                 gripper=os.path.basename(gdir), gripper_config=gcfg, T_canonical_tcp=T_ct.tolist(), mesh=os.path.relpath(mesh_path, REPO),
+                mesh_sha256=mesh_sha256(mesh_path),
                 frame="object mesh frame (model.json frame); T = TCP pose: X jaw opening, Z approach, tips 18 mm past TCP",
                 width="jaw gap at contact [m], planning/grasps/geometry.py; NaN = nothing between the jaws")
     out = os.path.abspath(a.out)

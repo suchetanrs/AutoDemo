@@ -17,7 +17,7 @@ and any ParallelGripper. The ACRONYM / GraspGen data recipe without physics:
 Output: T_obj_tcp / score / width / meta (planning/grasps/README.md) + contacts (N,2,3) (p, q; object frame), best 1st.
 
   python3 -m planning.grasps.antipodal --model_dir assets/vial \
-      --out assets/vial/grasps_antipodal.npz [--points 250 --approaches 24 --mu 0.4]
+      --out assets/vial/grasps/piperx_antipodal.npz [--points 250 --approaches 24 --mu 0.4]
 """
 import argparse
 import itertools
@@ -29,6 +29,7 @@ import time
 import numpy as np
 import trimesh
 
+from planning.grasps.candidates import mesh_sha256
 from planning.grasps.geometry import GraspGeometry, load_model
 from planning.grasps.gripper import ParallelGripper
 
@@ -109,7 +110,8 @@ def sample(model_dir, gripper=None, n_points=250, n_approach=24, mu=0.4, margin=
                contacts=np.array([[r[3], r[4]] for r in rows], np.float32).reshape(-1, 2, 3))
     out["meta"] = json.dumps(dict(
         method="antipodal", sampler="planning/grasps/antipodal.py (trimesh rays + python-fcl, no learning)",
-        gripper=g.name, max_width=g.max_width, mesh=os.path.join(model_dir, meta["visual"]), points=n_points,
+        gripper=g.name, max_width=g.max_width, mesh=os.path.join(model_dir, meta["visual"]),
+        mesh_sha256=mesh_sha256(os.path.join(model_dir, meta["visual"])), points=n_points,
         approaches=n_approach, depths=list(depths), mu=mu, margin=margin, pre=pre, seed=seed, pairs=int(len(P)), poses=n_tested,
         hit_open=n_open, hit_closed=n_closed, seconds=round(time.time() - t0, 1),
         score="0.5 antipodality + 0.3 pad centring + 0.2 width margin",
@@ -132,6 +134,7 @@ def main():
     a = ap.parse_args()
     out = sample(a.model_dir, None, a.points, a.approaches, a.mu, a.margin, a.pre, a.seed,
                  [float(v) for v in a.depths.split(",")])
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     np.savez_compressed(a.out, **out)
     print(f"{len(out['score'])} grasps, score {out['score'].min() if len(out['score']) else 0:.3f}.."
           f"{out['score'].max() if len(out['score']) else 0:.3f} -> {a.out}")

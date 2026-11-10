@@ -2,7 +2,8 @@
 -> ranked list for MoveIt (IK, planning-scene collisions and paths are MoveIt's). numpy + yaml only (MoveIt image).
 
 The grasp file of an object is `grasps:` of its assets/objects.yaml entry, in its model dir (format:
-README.md "Grasps .npz format"; TCP pose in the mesh frame). A rule is a dict, every key optional:
+README.md "Grasps .npz format"; TCP pose in the mesh frame); a file whose meta `mesh_sha256` is not the model's
+visual mesh is refused (stale grasps after a mesh change). A rule is a dict, every key optional:
   z          (lo, hi)  pad centre height along the object's z axis [m, object frame]
   com        max distance of the pad centre from model.json `com` [m] (also ranks by that distance)
   axis_deg   (lo, hi)  angle between the approach and the object's z axis [deg]
@@ -17,6 +18,7 @@ Rank (low first): (1 - score) + angle to the preferred approach / 90 deg [+ pad 
       c["T"], c["width"], c["label"], c["z"]
 """
 import functools
+import hashlib
 import json
 import math
 import os
@@ -44,6 +46,12 @@ def graspable(scene):
     return tuple(o for o in y["scenes"][scene] if y["objects"][o].get("grasps"))
 
 
+def mesh_sha256(path):
+    """sha256 of a mesh file without its comment lines (an OBJ header naming a path does not change it)."""
+    with open(path, "rb") as f:
+        return hashlib.sha256(b"".join(ln for ln in f if not ln.startswith(b"#"))).hexdigest()
+
+
 @functools.lru_cache(maxsize=None)
 def load(obj):
     """(T_obj_tcp (N,4,4), score (N,), width (N,), pad centres (N,3), com (3,) or None) of an objects.yaml key."""
@@ -51,7 +59,10 @@ def load(obj):
     d = os.path.join(MODELS, e.get("model", obj))
     g = np.load(os.path.join(d, e["grasps"]))
     with open(os.path.join(d, "model.json")) as f:
-        com = json.load(f).get("com")
+        model = json.load(f)
+    com = model.get("com")
+    if json.loads(str(g["meta"])).get("mesh_sha256") != mesh_sha256(os.path.join(d, model["visual"])):
+        raise ValueError(f"{obj}: {e['grasps']} was not made from {model['visual']} (mesh_sha256): regenerate the grasps")
     T = g["T_obj_tcp"].astype(float)
     return T, g["score"].astype(float), g["width"].astype(float), T[:, :3, 3] + PAD_Z * T[:, :3, 2], \
         None if com is None else np.array(com, float)

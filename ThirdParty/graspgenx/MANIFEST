@@ -16,4 +16,4 @@ install:   venv src/.venv, NOT `uv sync` (fails at this pin: universal lock conf
 patches:   none
 used by:   planning/grasps/graspgenx_generate.py (--graspgenx, default ThirdParty/graspgenx/src; imports graspgenx and
            src/scripts/demo_object_pc.py), run in src/.venv; planning/grasps/graspgenx_gripper.py writes our PiperX gripper dir.
-           Output committed: assets/vial/grasps_graspgenx.npz
+           Output committed: assets/vial/grasps/piperx_graspgenx.npz

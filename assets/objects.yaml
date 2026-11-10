@@ -11,7 +11,8 @@
 #              {around: <key>, pad: [l, t, r, b], scale: s}  (perception/capture_io.zoom_instances)
 #   role       optional task hint for the scene adapters (perception/pose/relations.py): container (drop point at the
 #              rim, "in_bin"), holder (model.json holes = slots), receptacle (model.json inner_floor), support; none = item
-#   grasps     optional offline PiperX grasps file in the model dir (step 2: planning/grasps/candidates.py; made with
+#   grasps     optional offline PiperX grasps file in the model dir, grasps/<gripper>_<method>.npz (step 2:
+#              planning/grasps/candidates.py, which refuses it unless its meta mesh_sha256 is the mesh's; made with
 #              planning/grasps/antipodal.py, or graspgenx_generate.py); objects without one are not picked
 # Colours for render-and-compare come from model.json (colour_rgb, or per-part `visuals`).
 objects:
@@ -19,17 +20,17 @@ objects:
     prompt: ["beige plate"]
     description: a beige compartment plate
     symmetry: none
-    grasps: grasps_antipodal.npz
+    grasps: grasps/piperx_antipodal.npz
   bowl:
     prompt: ["pink bowl"]
     description: a pink bowl
     symmetry: z_continuous
-    grasps: grasps_antipodal.npz
+    grasps: grasps/piperx_antipodal.npz
   cup:
     prompt: ["red plastic cup"]
     description: a red plastic cup
     symmetry: z_continuous
-    grasps: grasps_antipodal.npz
+    grasps: grasps/piperx_antipodal.npz
   bin:
     prompt: ["dark blue plastic tub"]
     description: a navy blue plastic bin
@@ -40,7 +41,7 @@ objects:
     description: a clear plastic centrifuge tube with a blue screw cap
     instances: 3
     symmetry: z_continuous
-    grasps: grasps_antipodal.npz
+    grasps: grasps/piperx_antipodal.npz
     zoom: {around: rack, pad: [0.5, 1.0, 0.5, 0.2], scale: 4.0}
   rack:
     prompt: ["yellow foam rack"]

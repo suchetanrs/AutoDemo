@@ -15,22 +15,24 @@ Object + gripper only: no scene, no reachability (MoveIt filters later). Offline
 | `render_grasps.py` | MP4: the mesh alone, turning, gripper at the top-N grasps coloured by score; several .npz = side-by-side panels; `--features/--where` = only grasps matching a metrics expression | pyrender (EGL) |
 | `graspgenx_piperx_config.json` | the GraspGen-X `config.json` written for the PiperX (record; regenerate with `graspgenx_gripper.py`) | - |
 
-## Grasps .npz format (e.g. `assets/vial/grasps_graspgenx.npz`)
+## Grasps .npz format (e.g. `assets/vial/grasps/piperx_graspgenx.npz`)
 Sorted by score, best first.
 - `T_obj_tcp` (N,4,4) float32: PiperX TCP pose in the object MESH frame (model.json frame). TCP = `<arm>_tcp` of the URDF:
   X = jaw opening, Y = Z x X, Z = approach; the fingertips are 18 mm past the TCP along Z, the pad centre +0.9 mm.
   The gripper is symmetric: T and T rotated 180 deg about Z are the same grasp.
 - `score` (N,) float32: the method's score 0..1 (GraspGen-X: discriminator confidence).
 - `width` (N,) float32: jaw gap at contact [m] from `geometry.py` (NaN = nothing between the jaws).
-- `meta`: JSON string (method, gripper, mesh, commits, parameters).
+- `meta`: JSON string (method, gripper, mesh, `mesh_sha256`, commits, parameters). `mesh_sha256` = `candidates.mesh_sha256`
+  of the visual mesh (comment lines skipped); `candidates.py` refuses a file whose hash is not the current mesh's.
+- Stored as `assets/<obj>/grasps/<gripper>_<method>.npz`, named by the object's objects.yaml `grasps:`.
 - `contacts` (N,2,3) float32, optional (antipodal.py): the two sampled contact points, object frame.
 
 ## Antipodal sampler (CPU, laptop or box; pip deps in `requirements.txt`)
 ```bash
-python3 -m planning.grasps.antipodal --model_dir assets/vial --out assets/vial/grasps_antipodal.npz
+python3 -m planning.grasps.antipodal --model_dir assets/vial --out assets/vial/grasps/piperx_antipodal.npz
 # thin walls / shallow features (table objects): also contacts 8 / 14 mm toward the fingertips (tips clear of the floor)
 for o in plate:400 bowl:400 cup:300; do python3 -m planning.grasps.antipodal --model_dir assets/${o%%:*} \
-  --out assets/${o%%:*}/grasps_antipodal.npz --points ${o##*:} --depths 0,0.008,0.014; done
+  --out assets/${o%%:*}/grasps/piperx_antipodal.npz --points ${o##*:} --depths 0,0.008,0.014; done
 ```
 250 surface samples -> ray to the opposite surface (<= stroke) -> friction cone (mu 0.4) -> contact midpoint on the pad
 centre, 24 approach directions around the jaw axis (random phase) -> python-fcl: no link (fingers, housing) in the object
