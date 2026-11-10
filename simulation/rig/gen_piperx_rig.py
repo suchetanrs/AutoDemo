@@ -3,7 +3,7 @@
 
 Source of truth: planning/robot_description/, built by real_rig/description/gen_rig_description.py from the rig's
 robot_description + /tf_static + measured.yaml: urdf/bimanual_rig.urdf, cameras.yaml (the real
-camera_info), rig_geometry.json (tables, lightbox, bench); meshes/ (AgileX agx_arm_urdf, MIT).
+camera_info), rig_geometry.json (tables, lightbox, bench); meshes/bimanual_rig/. PiperX meshes: ThirdParty/agx_arm_urdf (MIT).
 
 Writes (both git-ignored, regenerated on every run):
   simulation/models/piperx_rig/   model.sdf (both arms, wrist cameras), meshes/, model.config
@@ -240,7 +240,7 @@ def box_size(el):
 # --- collision pieces (cached: CoACD takes ~10 s per link) -------------------
 def convex_pieces(rel, cache_dir):
     import trimesh
-    src = DESC / "meshes" / rel
+    src = pathlib.Path(pk.mesh_path(rel))
     stem = pathlib.Path(rel).stem
     mode = COLLISION_MODE.get(stem, "hull")
     key = hashlib.sha1(src.read_bytes() + repr((mode, COACD)).encode()).hexdigest()[:12]
@@ -437,8 +437,8 @@ class Gen:
         for m in self.visual_meshes:
             dst = self.out / "meshes" / "visual" / m
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(DESC / "meshes" / m, dst)
-        shutil.copy(DESC / "meshes" / "piper_x" / "LICENSE.agx_arm_urdf", self.out / "LICENSE.agx_arm_urdf")
+            shutil.copy(pk.mesh_path(m), dst)
+        shutil.copy(pathlib.Path(pk.AGX_ARM_URDF) / "LICENSE", self.out / "LICENSE.agx_arm_urdf")
         (self.out / "model.sdf").write_text(sdf)
         (self.out / "model.config").write_text(f"""<?xml version="1.0"?>
 <model><name>{NAME}</name><version>1.0</version><sdf version="1.11">model.sdf</sdf>

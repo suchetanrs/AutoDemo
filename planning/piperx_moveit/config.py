@@ -2,7 +2,8 @@
 
 Source of truth: ../robot_description/urdf/bimanual_rig.urdf (the rig's calibrated URDF, also used to generate the
 Gazebo world) + ../config/ (SRDF, kinematics, limits, planners, profiles). robot_urdf() rewrites it for MoveIt:
-  - package://tf_publisher/ mesh URIs -> file:// paths into robot_description/ (no ament package needed);
+  - package://tf_publisher/ mesh URIs -> file:// paths (piperx_kin.mesh_path: ThirdParty/agx_arm_urdf for the
+    PiperX meshes, robot_description/meshes/ for the rest; no ament package needed);
   - adds the bench (the arm table the arms stand on: robot_description/rig_geometry.json, not in the rig URDF) as a
     fixed "bench" link.
 moveit_config(profile) returns the parameter dict for moveit.planning.MoveItPy: the profile (config/profiles.yaml)
@@ -14,6 +15,8 @@ import pathlib
 import xml.etree.ElementTree as ET
 
 import yaml
+
+from planning.piperx_kin import mesh_path
 
 MOVEIT_DIR = pathlib.Path(__file__).resolve().parent.parent     # planning/
 DESC = MOVEIT_DIR / "robot_description"
@@ -40,7 +43,7 @@ def robot_urdf(urdf=URDF):
     for m in root.iter("mesh"):
         fn = m.get("filename", "")
         if fn.startswith("package://tf_publisher/"):
-            m.set("filename", "file://" + str(DESC / fn[len("package://tf_publisher/"):]))
+            m.set("filename", "file://" + mesh_path(fn))
     bench = ET.SubElement(root, "link", name="bench")
     for tag in ("visual", "collision"):
         el = ET.SubElement(bench, tag)

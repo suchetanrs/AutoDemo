@@ -54,7 +54,7 @@ def gripper_urdf(g, out):
         el.set("name", ln[len(g.prefix):])
         for m in el.iter("mesh"):
             m.set("filename", "meshes/" + os.path.basename(uri))
-        shutil.copyfile(os.path.join(pk.DESC, "meshes", uri), os.path.join(out, "meshes", os.path.basename(uri)))
+        shutil.copyfile(pk.mesh_path(uri), os.path.join(out, "meshes", os.path.basename(uri)))
         robot.append(el)
     names = {}
     for f in g.fingers:

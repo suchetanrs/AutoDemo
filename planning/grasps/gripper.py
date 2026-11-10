@@ -8,8 +8,6 @@ The PiperX defaults: links <prefix>gripper_base / gripper_link1 / gripper_link2,
   g.meshes(0.03)        # {link: (V (N,3) in the TCP frame, F (M,3))} with the jaws 30 mm apart
   g.pad                 # finger contact face: z range / z_mid along the approach, (Y, Z) triangles (planning/piperx_kin)
 """
-import os
-
 import numpy as np
 
 from planning import piperx_kin as pk
@@ -29,7 +27,7 @@ class ParallelGripper:
         self._stl = {}
         for ln in self.links:
             uri = self.rig.links[ln].find("collision/geometry/mesh").get("filename").split("/meshes/", 1)[1]
-            V = pk.read_stl(os.path.join(pk.DESC, "meshes", uri))
+            V = pk.read_stl(pk.mesh_path(uri))
             self._stl[ln] = (V, np.arange(len(V)).reshape(-1, 3), uri)
         arm = prefix.rstrip("_") or None
         self._arm = arm if arm in pk.ARMS else None
@@ -54,7 +52,7 @@ class ParallelGripper:
         return out
 
     def mesh_files(self):
-        """{link: mesh path relative to planning/robot_description/meshes}."""
+        """{link: mesh URI part after meshes/ (e.g. piper_x/gripper_base.stl; file: pk.mesh_path)}."""
         return {ln: v[2] for ln, v in self._stl.items()}
 
     def pad_centre(self):

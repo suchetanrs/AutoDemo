@@ -18,6 +18,9 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DESC = os.path.join(HERE, "robot_description")
+# URDF mesh URIs are the rig's (package://tf_publisher/meshes/<dir>/<file>). The AgileX PiperX meshes are third party:
+# ThirdParty/agx_arm_urdf (upstream layout piper_x/meshes/); the rest (bimanual_rig/) is in robot_description/meshes/.
+AGX_ARM_URDF = os.path.join(os.path.dirname(HERE), "ThirdParty", "agx_arm_urdf")
 URDF = os.environ.get("PIPERX_URDF", os.path.join(DESC, "urdf", "bimanual_rig.urdf"))
 ARMS = ("left", "right")
 ARM_JOINTS = [f"joint{i}" for i in range(1, 7)]
@@ -68,6 +71,15 @@ def axis_angle(axis, a):
 def rot_err_deg(Ra, Rb):
     c = (np.trace(Ra.T @ Rb) - 1) / 2
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+
+
+def mesh_path(uri):
+    """Local file of a URDF mesh URI (package://tf_publisher/meshes/<dir>/<file>) or of its part after meshes/."""
+    rel = uri.split("/meshes/", 1)[1] if "/meshes/" in uri else uri
+    sub, _, name = rel.partition("/")
+    if sub == "piper_x":
+        return os.path.join(AGX_ARM_URDF, "piper_x", "meshes", name)
+    return os.path.join(DESC, "meshes", rel)
 
 
 def read_stl(path):
@@ -178,7 +190,7 @@ class Rig:
         T = self.fk({}, arm=arm)
         T = np.linalg.inv(T[f"{arm}_tcp"]) @ T[link]
         uri = self.links[link].find("collision/geometry/mesh").get("filename").split("/meshes/", 1)[1]
-        V = read_stl(os.path.join(DESC, "meshes", uri)) @ T[:3, :3].T + T[:3, 3]
+        V = read_stl(mesh_path(uri)) @ T[:3, :3].T + T[:3, 3]
         tri = V.reshape(-1, 3, 3)
         n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         area = np.linalg.norm(n, axis=1) / 2
