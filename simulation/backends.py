@@ -173,7 +173,7 @@ class SimCamera(CameraSource):
 
     def capture(self, out_dir):
         from sensor_msgs.msg import CameraInfo, Image
-        from rclpy.qos import qos_profile_sensor_data
+        from rclpy.qos import QoSProfile, ReliabilityPolicy
         from planning import piperx_kin as pk
         from simulation.capture_format import CAMS, optical_p7, write_cam
         c = self.link()
@@ -187,10 +187,12 @@ class SimCamera(CameraSource):
                 d[round(_stamp(m.header), 4)] = m
                 if len(d) > 30:
                     del d[min(d)]
+        # RELIABLE: a best-effort 1-3 MB image is lost whenever one of its UDP fragments is (whole captures failed)
+        qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
         subs = [c.node.create_subscription(Image, f"/cam_hal/{cam}/{k}/image_raw", lambda m, key=(cam, k): on_img(key, m),
-                                           qos_profile_sensor_data, callback_group=c.cbg) for cam, k in keys]
+                                           qos, callback_group=c.cbg) for cam, k in keys]
         subs += [c.node.create_subscription(CameraInfo, f"/cam_hal/{cam}/{k}/camera_info",
-                                            lambda m, key=(cam, k): info.__setitem__(key, m), qos_profile_sensor_data,
+                                            lambda m, key=(cam, k): info.__setitem__(key, m), qos,
                                             callback_group=c.cbg) for cam, k in keys]
         t0 = time.time()
         try:

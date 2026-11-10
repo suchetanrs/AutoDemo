@@ -222,7 +222,7 @@ class SimRig(Node):
             want = slot[0].get_subscription_count() > 0
             if want and slot[1] is None:
                 slot[1] = self.create_subscription(Image, f"/cam_hal/{c}/{k}/image_raw", lambda m, c=c, k=k: self.on_raw(c, k, m),
-                                                   qos_profile_sensor_data, callback_group=self.cbg)
+                                                   2, callback_group=self.cbg)    # reliable: big best-effort images get lost
             elif not want and slot[1] is not None:
                 self.destroy_subscription(slot[1])
                 slot[1] = None
