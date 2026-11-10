@@ -3,8 +3,9 @@
 # on gz-physics main.
 #
 # The image holds dependencies only. The Gazebo workspace (sources pinned in
-# kura.repos, build/, install/) lives on the host in ../gz_ws and is mounted at
-# /opt/gz_ws, so rebuilds are incremental: see ../build_gz.sh.
+# ThirdParty/gazebo/kura.repos + patches/, build/, install/) lives on the host in
+# ThirdParty/gazebo/ws and is mounted at /opt/gz_ws, so rebuilds are incremental:
+# see ../build_gz.sh.
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -45,7 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libegl1 libgl1 libglvnd0 libglx0 ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-# --- Compiler cache, kept on the host in gz_ws/.ccache ---
+# --- Compiler cache, kept on the host in ThirdParty/gazebo/ws/.ccache ---
 RUN apt-get update && apt-get install -y --no-install-recommends ccache \
     && rm -rf /var/lib/apt/lists/*
 

@@ -24,7 +24,7 @@ import tokenize
 
 ROOT = os.environ.get("CHECK_ROOT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DIRS = ("execution", "planning", "tasks", "perception", "real_rig", "simulation")
-SKIP = ("real_rig/tests/", "simulation/gz/gz_ws/")
+SKIP = ("real_rig/tests/",)
 FORBIDDEN_DEFS = re.compile(
     r"^\s*def\s+(ik|ik_multi|ik_batch|_ik|solve_ik|numeric_ik|cartesian_path|cart|cart_batch|joint_path|joint_move|"
     r"line_move|min_jerk|mj|minjerk|retime|smoothstep|lift_plan|lift_path|path_problems|carry_problems|bin_clearance|"

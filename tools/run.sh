@@ -68,11 +68,11 @@
 #                       output/test_full/{summary.txt,DONE}; SIM_METRICS_DIR gets each episode as it ends
 # Perception (step 1) always runs in the pose image autodemo-perception-pose (tokyo04 / an sm_86/89 GPU, not the laptop):
 # AUTODEMO_POSE_BACKEND = foundationpose (default) | cpu (same estimator, geometric hypotheses, no learned part).
-# Gazebo itself comes from simulation/gz/gz_ws (built by simulation/gz/build_gz.sh), mounted at /opt/gz_ws.
+# Gazebo itself comes from ThirdParty/gazebo/ws (built by simulation/gz/build_gz.sh), mounted at /opt/gz_ws.
 set -euo pipefail
 SELF=$(realpath "$0")
 cd "$(dirname "$0")/.."   # repo root: every path below is relative to it, mounted at /demo
-[[ -f simulation/gz/gz_ws/install/setup.bash ]] || { echo "Build Gazebo first: simulation/gz/build_gz.sh"; exit 1; }
+[[ -f ThirdParty/gazebo/ws/install/setup.bash ]] || { echo "Build Gazebo first: simulation/gz/build_gz.sh"; exit 1; }
 MODE="${1:-}"
 [[ -n "$MODE" ]] || { sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2; }
 SCENE=piperx_rig
@@ -100,14 +100,14 @@ DOCKER_ARGS=(
   -v /tmp/.X11-unix:/tmp/.X11-unix:rw
   -e GZ_SIM_SYSTEM_PLUGIN_PATH=/demo/simulation/rig
   -e PYTHONPATH=/demo:/opt/gz_ws/install/lib/python
-  # MuJoCo noslip pass removes soft-contact friction creep (simulation/gz/docker/patches/)
+  # MuJoCo noslip pass removes soft-contact friction creep (ThirdParty/gazebo/patches/)
   -e GZ_MUJOCO_NOSLIP_ITERATIONS="${GZ_MUJOCO_NOSLIP_ITERATIONS:-10}"
   # Bigger MuJoCo arena: ~330 contacts (cup pieces in the bin + a grasp) overflowed the default one
   -e GZ_MUJOCO_MEMORY_MB="${GZ_MUJOCO_MEMORY_MB:-64}"
   # MP4 on the GPU encoder: software x264 ("slow" preset) runs in the render thread
   # and cuts the RTF. NONE = software. NVENC has no fallback if a session can't open.
   -e GZ_VIDEO_ALLOWED_ENCODERS="${GZ_VIDEO_ALLOWED_ENCODERS:-NVENC}"
-  -v "$PWD/simulation/gz/gz_ws":/opt/gz_ws
+  -v "$PWD/ThirdParty/gazebo/ws":/opt/gz_ws
   -v "$PWD":/demo
   -w /demo
 )

@@ -1,8 +1,8 @@
 # Everything here can be regenerated; see README.md.
 
-# Gazebo workspace: sources come from simulation/gz/docker/kura.repos (+ patches/),
+# Gazebo workspace: sources come from ThirdParty/gazebo/kura.repos (+ patches/),
 # build/, install/, log/ and .ccache/ are produced by simulation/gz/build_gz.sh
-simulation/gz/gz_ws/
+ThirdParty/gazebo/ws/
 
 # Generated sim models and worlds (simulation/rig/gen_piperx_rig.py)
 simulation/models/

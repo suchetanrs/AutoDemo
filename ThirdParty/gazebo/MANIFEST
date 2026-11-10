@@ -1,0 +1,17 @@
+# Gazebo "Kura" (gz-sim 11 / gz-physics 10, unreleased main branches) + the gz-physics MuJoCo plugin
+upstream:  https://github.com/gazebosim/<repo>  (15 repos, gz-launch omitted)
+pin:       kura.repos (one commit SHA per repo, pinned 2026-11-01), e.g. gz-physics ea3f8b83, gz-sim dad15e23, sdformat 110a030f
+licence:   Apache-2.0 (all gazebosim repos)
+fetched:   simulation/gz/build_gz.sh: `vcs import src < kura.repos` into ws/src (git-ignored), once (skipped if ws/src/gz-physics exists)
+built:     simulation/gz/build_gz.sh: colcon build in the gz-kura-mujoco image (simulation/gz/docker/Dockerfile),
+           ws/ mounted at /opt/gz_ws (container path fixed: CMakeCache holds /opt/gz_ws absolute paths); ccache in ws/.ccache
+bundled:   MuJoCo 3.11.0 (google-deepmind/mujoco b85fdca5), fetched by gz-physics' own CMake
+           (third_party/mujoco_vendor/CMakeLists.txt) into ws/build/gz-physics; not patched
+patches:   patches/<repo>-<topic>.patch, applied by build_gz.sh with `git -C ws/src/<repo> apply` (repo = filename prefix
+           gz-<name> or sdformat), skipped when `git apply --reverse --check` says it is already applied
+  gz-physics-mujoco-arena-memory.patch          GZ_MUJOCO_MEMORY_MB: minimum MuJoCo arena size (default overflowed at ~330 contacts)
+  gz-physics-mujoco-solver-options.patch        GZ_MUJOCO_NOSLIP_ITERATIONS / _CONE / _IMPRATIO env overrides (gz-physics#1119)
+  gz-sim-video-recorder-skip-dropped-frames.patch  video recorder: skip the GPU readback for frames the encoder would drop (< 1/fps)
+used by:   tools/run.sh (mounts ws/ at /opt/gz_ws in every sim container), simulation/
+layout:    kura.repos, patches/, ws/{src,build,install,log,.ccache,kura_versions.txt} (ws/ git-ignored)
+new patch: edit ws/src/<repo>, then `git -C ThirdParty/gazebo/ws/src/<repo> diff > ThirdParty/gazebo/patches/<repo>-<topic>.patch`
