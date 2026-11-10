@@ -1,0 +1,42 @@
+# planning/grasps: offline grasps for the PiperX gripper on object model meshes
+
+Object + gripper only: no scene, no reachability (MoveIt filters later). Nothing here is wired into execution/ or tasks/.
+
+| File | What | Runs in |
+|---|---|---|
+| `gripper.py` | `ParallelGripper`: PiperX base + fingers from the rig URDF, in the TCP frame, at any jaw width; finger pad | numpy |
+| `geometry.py` | jaw width at contact, object shift along the jaw, contact centre vs the pad, open/closed collisions + penetration | trimesh, python-fcl |
+| `graspgenx_gripper.py` | headless equivalent of GraspGen-X's gripper wizard: writes `<assets>/x_grippers/piperx/` | trimesh |
+| `graspgenx_generate.py` | GraspGen-X grasps for any model dir / objects.yaml key + gripper dir -> grasps .npz | GraspGen-X venv (GPU) |
+| `grasp_metrics.py` | generic quality metrics of any grasps .npz on its mesh -> JSON (+ per-grasp features .npz) | trimesh, python-fcl |
+| `render_grasps.py` | MP4: the mesh alone, turning, gripper at the top-N grasps coloured by score; several .npz = side-by-side panels | pyrender (EGL) |
+| `graspgenx_piperx_config.json` | the GraspGen-X `config.json` written for the PiperX (record; regenerate with `graspgenx_gripper.py`) | - |
+
+## Grasps .npz format (e.g. `perception/object_models/vial/grasps_graspgenx.npz`)
+Sorted by score, best first.
+- `T_obj_tcp` (N,4,4) float32: PiperX TCP pose in the object MESH frame (model.json frame). TCP = `<arm>_tcp` of the URDF:
+  X = jaw opening, Y = Z x X, Z = approach; the fingertips are 18 mm past the TCP along Z, the pad centre +0.9 mm.
+  The gripper is symmetric: T and T rotated 180 deg about Z are the same grasp.
+- `score` (N,) float32: the method's score 0..1 (GraspGen-X: discriminator confidence).
+- `width` (N,) float32: jaw gap at contact [m] from `geometry.py` (NaN = nothing between the jaws).
+- `meta`: JSON string (method, gripper, mesh, commits, parameters).
+
+## GraspGen-X on tokyo04 (installs: suchetan_claude_management/autodemo/README.md "EC2")
+```bash
+cd ~/autodemo; P=~/g1/GraspGenX/.venv/bin/python        # GraspGen-X 44eb1d7, checkpoints 7c83404 (release: gen epoch_736, dis epoch_1056)
+$P -m planning.grasps.graspgenx_gripper --out ~/g1/assets/x_grippers/piperx
+$P -m planning.grasps.graspgenx_generate --object vial --gripper_dir ~/g1/assets/x_grippers/piperx --out ~/g1/out/grasps_graspgenx.npz
+$P -m planning.grasps.grasp_metrics --grasps ~/g1/out/grasps_graspgenx.npz --model_dir perception/object_models/vial \
+   --regions cone:0:0.0163,body:0.0163:0.1025,cap:0.1025:0.1195 --use_case "left_cap=(region=='cap') & (elev_deg<=75)" --out m.json
+PYOPENGL_PLATFORM=egl $P -m planning.grasps.render_grasps --model_dir perception/object_models/vial --grasps ~/g1/out/grasps_graspgenx.npz --out v.mp4
+```
+(The repo is a one-way mutagen replica on the box: write outputs outside ~/autodemo and rsync them back.)
+
+### How the PiperX GraspGen-X config is made (`graspgenx_gripper.py`)
+The wizard (`scripts/gripper_config_wizard.py`) is a browser GUI; the script writes the same files from our URDF:
+canonical frame = our TCP axes with the origin at `gripper_base` (`base_rotation` = Rz(+90 deg); TCP = canonical + 0.12 m
+along Z, stored as `autodemo.T_canonical_tcp`); open = 69.8 mm (real PiperX max), close = 0; open sweep box = jaw gap x
+the flat finger pad (32.9 x 34.2 mm, centre 0.9 mm past the TCP); half-open box = x halved (wizard default); fingertip =
+the real tip (0.138 m from the base, as GraspGen-X's own scripted exporters do; the wizard writes the box centre);
+standoff [0, z/2], symmetric, parallel_2f. `--box finger` writes the wizard's untouched initial guess (finger bboxes,
+56 x 76.5 mm) instead.

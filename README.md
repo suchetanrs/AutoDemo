@@ -9,7 +9,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 |---|---|---|
 | `simulation/` | `gz/` (Gazebo/MuJoCo source build: `build_gz.sh`, `docker/`, `gz_ws/`), rig/world generator + in-sim controller (`rig/`), object assets (`assets/`), UDP bridge + sim camera capture (`bridge/`), sim backends (`backends.py`), `sim_test.py` | anything |
 | `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `service/` (HTTP server + numpy client), `capture_io.py`, `object_models/` (meshes + `objects.yaml`), `docker/` (the pose image) | planning |
-| `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/` | - |
+| `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/`, `grasps/` (offline PiperX grasps on model meshes: GraspGen-X config + generator, metrics, MP4 renderer; `object_models/<m>/grasps_*.npz`) | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
 | `tasks/` | `skills/` (registry + skills), `planner/` (LLM task planner) | execution, perception, planning |
 | `tools/` | `run.sh`, `entry.py` (`--backend sim\|real` factory), `tests/`, `reports/`, scorer, fixtures | anything |
