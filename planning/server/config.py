@@ -6,8 +6,8 @@ Gazebo world) + ../config/ (SRDF, kinematics, limits, planners, profiles). robot
     PiperX meshes, robot_description/meshes/ for the rest; no ament package needed);
   - adds the bench (the arm table the arms stand on: robot_description/rig_geometry.json, not in the rig URDF) as a
     fixed "bench" link.
-moveit_config(profile) returns the parameter dict for moveit.planning.MoveItPy: the profile (config/profiles.yaml)
-sets the joint-limit margin (narrowed position bounds) and the joint velocity cap.
+moveit_config(profile) returns the parameter dict for moveit.planning.MoveItPy (planning/server/motion.py): the profile (config/profiles.yaml)
+sets the joint-limit margin (narrowed position bounds) and the joint velocity limit.
 """
 import json
 import os
@@ -26,12 +26,20 @@ SRDF = CONFIG / "piperx_rig.srdf"
 
 ARMS = ("left", "right")
 ARM_JOINTS = [f"joint{i}" for i in range(1, 7)]
-HOME = [-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405]   # arms_ll.yaml
+HOME = [-0.02455, 0.67188, -0.43991, -0.05667, -0.051138, 0.006405]   # arms_ll.yaml (SRDF state "home" of each arm)
 BENCH = {k: tuple(v) for k, v in json.loads((DESC / "rig_geometry.json").read_text())["bench"].items() if k != "note"}
 PROFILES = yaml.safe_load((CONFIG / "profiles.yaml").read_text())
 # links padded 0 instead of default_robot_padding: the fingers touch what they grasp right above the table, and the
 # lightbox (a robot link here) is the table under them
 UNPADDED_LINKS = ["lightbox"] + [f"{a}_{l}" for a in ARMS for l in ("gripper_link1", "gripper_link2")]
+
+
+def named_states(srdf=SRDF):
+    """{group: {state name: {joint: value}}} of the SRDF's group_states (home, open, closed, ...)."""
+    out = {}
+    for gs in ET.parse(srdf).getroot().iter("group_state"):
+        out.setdefault(gs.get("group"), {})[gs.get("name")] = {j.get("name"): float(j.get("value")) for j in gs.iter("joint")}
+    return out
 
 
 def profile_name(profile=None):
@@ -72,15 +80,9 @@ def _yaml(name):
         return yaml.safe_load(f)
 
 
-def write_urdf(path):
-    with open(path, "w") as f:
-        f.write(robot_urdf())
-    return path
-
-
 def planning_limits(profile=None):
     """robot_description_planning: joint_limits.yaml + Pilz Cartesian limits, with the profile's position margin and
-    velocity cap on every arm joint, and the per-link padding."""
+    velocity limit on every arm joint, and the per-link padding."""
     prof = PROFILES[profile_name(profile)]
     lim = _yaml("joint_limits.yaml")
     m = float(prof["joint_limit_margin"])

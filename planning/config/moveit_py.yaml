@@ -1,9 +1,10 @@
-# MoveItPy (moveit_cpp) node parameters. Execution is NOT done by MoveIt's controller
-# manager: piperx_moveit.api sends trajectories through the backend (the rig's FollowJointTrajectory actions).
+# MoveItPy (moveit_cpp) node parameters. Execution is NOT done by MoveIt's controller manager: the planning node
+# (planning/server/rig.py) sends trajectories to the rig's FollowJointTrajectory actions. The joint-state topic below
+# is not published (the node sets the planning scene's state from /left|right/joint_states itself).
 planning_scene_monitor_options:
   name: planning_scene_monitor
   robot_description: robot_description
-  joint_state_topic: /joint_states
+  joint_state_topic: /planning/unused_joint_states
   attached_collision_object_topic: /moveit_cpp/planning_scene_monitor
   publish_planning_scene_topic: /moveit_cpp/publish_planning_scene
   monitored_planning_scene_topic: /moveit_cpp/monitored_planning_scene

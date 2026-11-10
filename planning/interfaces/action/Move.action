@@ -1,0 +1,22 @@
+# Plan (MoveIt) and execute (the rig's FollowJointTrajectory actions) one arm, or both arms in ONE synchronized
+# trajectory (two targets, one per arm). Plans start from the robot's measured joint state.
+ArmTarget[] targets             # 1 target, or 2 (left + right) for a synchronized two-arm move
+bool linear                     # straight TCP line (Pilz LIN; one pose target only); false = free motion (OMPL)
+string speed                    # profile scaling (planning/config/profiles.yaml): transit | carry | approach | lift |
+                                # retreat; "" = transit (free) / approach (linear)
+string[] touch_objects          # scene objects the moving hands and the objects they hold may touch during this motion
+bool plan_only                  # plan, do not move
+float64 planning_time           # [s]; 0 = default (5 s)
+---
+bool success
+string message
+bool executed                   # a trajectory was sent to the rig
+float64 plan_time               # [s]
+float64 duration                # trajectory duration [s]
+float64 final_joint_error       # max |measured - planned end| over the moved joints after settling [rad]
+float64[] final_joints          # per target, 6 values each (the planned end when plan_only)
+geometry_msgs/Pose[] final_poses   # per target: TCP pose at final_joints
+uint32 executed_states          # measured joint states recorded during the motion that were collision-checked
+uint32 executed_collisions      # of those, how many collide (unpadded geometry, same allowed contacts)
+---
+string stage                    # planning | executing | settling

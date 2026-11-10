@@ -1,0 +1,13 @@
+# Jaw opening of one gripper (the rig's GripperCommand action), then the measured opening.
+string arm                      # left | right
+float64 width                   # jaw opening [m], 0 = closed
+float64 effort                  # squeeze per finger [N]; 0 = the rig's default (the real rig ignores it)
+float64 speed                   # jaw speed [m/s]; 0 = the rig's default (only where the rig offers a speed parameter)
+---
+bool success
+string message
+float64 width                   # measured opening after the command settled [m] (on an object: about its width)
+bool reached_goal
+bool stalled                    # stopped on an object
+---
+float64 width

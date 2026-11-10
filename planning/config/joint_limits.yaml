@@ -1,6 +1,6 @@
 # Planner joint limits (the URDF's velocity 5 / effort 100 are placeholders).
 # Velocity x the profile's speed (profiles.yaml) stays under the sim controller's setpoint slew (PIPERX_MAX_JOINT_VEL 2.5 rad/s);
-# the real rig caps the tool at 1 m/s (arms_ll tool_speed_limit).
+# the real rig limits the tool to 1 m/s (arms_ll tool_speed_limit).
 # Planning padding [m] on every robot link: the torque servo lags the planned path by up to
 # ~0.04 rad while moving, so plans keep this margin to the lightbox, the other arm and added
 # objects. Executed paths are checked against the real (unpadded) geometry.

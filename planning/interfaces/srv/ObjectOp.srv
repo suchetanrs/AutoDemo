@@ -1,0 +1,11 @@
+# An operation on one scene object (served as /planning/attach, /planning/detach, /planning/remove_object,
+# /planning/get_object). attach: the object is fixed to <arm>_tcp where it is now; the hand (and touch_links) may touch it.
+# detach: it stays in the world where it is now. remove: gone from the scene. get: its pose.
+string arm                      # attach / detach: left | right (detach: "" = whichever arm holds it)
+string object_id
+string[] touch_links            # attach: extra links allowed to touch it (the hand's links always are)
+---
+bool success
+string message
+geometry_msgs/Pose pose         # the object's pose (world frame) after the operation
+string attached_to              # arm holding it, "" = in the world

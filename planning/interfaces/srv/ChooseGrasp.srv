@@ -1,0 +1,22 @@
+# Pick the first candidate TCP pose (in the given order) that the arm can reach collision-free from the robot's state
+# now: IK at the pose (jaws at widths[i]; the hand may touch object_id) and at the pre-pose pre_distance back along the
+# approach (TCP z) axis (jaws at pre_width); with check_approach also an OMPL plan to the pre-pose and a straight line
+# (Pilz LIN) pre-pose -> pose. Nothing moves. object_id may be empty (e.g. choosing a place pose).
+string arm                      # left | right
+string object_id
+geometry_msgs/Pose[] grasps     # candidate TCP poses, world frame, best first
+float64[] widths                # jaw opening at each candidate [m] (empty = as measured now)
+float64 pre_distance            # [m]; 0 = 0.06; < 0 = no pre-pose (IK at the pose only, e.g. a reachable-pose check)
+float64 pre_width               # jaw opening at the pre-pose [m]; 0 = widths[i] + 0.01
+bool check_approach
+float64 timeout                 # [s]; 0 = 30
+---
+bool success
+string message
+int32 index                     # of the chosen candidate (-1: none)
+geometry_msgs/Pose grasp
+geometry_msgs/Pose pre_grasp
+float64[] grasp_joints
+float64[] pre_grasp_joints
+float64 width
+uint32 tried

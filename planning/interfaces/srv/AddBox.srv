@@ -1,0 +1,7 @@
+# A box obstacle in the planning scene (world frame; replaces an object of the same id).
+string id
+geometry_msgs/Pose pose
+geometry_msgs/Vector3 size      # [m]
+---
+bool success
+string message

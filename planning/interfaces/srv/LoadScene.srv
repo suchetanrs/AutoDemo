@@ -1,0 +1,9 @@
+# (Re)build the planning scene ONCE from the perception node's latest (latched) /perception/detections (each object =
+# its asset's collision meshes at the detected pose) and /perception/scene (table height -> a "table" box).
+float64 timeout                 # wait this long for the perception topics [s]; 0 = 10
+bool keep_existing              # keep objects loaded before (default: replace them)
+---
+bool success
+string message
+string[] object_ids
+float64 table_z
