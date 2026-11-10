@@ -184,7 +184,7 @@ class Rig:
 
     def finger_pad(self, arm="right"):
         """The finger pad (contact face) in the <arm>_tcp frame (X = jaw opening, Y down, Z out), from gripper_link1's
-        collision mesh at closed jaws: the inward-facing (-X) triangles in front of the finger plate (the largest
+        collision mesh at closed jaws: the inward-facing (-X) triangles in front of the finger body face (the largest
         inward face). -> dict(z=(lo, hi) along the approach [m], z_mid, tris = (N, 3, 2) pad triangles in (Y, Z))."""
         link = f"{arm}_gripper_link1"
         T = self.fk({}, arm=arm)
@@ -197,8 +197,8 @@ class Rig:
         inward = n[:, 0] < -0.9 * 2 * np.maximum(area, 1e-15)
         x = np.round(tri[:, :, 0].mean(1), 4)                     # 0.1 mm bins of the inward faces' X
         xs, idx = np.unique(x[inward], return_inverse=True)
-        plate = xs[np.argmax(np.bincount(idx, weights=area[inward]))]
-        pad = tri[inward & (x < plate - 5e-5)]
+        body_x = xs[np.argmax(np.bincount(idx, weights=area[inward]))]
+        pad = tri[inward & (x < body_x - 5e-5)]
         lo, hi = float(pad[:, :, 2].min()), float(pad[:, :, 2].max())
         return dict(z=(lo, hi), z_mid=(lo + hi) / 2, tris=pad[:, :, 1:])
 

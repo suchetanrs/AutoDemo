@@ -13,7 +13,7 @@ Output .npz (sorted by score, best first):
                      between the jaws
   meta               JSON string: method, gripper, mesh, commits, parameters
 
-  cd ~/autodemo && ThirdParty/graspgenx/src/.venv/bin/python -m planning.grasps.graspgenx_generate --object vial \
+  cd ~/autodemo && ThirdParty/graspgenx/src/.venv/bin/python -m planning.grasps.graspgenx_generate --object <key> \
       --gripper_dir ~/graspgenx_out/x_grippers/piperx --out ~/graspgenx_out/grasps_graspgenx.npz
   (GraspGen-X checkout + venv: ThirdParty/graspgenx/MANIFEST, `ThirdParty/fetch.sh graspgenx`)
 """

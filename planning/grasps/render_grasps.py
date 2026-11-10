@@ -1,10 +1,10 @@
 """MP4 of an object mesh alone, turning, with the gripper drawn at the top-N grasps of one or more grasps .npz files (best-scoring, mutually distinct)
 (side by side, one panel each), coloured by score (legend). Headless (pyrender + EGL: PYOPENGL_PLATFORM=egl).
 
-  PYOPENGL_PLATFORM=egl python3 -m planning.grasps.render_grasps --model_dir assets/vial \
-      --grasps A.npz [B.npz ...] [--labels A,B] [--top 12] [--seconds 12] --out vial_grasps.mp4
+  PYOPENGL_PLATFORM=egl python3 -m planning.grasps.render_grasps --model_dir assets/<model> \
+      --grasps A.npz [B.npz ...] [--labels A,B] [--top 12] [--seconds 12] --out grasps.mp4
   only grasps matching a grasp_metrics.py feature expression (features .npz per grasps file, same order):
-      ... --features FA.npz FB.npz --where "(region=='cap') & (elev_deg<=75)"
+      ... --features FA.npz FB.npz --where "(region=='high') & (elev_deg<=75)"
 
 The jaws of each drawn gripper are at that grasp's width (NaN width -> open). Fingers are drawn opaque in the score
 colour, the base housing translucent. Object colours from model.json ("visuals" parts or "colour_rgb").

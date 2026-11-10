@@ -1,8 +1,8 @@
 """Quality of a grasps .npz on its object mesh, object + gripper only (no scene, no reachability) -> JSON.
 
-  python3 -m planning.grasps.grasp_metrics --grasps G.npz --model_dir assets/vial \
-      [--regions cone:0:0.0163,body:0.0163:0.1025,cap:0.1025:0.1195] [--axis 0,0,1] \
-      [--use_case "left_cap=(region=='cap') & (elev_deg<=75)"] --out metrics.json [--features features.npz]
+  python3 -m planning.grasps.grasp_metrics --grasps G.npz --model_dir assets/<model> \
+      [--regions low:0:0.05,high:0.05:0.12] [--axis 0,0,1] \
+      [--use_case "top=(region=='high') & (elev_deg<=75)"] --out metrics.json [--features features.npz]
 
 Per grasp (planning/grasps/geometry.py): jaw width + shift, contact centre on the pads, collisions and penetration depth
 at the open jaws (as placed) and closed (jaws centred on the object, 0.5 mm clearance per finger); contact centre height h along --axis (object frame), its --regions label, the approach elevation

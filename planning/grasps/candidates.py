@@ -14,7 +14,7 @@ visual mesh is refused (stale grasps after a mesh change). A rule is a dict, eve
   max        keep the best N;  twins: also the same grasp turned 180 deg about the approach (symmetric jaws)
 Rank (low first): (1 - score) + angle to the preferred approach / 90 deg [+ pad centre to CoM / 5 cm with `com`].
 
-  for c in candidates("vial", T_obj, dict(com=0.01, axis_deg=(70, 110)), arm="right"):
+  for c in candidates("<objects.yaml key>", T_obj, dict(com=0.01, axis_deg=(70, 110)), arm="right"):
       c["T"], c["width"], c["label"], c["z"]
 """
 import functools

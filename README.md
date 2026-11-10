@@ -9,7 +9,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 |---|---|---|
 | `simulation/` | the rig in Gazebo Kura + MuJoCo behind the real rig's ROS 2 interface ([`simulation/README.md`](simulation/README.md)): `gz/` (one image Kura + ROS 2 Jazzy + ros_gz: `build_gz.sh`, `docker/`; sources + workspaces in `ThirdParty/gazebo/`, `ThirdParty/ros_gz/`), `launch_sim.sh`, rig/world generator + in-sim controller (`rig/`), `ros/` (ros_gz bridge config, the rig-interface node), sim robot backend (`backends.py`, a ROS 2 client) | anything |
 | `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `node.py` (the ROS 2 node: services + detections), `ros_capture.py` (camera topics + tf), `capture_io.py`, `docker/` (the pose image) | assets |
-| `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `piperx_moveit/` (MoveIt API), `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `assets/<m>/grasps/*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
+| `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `server/` (the planning ROS 2 node: task-agnostic actions + services over MoveIt), `interfaces/` (their types), `client.py` (rclpy client for task code, no MoveIt), `poses.py`, `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `assets/<m>/grasps/*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
 | `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
 | `tasks/` | `skills/` (registry + skills), `planner/` (LLM task planner) | execution, perception, planning |
 | `tools/` | `run.sh`, `entry.py` (`--backend sim\|real` factory), `tests/`, `reports/`, scorer, fixtures | anything |
@@ -63,7 +63,7 @@ wrist cameras, the lightbox, the arm stands and the scene camera. No objects yet
 | `simulation/rig/piperx_rig_system.py` | In-sim controller (1 kHz): joint-position servo, gripper, `/piperx/joint_trajectory`, `/piperx/state` |
 | `tools/tests/rig_test.py` | PASS/FAIL test + frame dump (used by `./run.sh rig`) |
 | `simulation/launch_sim.sh`, `simulation/ros/` | sim bring-up in the container; ros_gz bridge config + the rig's ROS 2 interface (`sim_rig.py`): see `simulation/README.md` |
-| `planning/` | MoveIt 2 Jazzy image, config (SRDF, limits, planners, profiles) and the `piperx_moveit` Python API |
+| `planning/` | MoveIt 2 Jazzy image, config (SRDF, limits, planners, profiles), the planning node (`server/`) + its client (`client.py`) |
 
 ```bash
 ./run.sh rig        # headless: generate, test, frames -> output/piperx_rig/{summary.txt,frames/}
@@ -171,14 +171,17 @@ offset are assumed; the plate/bowl/tub positions are one day's layout.
 
 ## Motion planning: MoveIt 2 (`./run.sh moveit-test`)
 
-MoveIt 2 (ROS 2 Jazzy) in its own image plans for both arms (collision-aware, arm-arm
-included) and executes in this sim through the rig's ROS 2 actions (`simulation/backends.py`, CycloneDDS). Python API, config, profiles (sim / real), the IK benchmark and the test: [`planning/README.md`](planning/README.md).
-Arm motion is MoveIt only (`python3 tools/tests/check_moveit_only.py`); the gripper is a direct command.
+A ROS 2 node in the MoveIt 2 (Jazzy) image plans for both arms (collision-aware, arm-arm included) and executes
+through the rig's ROS 2 actions (sim or real rig, CycloneDDS). Task code calls its task-agnostic actions / services
+(`/planning/move`, `/planning/gripper`, `/planning/choose_grasp`, `/planning/load_scene`, attach / detach, ...) through
+`planning/client.py` (no MoveIt import). API, config, profiles (sim / real), the IK benchmark and the test:
+[`planning/README.md`](planning/README.md). Arm motion is MoveIt only (`python3 tools/tests/check_moveit_only.py`).
 
 ```bash
-./run.sh moveit-build   # once
-./run.sh moveit-test    # PASS/FAIL, output/moveit_test/summary.txt
-./run.sh moveit-sim     # sim; then ./run.sh moveit-shell for the API / ros2 CLI
+./run.sh moveit-build     # once
+./run.sh moveit-test      # PASS/FAIL, output/moveit_test/summary.txt
+./run.sh planning-smoke   # perceived vials scene: load scene, choose a grasp, pre-grasp, grippers
+./run.sh moveit-sim       # sim; then ./run.sh planning (the node) and ./run.sh moveit-shell (client / ros2 CLI)
 ```
 
 ## Table-clean scene (objects)

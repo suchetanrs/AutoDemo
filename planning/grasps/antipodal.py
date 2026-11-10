@@ -16,8 +16,8 @@ and any ParallelGripper. The ACRONYM / GraspGen data recipe without physics:
      pad half-length) + 0.2 width margin (stroke - width, saturating at --margin)
 Output: T_obj_tcp / score / width / meta (planning/grasps/README.md) + contacts (N,2,3) (p, q; object frame), best 1st.
 
-  python3 -m planning.grasps.antipodal --model_dir assets/vial \
-      --out assets/vial/grasps/piperx_antipodal.npz [--points 250 --approaches 24 --mu 0.4]
+  python3 -m planning.grasps.antipodal --model_dir assets/<model> \
+      --out assets/<model>/grasps/piperx_antipodal.npz [--points 250 --approaches 24 --mu 0.4]
 """
 import argparse
 import itertools
