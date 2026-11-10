@@ -1,0 +1,13 @@
+# ros_gz (gazebosim): ROS 2 <-> gz-transport bridge, built from source against Gazebo Kura (unreleased: no ros_gz binaries pair it)
+upstream:  https://github.com/gazebosim/ros_gz.git
+pin:       5cd65215f400539992381a9674130008b09809ff
+branch:    jazzy (2026-11-10 head); only ros_gz_interfaces + ros_gz_bridge are built
+licence:   Apache-2.0, src/LICENSE
+fetch:     ThirdParty/fetch.sh ros_gz -> src/ (git-ignored)
+built:     simulation/gz/build_gz.sh ros_gz: colcon build (--packages-select ros_gz_interfaces ros_gz_bridge) in the gz-kura-mujoco
+           build stage (ROS 2 Jazzy + Kura from /opt/gz_ws/install) into ws/ (git-ignored), mounted at /opt/ros_gz_ws in every
+           sim container
+patches:   patches/<topic>.patch, applied by fetch.sh (`git apply`, skipped when already applied)
+  ros_gz_bridge-kura-no-vendor.patch   drop gz_msgs_vendor / gz_transport_vendor (they pin Harmonic on Jazzy): find Kura's
+                                       unversioned gz-msgs / gz-transport from /opt/gz_ws/install directly
+used by:   simulation/ros/bridge.yaml (ros_gz_bridge parameter_bridge in the sim container, tools/run.sh)

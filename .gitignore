@@ -3,6 +3,8 @@
 # Gazebo workspace: sources come from ThirdParty/gazebo/kura.repos (+ patches/),
 # build/, install/, log/ and .ccache/ are produced by simulation/gz/build_gz.sh
 ThirdParty/gazebo/ws/
+# ros_gz build (simulation/gz/build_gz.sh ros_gz)
+ThirdParty/ros_gz/ws/
 
 # Pinned third-party clones (+ our patches) fetched by ThirdParty/fetch.sh
 /ThirdParty/*/src/

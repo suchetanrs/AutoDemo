@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Clone pinned third-party sources into ThirdParty/<module>/src (git-ignored) and apply ThirdParty/<module>/patches/*.patch.
 #   ThirdParty/fetch.sh all              every module whose MANIFEST has "fetch: ThirdParty/fetch.sh"
-#   ThirdParty/fetch.sh foundationpose nvdiffrast pytorch3d graspgenx
+#   ThirdParty/fetch.sh foundationpose nvdiffrast pytorch3d graspgenx ros_gz
 # MANIFEST keys used: "upstream: <git url>", "pin: <sha>", optional "extra: <subdir of src> <git url> <sha> [nolfs]"
 # (cloned into src/<subdir>; nolfs = GIT_LFS_SKIP_SMUDGE). Idempotent: an existing clone is checked out at the pin (fails if
 # local edits conflict), a patch already applied is skipped.
