@@ -10,8 +10,9 @@ joint state and the gripper opening (what the real rig has).
 
 Loop: capture -> perceive -> pick the first object of ORDER that is detected outside the bin ->
 planning scene from perception (table slab at the fitted plane; tub and objects as their model meshes at the
-estimated poses) -> plan the whole pick with MoveIt before moving (execution/pick_planner.py only enumerates the
-task geometry: grasp, lift and drop candidates). Per grasp candidate (and its 180-deg twin): collision-aware IK
+estimated poses) -> plan the whole pick with MoveIt before moving. Grasp candidates = the object's generated grasps
+(objects.yaml `grasps`) at its estimated pose, GRASP_RULE + ranking (planning/grasps/candidates.py); pre-grasp, lift
+and drop candidates from execution/pick_planner.py. Per grasp candidate (and its 180-deg twin): collision-aware IK
 for the grasp (fingers allowed to touch the target, ACM) and the pre-grasp, OMPL to the pre-grasp, Pilz LIN
 approach, object attached (touch_links = the hand), Pilz LIN lift, IK of drop candidates with the object attached,
 OMPL carry -> execute:
@@ -41,10 +42,16 @@ import numpy as np
 from execution import pick_planner as pp
 from perception.service.client import perceive
 from planning import piperx_kin as pk
+from planning.grasps.candidates import candidates, graspable
 from planning.piperx_moveit.api import STATIC_LINKS, PiperXMoveIt, pose7
 
 ARM = pp.ARM
-OBJECTS = ("plate", "bowl", "cup")      # pickable objects the perception service reports
+OBJECTS = graspable("table")    # pickable = objects.yaml table objects with a grasps file (plate, bowl, cup)
+# grasp selection on the generated grasps (planning/grasps/candidates.py): approach at least 20 deg down, within 90 deg of
+# the base -> object heading, preferred 60 deg down toward the object; the 30 best (+ 180-deg twins)
+GRASP_RULE = dict(elev_deg=(20, 90), heading_max=90, reach_elev=60, max=30, twins=True)
+OPEN_MARGIN = 0.03          # approach opening = grasp width + 3 cm (<= MAX_OPEN)
+MAX_OPEN = 0.07
 MAX_ATTEMPTS = int(os.environ.get("LOOP_MAX_ATTEMPTS", 3))      # 1 + 2 retries per object
 HOLD_MIN = 0.0025           # jaw opening [m] above which something is between the fingers
 # jaw closing speed [m/s] (a gripper-command parameter; task S: a step close to 0 hits a small curved cup wall at up
@@ -205,67 +212,63 @@ class Loop:
         t_end = time.time() + PLAN_BUDGET_S
         st = self.st()
         tried, n_ik = [], 0
-        for label, T_g0, _ in g.grasps(obj, T_obj):
-            if label in exclude:
+        for c in candidates(obj, T_obj, GRASP_RULE, arm=ARM):
+            label, T_g = c["label"], c["T"]
+            if label.replace("_flipped", "") in exclude:
                 tried.append(f"{label}: excluded")
                 continue
             if time.time() > t_end:
                 tried.append("plan budget")
                 break
-            t_grasp = time.time() + GRASP_BUDGET_S
-            why = []
-            for twin, T_g in (("", T_g0), (" flipped", pp.flip(T_g0))):
-                rig.set_state(st)
-                contact(True)
-                q_g = rig.ik(ARM, pose7(T_g))
-                contact(False)
-                n_ik += 1
-                if q_g is None:
-                    why.append(f"no IK{twin}")
-                    continue
-                for d_pre in pp.PRE:
-                    q_pre = rig.ik(ARM, pose7(g.pre_grasp(T_g, d_pre)), seed=q_g)
-                    if q_pre is not None:
-                        break
-                if q_pre is None:
-                    why.append(f"no pre-grasp IK{twin}")
-                    continue
-                to_pre = rig.plan(ARM, joints=q_pre, kind="transit", start=st, planning_time=SEARCH_PLAN_S)
-                if to_pre[0] is None:
-                    why.append(f"no OMPL path to the pre-grasp{twin}")
-                    continue
-                contact(True)
-                approach = rig.plan(ARM, pose7(T_g), planner="lin", kind="approach", start={ARM: q_pre})
-                if approach[0] is None:
-                    contact(False)
-                    why.append(f"no LIN approach{twin}")
-                    continue
-                q_g = rig.end_q(approach[0], ARM)
-                T_g = self.T(q_g)
-                T_to = np.linalg.inv(T_g) @ T_obj                  # object in the TCP frame (rigid carry)
-                rig.set_state(None, {ARM: q_g})
-                rig.attach(obj, ARM, meshes=[(V, F, pose7(Ts)) for Ts in g.swings(T_to) for V, F in g.models[obj].meshes])
-                rests_on = [n for n in self.scene_ids if n not in ("bin", obj)] + list(STATIC_LINKS)
-                rig.allow(obj, rests_on)                           # it rests on the table (or plate) until lifted
-                try:
-                    res = self._plan_carry(obj, T_g, T_to, T_bin, q_g, min(t_grasp, t_end), why, twin, rests_on)
-                finally:
-                    rig.detach(obj, ARM, remove=True)
-                    rig.allow(obj, rests_on, False)
-                    contact(False)
-                    rig.add_meshes(obj, pose7(T_obj), g.models[obj].meshes)
-                if res is not None:
-                    if tried:
-                        self.say(f"{obj}: skipped " + "; ".join(tried))
-                    return dict(label=label + twin.replace(" ", "_"), T_g=T_g, T_to=T_to, d_pre=d_pre, to_pregrasp=to_pre,
-                                approach=approach, n_ik=n_ik, tried=tried, **res)
-                if time.time() > min(t_grasp, t_end):
-                    why.append("grasp budget")
+            rig.set_state(st)
+            contact(True)
+            q_g = rig.ik(ARM, pose7(T_g))
+            contact(False)
+            n_ik += 1
+            if q_g is None:
+                tried.append(f"{label}: no IK")
+                continue
+            for d_pre in pp.PRE:
+                q_pre = rig.ik(ARM, pose7(g.pre_grasp(T_g, d_pre)), seed=q_g)
+                if q_pre is not None:
                     break
+            if q_pre is None:
+                tried.append(f"{label}: no pre-grasp IK")
+                continue
+            to_pre = rig.plan(ARM, joints=q_pre, kind="transit", start=st, planning_time=SEARCH_PLAN_S)
+            if to_pre[0] is None:
+                tried.append(f"{label}: no OMPL path to the pre-grasp")
+                continue
+            contact(True)
+            approach = rig.plan(ARM, pose7(T_g), planner="lin", kind="approach", start={ARM: q_pre})
+            if approach[0] is None:
+                contact(False)
+                tried.append(f"{label}: no LIN approach")
+                continue
+            q_g = rig.end_q(approach[0], ARM)
+            T_g = self.T(q_g)
+            T_to = np.linalg.inv(T_g) @ T_obj                  # object in the TCP frame (rigid carry)
+            rig.set_state(None, {ARM: q_g})
+            rig.attach(obj, ARM, meshes=[(V, F, pose7(Ts)) for Ts in g.swings(T_to) for V, F in g.models[obj].meshes])
+            rests_on = [n for n in self.scene_ids if n not in ("bin", obj)] + list(STATIC_LINKS)
+            rig.allow(obj, rests_on)                           # it rests on the table (or plate) until lifted
+            why = []
+            try:
+                res = self._plan_carry(obj, T_g, T_to, T_bin, q_g, min(time.time() + GRASP_BUDGET_S, t_end), why, rests_on)
+            finally:
+                rig.detach(obj, ARM, remove=True)
+                rig.allow(obj, rests_on, False)
+                contact(False)
+                rig.add_meshes(obj, pose7(T_obj), g.models[obj].meshes)
+            if res is not None:
+                if tried:
+                    self.say(f"{obj}: skipped " + "; ".join(tried[-10:]))
+                return dict(label=label, T_g=T_g, T_to=T_to, d_pre=d_pre, width=c["width"], to_pregrasp=to_pre,
+                            approach=approach, n_ik=n_ik, tried=tried, **res)
             tried.append(f"{label}: {', '.join(why)}")
-        raise NoPlan(f"{obj}: " + "; ".join(tried[:10]))
+        raise NoPlan(f"{obj}: " + ("; ".join(tried[:10]) or "no grasp passes the rule"))
 
-    def _plan_carry(self, obj, T_g, T_to, T_bin, q_g, t_end, why, twin, rests_on):
+    def _plan_carry(self, obj, T_g, T_to, T_bin, q_g, t_end, why, rests_on):
         """Lift (Pilz LIN) + drop pose (IK with the object attached) + carry (OMPL) from the grasp state."""
         rig, g = self.rig, self.geo
         lift = None
@@ -275,7 +278,7 @@ class Loop:
                 break
             rig.set_state(None, {ARM: q_g})
         if lift is None or lift[0] is None:
-            why.append(f"no LIN lift{twin}")
+            why.append("no LIN lift")
             return None
         rig.allow(obj, rests_on + list(STATIC_LINKS), False)      # lifted: the carried object must clear everything
         rig.allow("table", rig.hand_links(ARM)[:2], False)
@@ -298,7 +301,7 @@ class Loop:
                     return dict(lift=lift, carry=carry, T_d=self.T(q_d), lift_key=key, drop_xy=g.drop_xy(obj, T_d, T_to),
                                 drop_stats=dict(ik_ok=n_drop, carries_tried=n_carry))
                 break
-        why.append(f"no carry{twin} ({n_drop} drop poses with IK, {n_carry} OMPL carries failed)")
+        why.append(f"no carry ({n_drop} drop poses with IK, {n_carry} OMPL carries failed)")
         return None
 
     # ------------------------------------------------------------ one pick attempt
@@ -333,7 +336,8 @@ class Loop:
         moves = rec["moves"] = []
         jaws = rec["jaws"] = {}
         hand = self.rig.hand_links(ARM)
-        self.grip(pp.OPEN_W[obj])
+        open_w = min(p["width"] + OPEN_MARGIN, MAX_OPEN)
+        self.grip(open_w)
         moves.append(self.run_traj("to_pregrasp", *p["to_pregrasp"]))
         moves.append(self.run_traj("approach", *p["approach"]))
         if PROBE_CAPTURE:
@@ -344,7 +348,7 @@ class Loop:
             rec["probe_state"] = {k: self.st()["arms"][ARM].get(k) for k in ("q", "grip", "fingers", "tcp")}
         if jaws["closed"] < HOLD_MIN:
             self.say(f"{obj}: jaws closed to {jaws['closed'] * 1000:.1f} mm: nothing grasped, backing off")
-            self.grip(pp.OPEN_W[obj])
+            self.grip(open_w)
             self.rig.allow(obj, hand)
             self.rig.allow("table", hand[:2])
             m = self.move("back_off", pose7(self.geo.pre_grasp(p["T_g"], p["d_pre"])), planner="lin", kind="retreat")
@@ -426,7 +430,7 @@ class Loop:
                 r = res.get(o, {})
                 est[o] = dict(ok=r.get("ok"), pose=r.get("pose"), confidence=r.get("confidence"),
                               n_points=r.get("n_points"), views=r.get("views"), in_bin=r.get("in_bin"),
-                              grasp=(r.get("grasp") or {}).get("label"), drop_point=r.get("drop_point"),
+                              drop_point=r.get("drop_point"),
                               supported_by=r.get("supported_by"), supports=r.get("supports"),
                               error=r.get("error"))
             rec["estimates"] = est
