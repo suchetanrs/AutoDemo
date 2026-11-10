@@ -10,32 +10,12 @@ from scipy import ndimage
 
 from assets import ASSETS
 
-ROOT = os.environ.get("AUTODEMO_ROOT",
-                      os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODELS = str(ASSETS)
-R_OPT_GZ = np.array([[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]], float)
 # floor area used for the table plane: the lightbox's inner faces (planning/robot_description/rig_geometry.json, generated)
-_GEO = os.path.join(ROOT, "planning", "robot_description", "rig_geometry.json")
-LIGHTBOX = ({k: tuple(v) for k, v in json.load(open(_GEO))["lightbox_inner"].items() if k in "xy"}
-            if os.path.exists(_GEO) else dict(x=(0.10, 1.00), y=(-0.69, 0.69)))
+LIGHTBOX = {k: tuple(v) for k, v in json.load(open(os.path.join(ROOT, "planning", "robot_description", "rig_geometry.json")))
+            ["lightbox_inner"].items() if k in "xy"}
 EDGE_M, EDGE_REL = 0.005, 0.015   # depth edge: 3x3 depth range > EDGE_M + EDGE_REL * z (noise grows with z)
-
-
-def pose_matrix(xyz, R):
-    T = np.eye(4)
-    T[:3, :3], T[:3, 3] = R, xyz
-    return T
-
-
-def q2R(w, x, y, z):
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
-
-
-def load_cam(frames, cam):
-    """frames[cam]: dict(depth (m), Kd, Kc, color_hw, T_world_color, T_color_depth, rgb, stamp)."""
-    return frames[cam]
 
 
 def depth_points(cam, stride=1):
@@ -70,28 +50,14 @@ def capture_cams(frames):
     return [c for c in frames.names() if frames[c].get("depth") is not None]
 
 
-def fit_plane(P, thr=0.004, iters=300, seed=0):
-    """RANSAC plane (Open3D when available) -> {normal (z up), d, inliers}."""
-    try:
-        import open3d as o3d
-        pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(P))
-        pc = pc.voxel_down_sample(0.01)
-        (a, b, c, d), inl = pc.segment_plane(thr, 3, iters)
-        n = np.array([a, b, c])
-        ninl = len(inl)
-    except ImportError:
-        rng = np.random.default_rng(seed)
-        best = (0, None)
-        for _ in range(iters):
-            s = P[rng.choice(len(P), 3, replace=False)]
-            n = np.cross(s[1] - s[0], s[2] - s[0])
-            if np.linalg.norm(n) < 1e-9:
-                continue
-            n /= np.linalg.norm(n)
-            k = int((np.abs((P - s[0]) @ n) < thr).sum())
-            if k > best[0]:
-                best = (k, (n, -n @ s[0]))
-        ninl, (n, d) = best
+def fit_plane(P, thr=0.004, iters=300):
+    """RANSAC plane (Open3D) -> {normal (z up), d, inliers}."""
+    import open3d as o3d
+    pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(P))
+    pc = pc.voxel_down_sample(0.01)
+    (a, b, c, d), inl = pc.segment_plane(thr, 3, iters)
+    n = np.array([a, b, c])
+    ninl = len(inl)
     s = 1.0 if n[2] > 0 else -1.0
     n, d = n * s / np.linalg.norm(n), d * s / np.linalg.norm(n)
     return dict(normal=n, d=float(d), inliers=int(ninl))

@@ -1,6 +1,6 @@
-"""Text-prompted instance segmentation behind one small interface.
+"""Text-prompted instance segmentation: Grounding DINO base + SAM 2.1 large + SigLIP so400m.
 
-    seg = make_segmenter("gdino-base+sam2.1-large+siglip")   # '<DETECTORS>+<SAMS>[+<VERIFIERS>]'
+    seg = make_segmenter()
     dets = seg.segment(rgb, {"plate": ["beige plate"], "bowl": ["pink bowl"]})
     dets["plate"].mask  # HxW bool, .score, .det_score, .verify_p, .mask_score (SAM), .box (x1,y1,x2,y2 px), .phrase
 
@@ -8,13 +8,11 @@ segment(rgb, prompts) takes an HxWx3 uint8 RGB image and {object: [phrases]} and
 {object: Detection} for the objects it found (missing key = not found). One detection per
 object, except objects listed in instances={object: max_n} (several copies of one object):
 those return up to max_n detections as "<object>_1".."<object>_n" (best score first; a mask that
-covers two others, i.e. a box around a group, and overlapping duplicates are dropped). GroundedSam2: Grounding DINO proposes boxes for all phrases in one pass, SAM 2.1 turns
-every candidate box into a mask, and (optionally) SigLIP/CLIP re-labels each masked crop over the
-object descriptions plus a few scene negatives (floor, wall, robot gripper): a candidate keeps
-the object the verifier prefers (or is dropped if a negative wins), score = det_score x p. This
-removes GDINO's label mix-ups (a close-up bin read as "pink bowl") and false positives on the
-floor in the wrist views. A SAM 3.x segmenter (native text prompts) only has to implement
-Segmenter.segment with the same signature.
+covers two others, i.e. a box around a group, and overlapping duplicates are dropped). Grounding DINO proposes boxes
+for all phrases in one pass, SAM 2.1 turns every candidate box into a mask, and SigLIP re-labels each masked crop over
+the object descriptions plus a few scene negatives (floor, wall, robot gripper): a candidate keeps the object the
+verifier prefers (or is dropped if a negative wins), score = det_score x p. This removes GDINO's label mix-ups (a
+close-up bin read as "pink bowl") and false positives on the floor in the wrist views.
 """
 from __future__ import annotations
 
@@ -42,15 +40,6 @@ class Detection:
     verify_p: float = 1.0
 
 
-class Segmenter:
-    name = "base"
-
-    def segment(self, rgb: np.ndarray, prompts: dict[str, list[str]]) -> dict[str, Detection]:
-        raise NotImplementedError
-
-    timings: dict = {}
-
-
 def box_iou(a, b):
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
     iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
@@ -59,17 +48,11 @@ def box_iou(a, b):
     return inter / ua if ua > 0 else 0.0
 
 
-class Detector:
+class GroundingDino:
     """Open-vocabulary box detector: detect(img, phrases) -> [(phrase_idx, box, score)]."""
 
-    def __init__(self, model_id, device):
-        self.model_id, self.device = model_id, device
-
-
-class GroundingDino(Detector):
-    # IDEA-Research/grounding-dino-{tiny,base}, openmmlab-community/mm_grounding_dino_*
     def __init__(self, model_id, device, box_threshold=0.25, text_threshold=0.25):
-        super().__init__(model_id, device)
+        self.device = device
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
         self.proc = AutoProcessor.from_pretrained(model_id)
         self.model = AutoModelForZeroShotObjectDetection.from_pretrained(model_id).to(device).eval()
@@ -108,39 +91,16 @@ class GroundingDino(Detector):
         return best
 
 
-class OwlV2(Detector):
-    # google/owlv2-base-patch16-ensemble, google/owlv2-large-patch14-ensemble
-    def __init__(self, model_id, device, threshold=0.1):
-        super().__init__(model_id, device)
-        from transformers import Owlv2ForObjectDetection, Owlv2Processor
-        self.proc = Owlv2Processor.from_pretrained(model_id)
-        self.model = Owlv2ForObjectDetection.from_pretrained(model_id).to(device).eval()
-        self.th = threshold
-
-    @torch.inference_mode()
-    def detect(self, img, phrases):
-        inputs = self.proc(text=[[f"a photo of a {p}" for p in phrases]], images=img, return_tensors="pt").to(self.device)
-        out = self.model(**inputs)
-        s = max(img.size)          # OWLv2 pads to a square at the bottom/right
-        r = self.proc.post_process_grounded_object_detection(out, threshold=self.th, target_sizes=[(s, s)])[0]
-        w, h = img.size
-        return [(int(k), [min(max(b[0], 0), w), min(max(b[1], 0), h), min(max(b[2], 0), w), min(max(b[3], 0), h)], sc)
-                for b, sc, k in zip(r["boxes"].tolist(), r["scores"].tolist(), r["labels"].tolist())]
-
-
-DETECTORS = {
-    "gdino-tiny": (GroundingDino, "IDEA-Research/grounding-dino-tiny"),
-    "gdino-base": (GroundingDino, "IDEA-Research/grounding-dino-base"),
-    "mmgdino-large": (GroundingDino, "openmmlab-community/mm_grounding_dino_large_all"),
-    "owlv2-base": (OwlV2, "google/owlv2-base-patch16-ensemble"),
-    "owlv2-large": (OwlV2, "google/owlv2-large-patch14-ensemble"),
-}
-SAMS = {"sam2.1-tiny": "facebook/sam2.1-hiera-tiny", "sam2.1-small": "facebook/sam2.1-hiera-small",
-        "sam2.1-base": "facebook/sam2.1-hiera-base-plus", "sam2.1-large": "facebook/sam2.1-hiera-large"}
+DETECTOR = "IDEA-Research/grounding-dino-base"
+SAM = "facebook/sam2.1-hiera-large"
+# SigLIP so400m: 1/45 errors on the dev candidates (a 1160 px plate sliver) vs 3-5 for CLIP ViT-L/14,
+# which called the close-up bin in the right wrist view "a grey robot arm" (logs/t5_dev_probe4.log)
+VERIFIER = "google/siglip-so400m-patch14-384"
+NAME = "gdino-base+sam2.1-large+siglip"
 
 
 class Verifier:
-    """Zero-shot (CLIP / SigLIP) classification of masked crops (crop to the box + 10 %, outside the mask white:
+    """Zero-shot (SigLIP) classification of masked crops (crop to the box + 10 %, outside the mask white:
     a grey/black fill made CLIP pick "grey robot arm"/"black robot gripper" for the bin)."""
 
     def __init__(self, model_id, device):
@@ -149,7 +109,6 @@ class Verifier:
         self.model = AutoModel.from_pretrained(model_id, dtype=torch.float16 if device == "cuda" else None)
         self.model = self.model.to(device).eval()
         self.device = device
-        self.padding = "max_length" if "siglip" in model_id else True    # SigLIP was trained with max_length
 
     @staticmethod
     def crop(rgb, mask, box):
@@ -164,31 +123,23 @@ class Verifier:
 
     @torch.inference_mode()
     def probs(self, crops, texts):
-        inputs = self.proc(text=texts, images=crops, return_tensors="pt", padding=self.padding).to(self.device)
+        inputs = self.proc(text=texts, images=crops, return_tensors="pt", padding="max_length")   # SigLIP was trained with max_length.to(self.device)
         if self.device == "cuda":
             inputs["pixel_values"] = inputs["pixel_values"].half()
         return self.model(**inputs).logits_per_image.float().softmax(-1).cpu().numpy()
 
 
-# SigLIP so400m: 1/45 errors on the dev candidates (a 1160 px plate sliver) vs 3-5 for CLIP ViT-L/14,
-# which called the close-up bin in the right wrist view "a grey robot arm" (logs/t5_dev_probe4.log)
-VERIFIERS = {"clip-l": "openai/clip-vit-large-patch14", "siglip": "google/siglip-so400m-patch14-384"}
+class GroundedSam2:
+    """Grounded-SAM-2: Grounding DINO boxes -> SAM 2.1 box prompts -> SigLIP re-labelling of the masked candidates."""
 
-
-class GroundedSam2(Segmenter):
-    """Grounded-SAM-2: open-vocabulary boxes (Grounding DINO / OWLv2) -> SAM 2.1 box prompts
-    (-> optional CLIP re-labelling of the masked candidates)."""
-
-    def __init__(self, detector="gdino-base", sam="sam2.1-large", verifier="siglip", device=None,
-                 detector_kwargs=None, min_score=0.1, max_candidates=10):
+    def __init__(self, device=None, min_score=0.1, max_candidates=10):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        cls, mid = DETECTORS[detector]
-        self.detector = cls(mid, self.device, **(detector_kwargs or {}))
+        self.detector = GroundingDino(DETECTOR, self.device)
         from transformers import Sam2Model, Sam2Processor
-        self.sam_proc = Sam2Processor.from_pretrained(SAMS[sam])
-        self.sam = Sam2Model.from_pretrained(SAMS[sam]).to(self.device).eval()
-        self.verifier = Verifier(VERIFIERS[verifier], self.device) if verifier else None
-        self.name = f"{detector}+{sam}" + (f"+{verifier}" if verifier else "")
+        self.sam_proc = Sam2Processor.from_pretrained(SAM)
+        self.sam = Sam2Model.from_pretrained(SAM).to(self.device).eval()
+        self.verifier = Verifier(VERIFIER, self.device)
+        self.name = NAME
         self.min_score, self.max_candidates = min_score, max_candidates
         self.descriptions, self.negatives = {}, NEGATIVES
         self.timings, self.candidates = {}, []
@@ -245,22 +196,17 @@ class GroundedSam2(Segmenter):
             masks, ious = self.masks(img, [list(map(float, b)) for _, b, _ in dets])
             sync()
             t2 = time.perf_counter()
-            if self.verifier is not None:
-                texts = [self.descriptions.get(o, prompts[o][0]) for o in objs] + self.negatives
-                crops = [self.verifier.crop(rgb, m, b) for m, (_, b, _) in zip(masks, dets)]
-                P = self.verifier.probs(crops, texts)
+            texts = [self.descriptions.get(o, prompts[o][0]) for o in objs] + self.negatives
+            crops = [self.verifier.crop(rgb, m, b) for m, (_, b, _) in zip(masks, dets)]
+            P = self.verifier.probs(crops, texts)
             cands = []
             for i, (k, box, sc) in enumerate(dets):
-                if self.verifier is None:
-                    obj, p = owner[k], 1.0
-                else:
-                    j = int(P[i].argmax())
-                    if j >= len(objs):          # a scene negative wins: not an object
-                        self.candidates.append(dict(phrase=phrases[k], box=box, det=sc, clip=P[i].round(3).tolist(), obj=None))
-                        continue
-                    obj, p = objs[j], float(P[i, j])
-                self.candidates.append(dict(phrase=phrases[k], box=box, det=sc,
-                                            clip=None if self.verifier is None else P[i].round(3).tolist(), obj=obj))
+                j = int(P[i].argmax())
+                if j >= len(objs):          # a scene negative wins: not an object
+                    self.candidates.append(dict(phrase=phrases[k], box=box, det=sc, clip=P[i].round(3).tolist(), obj=None))
+                    continue
+                obj, p = objs[j], float(P[i, j])
+                self.candidates.append(dict(phrase=phrases[k], box=box, det=sc, clip=P[i].round(3).tolist(), obj=obj))
                 if masks[i].any():
                     cands.append((sc * p, obj, i, k, p))
             def det(score, i, k, p):
@@ -284,7 +230,5 @@ class GroundedSam2(Segmenter):
         return out
 
 
-def make_segmenter(name="gdino-base+sam2.1-large+siglip", device=None) -> Segmenter:
-    """'<detector>+<sam>[+<verifier>]' -> GroundedSam2. Add other back-ends (e.g. 'sam3.1') here."""
-    det, sam, *ver = name.split("+")
-    return GroundedSam2(det, sam, ver[0] if ver else None, device)
+def make_segmenter(device=None):
+    return GroundedSam2(device)

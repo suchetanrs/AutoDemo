@@ -91,7 +91,7 @@ def write(frames, estimate, out_path, masks=None, specs=None, app_id="autodemo_p
 
     # cameras: pose, pinhole + image + masks, and their clouds in world
     for cam in meta.get("views") or rgbd.capture_cams(frames):
-        c = rgbd.load_cam(frames, cam)
+        c = frames[cam]
         h, w = c["color_hw"]
         T = c["T_world_color"]
         e = f"world/cameras/{cam}"
@@ -121,7 +121,7 @@ def write(frames, estimate, out_path, masks=None, specs=None, app_id="autodemo_p
         rows.append(f"| {k} | {bool(r.get('ok'))} | {p.get('x', '')} | {p.get('y', '')} | {p.get('z', '')} | "
                     f"{p.get('yaw_deg', '')} | {r.get('tilt_deg', '')} | {r.get('score', '')} | "
                     f"{', '.join(v.split(':')[0] for v in r.get('views') or [])} |" + (f" {r['error']}" if r.get("error") else ""))
-    head = f"# {title or 'perceive'}\n\nstamp {frames.meta.get('stamp')}, backend {meta.get('backend')}, estimate {meta.get('total_s')} s\n\n"
+    head = f"# {title or 'perceive'}\n\nstamp {frames.meta.get('stamp')}, estimate {meta.get('total_s')} s\n\n"
     rec.log("summary", rr.TextDocument(head + "\n".join(rows), media_type=rr.MediaType.MARKDOWN), static=True)
     rec.flush(blocking=True)
     rec.disconnect()

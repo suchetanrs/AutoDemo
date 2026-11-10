@@ -19,7 +19,7 @@ def render_capture(frames, results, out, specs=None, cams=None):
     items = [(k, r) for k, r in results.items() if not k.startswith("_") and r.get("ok")]
     paths = []
     for cam in cams or rgbd.capture_cams(frames):
-        c = rgbd.load_cam(frames, cam)
+        c = frames[cam]
         img = np.asarray(c["rgb"]).astype(float)
         h, w = img.shape[:2]
         K, Tc = c["Kc"], np.linalg.inv(c["T_world_color"])

@@ -7,7 +7,7 @@ running sim / other stack is never seen.
   h = harness()                        # one per process
   with h.play(fixture_dir):
       frames = h.grab(depth=False)     # ROS grab only (seg_test)
-      resp, det, facts = h.perceive("table", out_dir=..., backend=...)
+      resp, det, facts = h.perceive("table", out_dir=...)
 """
 import contextlib
 import functools
@@ -20,14 +20,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 class Harness:
-    def __init__(self, seg_model=None):
+    def __init__(self):
         os.environ["ROS_DOMAIN_ID"] = os.environ.get("PERCEPTION_TEST_DOMAIN", "91")
         import rclpy
         from rclpy.node import Node
         from perception import node as pnode
         from perception.ros_capture import RosCamera
         rclpy.init()
-        self.seg_model = seg_model or pnode.MODEL
         self.client_node = Node("perception_test_client")
         self.camera = RosCamera(self.client_node)
         self.client = pnode.Client(self.client_node)
@@ -38,7 +37,7 @@ class Harness:
         if self.node is None:
             from perception import node as pnode
             from perception.segmentation.segmenter import make_segmenter
-            self.node = pnode.make_node(seg=make_segmenter(self.seg_model))
+            self.node = pnode.make_node(seg=make_segmenter())
             self.ex.add_node(self.node)
             if not self.client.wait("table", 120):
                 raise RuntimeError("perception node services not up")
@@ -69,12 +68,19 @@ class Harness:
 
 
 @functools.lru_cache(maxsize=1)
-def harness(seg_model=None):
-    return Harness(seg_model)
+def harness():
+    return Harness()
 
 
 def detections(det):
     """Detection3DArray -> {instance key: (class_id, score, 4x4 world pose)}."""
-    from perception.node import T_of_pose
-    return {d.id: (d.results[0].hypothesis.class_id, d.results[0].hypothesis.score, T_of_pose(d.results[0].pose.pose))
-            for d in det.detections}
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    out = {}
+    for d in det.detections:
+        p = d.results[0].pose.pose
+        T = np.eye(4)
+        T[:3, :3] = Rotation.from_quat([p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w]).as_matrix()
+        T[:3, 3] = p.position.x, p.position.y, p.position.z
+        out[d.id] = (d.results[0].hypothesis.class_id, d.results[0].hypothesis.score, T)
+    return out

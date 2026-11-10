@@ -1,6 +1,6 @@
-"""Scene relations from posed meshes (batch GP, SCOPING_POSE.md C4) and the adapters that turn the estimator's output
-(perception/pose/estimator.estimate_capture) into the result dicts of /perceive and /perceive_vials (the schema execution/
-and tasks/ read).
+"""Scene relations from posed meshes and the adapters that turn the estimator's output
+(perception/pose/estimator.estimate_capture) into the scene facts the perception node publishes on /perception/scene
+(results + relations; the schema execution/ and tasks/ read).
 
 Generic relations (posed meshes + model.json only): inside (a point in another object's opening volume), on_top_of
 (support), tilt / lying (up axis vs world z), holes (model.json `holes` of a holder), receptacle floor (model.json

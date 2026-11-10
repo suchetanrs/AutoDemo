@@ -25,7 +25,7 @@ Single tests are still available: `rig`, `moveit-test`, `seg-test` (fixtures, or
 ## Perceive only + 3D view (`./run.sh planner-perceive`, batch GP)
 
 Step 1 of the cycle, started by the mock planner (`planner --perceive-only`: describe_scene is its only tool; no skills, no
-motion), with the step-1 estimator (pose image, tokyo04 only; `AUTODEMO_POSE_BACKEND=cpu` = the no-GPU fallback):
+motion), with the step-1 estimator (pose image, tokyo04 only):
 - on tokyo04, in tmux from `~/autodemo`: `PATH=~/autodemo_venv/bin:$PATH ./run.sh planner-perceive nominal </dev/null` (table; or
   `cup_on_plate`, `vials3`, `vials_lying`, ...). Result: `output/planner_perceive/<layout>/` (summary.txt, planner.log, transcript),
   the 3D view `planner/skills/01_describe_scene/cap/perceive.rrd` (world frame: posed meshes + names/scores, clouds, cameras with images and masks, table plane).

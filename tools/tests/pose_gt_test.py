@@ -1,15 +1,15 @@
-"""Pose-GT test (batch GP, SCOPING_POSE.md C6): 6D pose of every object in sim fixtures vs the sim ground truth, through
+"""Pose-GT test: 6D pose of every object in sim fixtures vs the sim ground truth, through
 perception's ROS 2 interface: the fixture is played on the rig's topics (system_tests/fixture_pub.py), the perception node
 grabs it and answers /perception/perceive/<scene> (the smallest objects.yaml scene holding the GT objects); the poses
 scored are the ones it publishes on /perception/detections (vision_msgs/Detection3DArray). tools/tests/ros_harness.py.
 
-  python -m tools.tests.pose_gt_test --captures DIR [DIR ...] --out OUT [--names N ...] [--backends foundationpose[,cpu]]
+  python -m tools.tests.pose_gt_test --captures DIR [DIR ...] --out OUT [--names N ...]
 
 Scorer only: <capture>/gt/object_poses.json (world poses of the mesh frames). Instances of one model (vial_1.., dish_1..)
 are matched to the GT by position (closest first). Errors: translation of the mesh frame |t - t_gt| (3D, also xy / z),
 rotation modulo the object's symmetry (objects.yaml, same as estimator.canonicalize), lying vs standing (up axis < 20 deg
-from horizontal). PASS (every backend listed): every GT object found, <= --trans-tol mm (3) and
-<= --rot-tol deg (4), lying/standing correct. OUT/summary.txt, OUT/results.json, OUT/<cap>/<backend>/overlay_<cam>.png.
+from horizontal). PASS: every GT object found, <= --trans-tol mm (3) and <= --rot-tol deg (4), lying/standing correct.
+OUT/summary.txt, OUT/results.json, OUT/<cap>/overlay_<cam>.png.
 """
 import argparse
 import json
@@ -19,15 +19,21 @@ import time
 
 import numpy as np
 
+from scipy.spatial.transform import Rotation
+
 from perception.pose import estimator as est
-from perception.pose import rgbd
 
 LYING_MAX_DEG = 20.0
 
 
 def gt_poses(capture):
     js = json.load(open(os.path.join(capture, "gt", "object_poses.json")))
-    return {n: rgbd.pose_matrix(p[:3], rgbd.q2R(*p[3:7])) for n, p in js["poses"].items()}
+    out = {}
+    for n, p in js["poses"].items():          # x y z qw qx qy qz
+        T = np.eye(4)
+        T[:3, :3], T[:3, 3] = Rotation.from_quat([*p[4:7], p[3]]).as_matrix(), p[:3]
+        out[n] = T
+    return out
 
 
 def scene_for(gt, specs, scenes):
@@ -67,75 +73,65 @@ def main():
     ap.add_argument("--captures", nargs="+", required=True)
     ap.add_argument("--names", nargs="*", default=None, help="display names of the captures (default: dir basenames)")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--backends", default="foundationpose")
     ap.add_argument("--trans-tol", type=float, default=3.0)
     ap.add_argument("--rot-tol", type=float, default=4.0)
     ap.add_argument("--overlays", type=int, default=1)
     a = ap.parse_args()
     specs, scenes = est.load_specs()
-    backends = a.backends.split(",")
     names = a.names or [os.path.basename(os.path.normpath(c)) for c in a.captures]
     from tools.tests.ros_harness import detections, harness
     h = harness()
     results, lines, ok_all = {}, [], True
-    worst = {b: {} for b in backends}
+    worst = {}
     for cap, name in zip(a.captures, names):
         gt = gt_poses(cap)
         scene = scene_for(gt, specs, scenes)
         od = os.path.join(a.out, name)
         os.makedirs(od, exist_ok=True)
-        rec = {}
-        for b in backends:
-            t0 = time.time()
-            with h.play(cap):
-                resp, det, facts = h.perceive(scene, out_dir=os.path.abspath(os.path.join(od, b)), backend=b,
-                                              render=bool(a.overlays), rerun=False)
-            if det is None:
-                print(f"{name} {b}: perceive failed: {resp}", flush=True)
-            dd = detections(det) if det is not None else {}
-            Ts = {k: T for k, (_, _, T) in dd.items()}
-            raw = {k: {"score": sc, "object": cls} for k, (cls, sc, _) in dd.items()}
-            raw["_meta"] = dict((facts or {}).get("meta") or {}, response=resp)
-            dt = time.time() - t0
-            m = match(gt, Ts, specs)
-            per = {}
-            for g, Tg in gt.items():
-                sp = specs[est.key_class(g, specs)]
-                if g not in m:
-                    per[g] = dict(found=False, pass_=False)
-                else:
-                    e = errors(Ts[m[g]], Tg, sp)
-                    e.update(found=True, est=m[g], pass_=bool(e["t_mm"] <= a.trans_tol and e["rot_deg"] <= a.rot_tol
-                                                               and e["lying"] == e["lying_gt"]))
-                    e["score"] = raw[m[g]].get("score")
-                    per[g] = e
-                cls = est.key_class(g, specs) + ("_lying" if per[g].get("lying_gt") else "")
-                w = worst[b].setdefault(cls, dict(t_mm=0.0, rot_deg=0.0, n=0, fail=0))
-                w["n"] += 1
-                w["fail"] += int(not per[g]["pass_"])
-                if per[g]["found"]:
-                    w["t_mm"], w["rot_deg"] = max(w["t_mm"], per[g]["t_mm"]), max(w["rot_deg"], per[g]["rot_deg"])
-                else:
-                    w["missing"] = w.get("missing", 0) + 1
-            ok_all &= all(p["pass_"] for p in per.values())
-            rec[b] = dict(objects=per, runtime_s=round(dt, 2), meta=raw.get("_meta"))
-            for g, p in per.items():
-                lines.append(f"{name} {b:14s} {g:8s} " + ("MISSING" if not p["found"] else
-                             f"{'PASS' if p['pass_'] else 'FAIL'} t {p['t_mm']:6.2f} mm (xy {p['xy_mm']:5.2f} z {p['z_mm']:+6.2f}) "
-                             f"rot {p['rot_deg']:6.2f} deg tilt {p['tilt_deg']:5.1f} (gt {p['tilt_gt_deg']:5.1f})"
-                             + (f" score {p['score']:.3f}" if p.get("score") is not None else "")))
-            lines.append(f"{name} {b}: {dt:.1f} s")
-            print("\n".join(lines[-len(per) - 1:]), flush=True)
-        results[name] = rec
-    table = ["", "worst per object (t mm / rot deg mod symmetry; fails/n): " + " | ".join(backends)]
-    for cls in sorted({c for b in backends for c in worst[b]}):
-        cells = []
-        for b in backends:
-            w = worst[b].get(cls)
-            cells.append("-" if w is None else f"{w['t_mm']:6.2f} / {w['rot_deg']:6.2f} ({w['fail']}/{w['n']}"
-                         + (f", {w['missing']} missing" if w.get("missing") else "") + ")")
-        table.append(f"  {cls:12s} " + " | ".join(cells))
-    head = (f"POSE_GT {'PASS' if ok_all else 'FAIL'} ({len(results)} captures; backend(s) {backends} within "
+        t0 = time.time()
+        with h.play(cap):
+            resp, det, facts = h.perceive(scene, out_dir=os.path.abspath(od), render=bool(a.overlays), rerun=False)
+        if det is None:
+            print(f"{name}: perceive failed: {resp}", flush=True)
+        dd = detections(det) if det is not None else {}
+        Ts = {k: T for k, (_, _, T) in dd.items()}
+        raw = {k: {"score": sc, "object": cls} for k, (cls, sc, _) in dd.items()}
+        raw["_meta"] = dict((facts or {}).get("meta") or {}, response=resp)
+        dt = time.time() - t0
+        m = match(gt, Ts, specs)
+        per = {}
+        for g, Tg in gt.items():
+            sp = specs[est.key_class(g, specs)]
+            if g not in m:
+                per[g] = dict(found=False, pass_=False)
+            else:
+                e = errors(Ts[m[g]], Tg, sp)
+                e.update(found=True, est=m[g], pass_=bool(e["t_mm"] <= a.trans_tol and e["rot_deg"] <= a.rot_tol
+                                                           and e["lying"] == e["lying_gt"]))
+                e["score"] = raw[m[g]].get("score")
+                per[g] = e
+            cls = est.key_class(g, specs) + ("_lying" if per[g].get("lying_gt") else "")
+            w = worst.setdefault(cls, dict(t_mm=0.0, rot_deg=0.0, n=0, fail=0))
+            w["n"] += 1
+            w["fail"] += int(not per[g]["pass_"])
+            if per[g]["found"]:
+                w["t_mm"], w["rot_deg"] = max(w["t_mm"], per[g]["t_mm"]), max(w["rot_deg"], per[g]["rot_deg"])
+            else:
+                w["missing"] = w.get("missing", 0) + 1
+        ok_all &= all(p["pass_"] for p in per.values())
+        results[name] = dict(objects=per, runtime_s=round(dt, 2), meta=raw.get("_meta"))
+        for g, p in per.items():
+            lines.append(f"{name} {g:8s} " + ("MISSING" if not p["found"] else
+                         f"{'PASS' if p['pass_'] else 'FAIL'} t {p['t_mm']:6.2f} mm (xy {p['xy_mm']:5.2f} z {p['z_mm']:+6.2f}) "
+                         f"rot {p['rot_deg']:6.2f} deg tilt {p['tilt_deg']:5.1f} (gt {p['tilt_gt_deg']:5.1f})"
+                         + (f" score {p['score']:.3f}" if p.get("score") is not None else "")))
+        lines.append(f"{name}: {dt:.1f} s")
+        print("\n".join(lines[-len(per) - 1:]), flush=True)
+    table = ["", "worst per object (t mm / rot deg mod symmetry; fails/n)"]
+    for cls, w in sorted(worst.items()):
+        table.append(f"  {cls:12s} {w['t_mm']:6.2f} / {w['rot_deg']:6.2f} ({w['fail']}/{w['n']}"
+                     + (f", {w['missing']} missing" if w.get("missing") else "") + ")")
+    head = (f"POSE_GT {'PASS' if ok_all else 'FAIL'} ({len(results)} captures within "
             f"{a.trans_tol} mm / {a.rot_tol} deg mod symmetry, lying correct)")
     summary = [head] + lines + table
     open(os.path.join(a.out, "summary.txt"), "w").write("\n".join(summary) + "\n")

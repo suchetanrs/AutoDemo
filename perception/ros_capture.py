@@ -26,7 +26,6 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CFG = os.path.join(ROOT, "perception", "cameras.yaml")
 RIG_CAMS = os.path.join(ROOT, "planning", "robot_description", "cameras.yaml")
-CAM_KEYS = ("rgb", "depth", "Kc", "Kd", "color_hw", "T_world_color", "T_color_depth", "stamp")
 
 
 class Frames:

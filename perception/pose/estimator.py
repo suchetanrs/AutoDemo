@@ -1,11 +1,11 @@
-"""Generic 6D pose of any known mesh (batch GP, SCOPING_POSE.md C2): (rgb, depth, K, mask, mesh) -> pose of the mesh frame.
+"""Generic 6D pose of any known mesh: (rgb, depth, K, mask, mesh) -> pose of the mesh frame.
 
 No object names and no per-object branches in this file: everything object-specific comes from
 assets/objects.yaml (mesh dir, prompt, instances, symmetry, up_axis) and the model dir's model.json
 (colours for render-and-compare). A new asset = a model dir + one objects.yaml entry.
 
 Pipeline (estimate_capture, one capture = several calibrated RGB-D cameras + instance masks <cam>/<key>[_i]_mask.png):
-  1. per (camera, instance mask): a learned model-based registration (backend "foundationpose": NVlabs FoundationPose,
+  1. per (camera, instance mask): a learned model-based registration (NVlabs FoundationPose,
      252 render-and-compare hypotheses, refined and scored; GPU image autodemo-perception-pose) on the colour image, the
      depth registered into it and the mask -> the best few hypotheses in the camera frame -> world (camera pose);
   2. every hypothesis: short generic 6-DoF point-to-plane ICP of the mesh on the object's cloud fused over all cameras
@@ -15,15 +15,15 @@ Pipeline (estimate_capture, one capture = several calibrated RGB-D cameras + ins
      instance masks are not matched across cameras) and the best of each cluster is kept (up to `instances`);
   4. symmetry canonicalisation from the metadata (canonicalize): z_continuous -> mesh x closest to world x;
      z_discrete N -> yaw folded into (-180/N, 180/N]; none -> unchanged.
-Backend "cpu" (no GPU, no learned part): hypotheses = mesh up-axis to world z (and lying on 4 sides) x 12 yaws at the
-cloud centre, then the same ICP + scoring. Never reads <capture>/gt/ or any sim object pose.
+Never reads <capture>/gt/ or any sim object pose.
 
-  from perception.pose.estimator import estimate_pose, estimate_capture
-  r = estimate_pose(rgb, depth, K, mask, "assets/<model>", T_world_cam=T)   # one view
-  res = estimate_capture(frames, masks_dir, scenes["<scene>"])          # frames: perception/ros_capture.Frames     # {instance key: result} (load_specs)
+  from perception.pose.estimator import estimate_capture, load_specs
+  specs, scenes = load_specs()
+  res = estimate_capture(frames, masks_dir, scenes["<scene>"])    # frames: perception/ros_capture.Frames -> {instance key: result}
 """
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -45,9 +45,6 @@ MIN_MASK_PX = 150           # instance masks with fewer pixels (colour image) ar
 MIN_DEPTH_PX = 50           # ... or with fewer valid depth pixels inside
 TOP_K = 3                   # hypotheses per registration that get the ICP polish + scoring
 MIN_SCORE = float(os.environ.get("POSE_MIN_SCORE", "0.6"))   # depth consistency below this = not that object
-# cameras used (default: all in the capture). Real rig until the wrist cameras are calibrated (5-6 cm off FK): the scene
-# camera only, else the multi-view consistency rejects correct poses (POSE_CAMS=cam_335lg)
-POSE_CAMS = [c for c in os.environ.get("POSE_CAMS", "").split(",") if c]
 MASK_DEPTH_DILATE = int(os.environ.get("POSE_MASK_DEPTH_DILATE", "8"))   # px; -1 = full depth to the registration
 ICP_DISTS = (0.010, 0.006, 0.004, 0.003, 0.002)
 
@@ -190,7 +187,7 @@ class View:
 
     def __init__(self, frames, cam):
         self.name = cam
-        c = rgbd.load_cam(frames, cam)
+        c = frames[cam]
         self.T_world_cam = c["T_world_color"]
         h, w = c["color_hw"]
         self.s = s = min(1.0, c["depth"].shape[1] / w)
@@ -333,7 +330,7 @@ def depth_consistency(T, mdl, views, stride=2):
     return (agree / max(agree + viol, 1)), agree
 
 
-# ---------------------------------------------------------------- backends
+# ---------------------------------------------------------------- learned registration
 class FoundationPoseBackend:
     """NVlabs FoundationPose (model-based registration), loaded once; one estimator per mesh (cached)."""
 
@@ -361,13 +358,10 @@ class FoundationPoseBackend:
         """-> [(T_cam_obj 4x4, score)] best first (distinct hypotheses only)."""
         import torch
         est = self._est(mdl)
-        T0 = est.register(K=K, rgb=rgb, depth=depth.astype(np.float32), ob_mask=mask.astype(bool), iteration=self.iteration)
-        poses, scores = getattr(est, "poses", None), getattr(est, "scores", None)
-        if poses is None:
-            return [(np.asarray(T0, float), 1.0)]
-        tf = est.get_tf_to_centered_mesh()
-        Ts = (torch.as_tensor(poses) @ tf).detach().cpu().numpy()
-        sc = torch.as_tensor(scores).detach().cpu().numpy()
+        est.register(K=K, rgb=rgb, depth=depth.astype(np.float32), ob_mask=mask.astype(bool), iteration=self.iteration)
+        tf = est.get_tf_to_centered_mesh()        # register() keeps every hypothesis, best first, in est.poses / est.scores
+        Ts = (torch.as_tensor(est.poses) @ tf).detach().cpu().numpy()
+        sc = torch.as_tensor(est.scores).detach().cpu().numpy()
         out = []
         for T, s in zip(Ts, sc):
             if all(np.linalg.norm(T[:3, 3] - T2[:3, 3]) > 0.005 or rot_angle_deg(T[:3, :3].T @ T2[:3, :3]) > 10
@@ -378,83 +372,9 @@ class FoundationPoseBackend:
         return out
 
 
-class CPUBackend:
-    """No learned part: hypotheses at the masked cloud's centroid, mesh up axis to world z (+ lying on 4 sides) x 12
-    yaws, in the world frame (needs T_world_cam). ICP + scoring are done by the caller."""
-
-    def register(self, mdl, rgb, depth, K, mask, top_k=TOP_K, T_world_cam=None):
-        v, u = np.nonzero(mask & (depth > 0))
-        if len(v) < MIN_DEPTH_PX:
-            return []
-        z = depth[v, u]
-        P = np.column_stack([(u - K[0, 2]) / K[0, 0] * z, (v - K[1, 2]) / K[1, 1] * z, z])
-        Tw = np.eye(4) if T_world_cam is None else T_world_cam
-        Pw = P @ Tw[:3, :3].T + Tw[:3, 3]
-        c = np.median(Pw, 0)
-        ups = [np.eye(3)] + [_rodrigues(np.array([math.cos(a), math.sin(a), 0.0]), math.pi / 2) for a in
-                             np.radians([0, 90, 180, 270])]
-        out = []
-        for Ru in ups:
-            for yaw in np.radians(np.arange(0, 360, 30)):
-                T = np.eye(4)
-                T[:3, :3] = _Rz(yaw) @ Ru
-                T[:3, 3] = c - T[:3, :3] @ mdl.centre
-                out.append((np.linalg.inv(Tw) @ T, 0.0))
-        return out
-
-
-_BACKENDS = {}
-
-
-def backend(name):
-    if name not in _BACKENDS:
-        _BACKENDS[name] = {"foundationpose": FoundationPoseBackend, "cpu": CPUBackend}[name]()
-    return _BACKENDS[name]
-
-
-# ---------------------------------------------------------------- public API
-def estimate_pose(rgb, depth, K, mask, mesh_path, *, T_world_cam=None, sym=None, prior=None, backend_name="foundationpose",
-                  cloud=None, views=None):
-    """One view: rgb HxWx3 uint8, depth HxW metres (registered to rgb, 0 = invalid), K 3x3, mask HxW bool, mesh_path =
-    model dir. T_world_cam: camera pose -> T_obj in the world (else camera frame). cloud: optional (P, C) world points +
-    camera centres for the ICP polish (default: this view's masked depth). prior: optional 4x4 (world) used as one more
-    hypothesis. -> {"T_obj", "score", "hypotheses", "backend", "runtime_s", ...} (see estimate_capture)."""
-    t0 = time.time()
-    mdl = mesh(mesh_path)
-    Tw = np.eye(4) if T_world_cam is None else np.asarray(T_world_cam, float)
-    be = backend(backend_name)
-    kw = dict(T_world_cam=Tw) if backend_name == "cpu" else {}
-    hyps = [(Tw @ T, s) for T, s in be.register(mdl, rgb, depth, K, mask, **kw)]
-    if prior is not None:
-        hyps.append((np.asarray(prior, float), 0.0))
-    if cloud is None:
-        v, u = np.nonzero(ndimage.binary_erosion(mask, iterations=2) & (depth > 0))
-        z = depth[v, u]
-        P = np.column_stack([(u - K[0, 2]) / K[0, 0] * z, (v - K[1, 2]) / K[1, 1] * z, z]) @ Tw[:3, :3].T + Tw[:3, 3]
-        cloud = (P, np.tile(Tw[:3, 3], (len(P), 1)))
-    if views is None:
-        views = [_SingleView(rgb, depth, K, Tw)]
-    best = None
-    scored = []
-    for T, s in hyps:
-        Tp, st = icp_polish(T, mdl, *crop_cloud(cloud, T, mdl))
-        q, n_agree = depth_consistency(Tp, mdl, views)
-        scored.append(dict(T=Tp, backend_score=s, consistency=round(q, 4), n_agree=n_agree, icp=st))
-        if best is None or (q, n_agree) > (best["consistency"], best["n_agree"]):
-            best = scored[-1]
-    if best is None:
-        return dict(ok=False, error="no hypothesis", backend=backend_name, runtime_s=round(time.time() - t0, 3))
-    T = canonicalize(best["T"], sym)
-    return dict(ok=True, T_obj=T, score=best["consistency"], backend=backend_name, icp=best["icp"],
-                hypotheses=[dict(T=h["T"].round(6).tolist(), backend_score=round(h["backend_score"], 4),
-                                 consistency=h["consistency"]) for h in scored], runtime_s=round(time.time() - t0, 3))
-
-
-class _SingleView:
-    def __init__(self, rgb, depth, K, T_world_cam):
-        self.depth, self.K, self.T_world_cam, self.hw = depth, K, T_world_cam, depth.shape
-
-    project = View.project
+@functools.lru_cache(maxsize=1)
+def foundationpose():
+    return FoundationPoseBackend()
 
 
 def crop_cloud(cloud, T, mdl, margin=0.02):
@@ -552,20 +472,21 @@ def hyp_list(cands, n=12):
                  cloud=h["used"], own=h.get("own")) for h in cands[:n]]
 
 
-def estimate_capture(frames, masks, objects, specs=None, backend_name="foundationpose", cams=None, good=0.8):
-    """All instances of `objects` (objects.yaml keys) in one synchronized camera set (perception/ros_capture.Frames). masks: dir <masks>/<cam>/<key>[_i]_mask.png.
+def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
+    """All instances of `objects` (objects.yaml keys) in one synchronized camera set (perception/ros_capture.Frames).
+    masks: dir <masks>/<cam>/<key>[_i]_mask.png; cams: cameras used (default every camera with depth).
     Instance masks are visited largest first; a mask that an accepted instance already explains (>= half of it) is not
     registered again; the search for a single-instance object stops at the first pose with consistency >= good.
     -> {instance key (key, or key_1.. when instances > 1): {ok, T_obj (4x4 list, world, canonical), pose{x,y,z,yaw_deg},
-        tilt_deg, score, n_points, views, size, hypotheses, runtime_s, backend, object, model}}
-       + "_meta" {views, views_s, per_object_s, total_s, backend}."""
+        tilt_deg, score, n_points, views, size, hypotheses, runtime_s, object, model}}
+       + "_meta" {views, views_s, per_object, floor, total_s}."""
     t0 = time.time()
     specs = specs or load_specs()[0]
-    views = [View(frames, c) for c in (cams or [c for c in rgbd.capture_cams(frames) if not POSE_CAMS or c in POSE_CAMS])]
+    views = [View(frames, c) for c in (cams or rgbd.capture_cams(frames))]
     vmap = {v.name: v for v in views}
     t_views = time.time() - t0
     vm = {v.name: exclusive({k: v.mask(m) for k, m in load_masks(masks, v.name).items()}) for v in views}
-    be = backend(backend_name)
+    be = foundationpose()
     out, per_obj = {}, {}
     for obj in objects:
         t1 = time.time()
@@ -584,12 +505,11 @@ def estimate_capture(frames, masks, objects, specs=None, backend_name="foundatio
             v = vmap[cam]
             if any((m & visible_agree(k["T"], mdl, v)).sum() >= 0.5 * npx for k in kept):
                 continue                               # already explained by an accepted instance
-            kw = dict(T_world_cam=v.T_world_cam) if backend_name == "cpu" else {}
             t2 = time.time()
             # depth outside the (dilated) mask is zeroed for the registration: a neighbouring copy of the same object
             # inside the refiner's crop (copies side by side) otherwise attracts it; the polish uses the full cloud
             dm = v.depth * ndimage.binary_dilation(m, iterations=MASK_DEPTH_DILATE) if MASK_DEPTH_DILATE >= 0 else v.depth
-            hy = be.register(mdl, v.rgb, dm, v.K, m, **kw)
+            hy = be.register(mdl, v.rgb, dm, v.K, m)
             t_reg = time.time() - t2
             mine = []
             for T, s in hy:
@@ -637,9 +557,9 @@ def estimate_capture(frames, masks, objects, specs=None, backend_name="foundatio
                                        yaw_deg=round(math.degrees(math.atan2(T[1, 0], T[0, 0])), 2)),
                              tilt_deg=round(tilt_deg(T, sp["up_axis"]), 2), score=c["consistency"], icp=c["icp"],
                              n_points=c["icp"]["n"], views=c["used"], sources=c["members"],
-                             size=[round(float(x), 4) for x in mdl.size], backend=backend_name, hypotheses=hyp_list(cands))
+                             size=[round(float(x), 4) for x in mdl.size], hypotheses=hyp_list(cands))
         if not kept and n_inst == 1:
-            out[obj] = dict(ok=False, object=obj, model=sp["model"], views=[], n_points=0, backend=backend_name,
+            out[obj] = dict(ok=False, object=obj, model=sp["model"], views=[], n_points=0,
                             hypotheses=hyp_list(cands),
                             error=f"no {obj} pose ({len(cands)} hypotheses, best consistency "
                                   f"{cands[0]['consistency'] if cands else None})")
@@ -648,5 +568,5 @@ def estimate_capture(frames, masks, objects, specs=None, backend_name="foundatio
             if name in out:
                 out[name]["runtime_s"] = per_obj[obj]["s"]
     out["_meta"] = dict(views=[v.name for v in views], views_s=round(t_views, 3), per_object=per_obj, floor=floor_plane(views, vm),
-                        total_s=round(time.time() - t0, 3), backend=backend_name)
+                        total_s=round(time.time() - t0, 3))
     return out

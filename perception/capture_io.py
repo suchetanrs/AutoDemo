@@ -19,14 +19,6 @@ def colour(obj):
     return PALETTE[zlib.crc32(k.encode()) % len(PALETTE)]
 
 
-def load_rgb(frames, cam):
-    return frames[cam]["rgb"]
-
-
-def capture_cams(frames):
-    return frames.names()
-
-
 def overlay(rgb, dets, title=""):
     img = Image.fromarray(rgb).convert("RGBA")
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -90,8 +82,8 @@ def segment_capture(seg, frames, out_dir, prompts, cams=None, instances=None, zo
     """Segment every camera of `frames`; writes <out>/<cam>/{<obj>_mask.png,detections.json,overlay.png}.
     instances: {obj: max_n} -> masks <obj>_1.. (Segmenter.segment)."""
     res = {}
-    for cam in cams or capture_cams(frames):
-        rgb = load_rgb(frames, cam)
+    for cam in cams or frames.names():
+        rgb = frames[cam]["rgb"]
         dets = seg.segment(rgb, prompts, instances) if instances else seg.segment(rgb, prompts)
         for obj, around, kw in zoom:          # [(object, around, zoom_instances kwargs)]: keep the zoom if it finds more
             z = zoom_instances(seg, rgb, dets, around, {obj: prompts[obj]}, {obj: instances[obj]}, **kw)

@@ -1,4 +1,4 @@
-# THE perception image: the task 5/6 perception stack (segmenter + Open3D) + FoundationPose (NVlabs, model-based registration)
+# THE perception image: the segmenter (Grounding DINO + SAM 2.1 + SigLIP) + Open3D + FoundationPose (NVlabs, model-based registration)
 # + ROS 2 Jazzy (rclpy, sensor_msgs, rmw_cyclonedds_cpp): perception reads the rig's camera topics itself
 # (perception/ros_capture.py). Ubuntu 24.04, Python 3.12 (venv /opt/venv over the system Python, so rclpy imports), CUDA 12.8,
 # for sm_89 (tokyo04 L4, rig RTX 6000 Ada) and sm_86. NOT built for the laptop (Blackwell sm_120 unsupported upstream).

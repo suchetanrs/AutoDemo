@@ -1,6 +1,6 @@
 """Task 5 scorer: segment fixtures and compare the masks with the sim segmentation camera.
 
-  python -m tools.tests.seg_test --captures DIR [DIR ...] --out OUT [--models m1,m2,...]
+  python -m tools.tests.seg_test --captures DIR [DIR ...] --out OUT
 
 Each fixture is played on the rig's camera topics (system_tests/fixture_pub.py, DIR/raw/) and grabbed by perception over
 ROS 2 (tools/tests/ros_harness.py -> perception/ros_capture.py, colour only); the segmenter sees only those frames.
@@ -10,12 +10,9 @@ The scorer reads DIR/gt/<cam>_labels.png
   partial  (0 < GT pixels < min-px, or cut by the image border with < --edge-min-px) -> reported only
            (sliver at the image edge / occluded)
   absent   (0 GT pixels)            -> a detection here is a false positive    (FAIL)
-The first model is the one under test (exit code); the others are only benchmarked.
-Writes OUT/<model>/<run>/<cam>/{masks, detections.json, overlay.png, scored.png}, OUT/results.json,
-OUT/summary.txt.
+Writes OUT/<run>/<cam>/{masks, detections.json, overlay.png, scored.png}, OUT/results.json, OUT/summary.txt.
 """
 import argparse
-import gc
 import json
 import os
 import subprocess
@@ -26,7 +23,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from perception.capture_io import capture_cams, load_rgb, overlay, save_result
+from perception.capture_io import overlay, save_result
 from perception.pose.estimator import load_specs
 from perception.segmentation.segmenter import make_segmenter
 
@@ -64,7 +61,6 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--captures", nargs="+", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--models", default="gdino-base+sam2.1-large+siglip")
     ap.add_argument("--scene", default="table", help="objects.yaml scene whose prompts / descriptions are used")
     ap.add_argument("--prompts", default="", help="JSON {obj: [phrases]} (default: objects.yaml prompts of --scene)")
     ap.add_argument("--iou", type=float, default=0.7)
@@ -78,57 +74,40 @@ def main():
     prompts = json.loads(a.prompts) if a.prompts else {o: list(specs[o]["prompt"]) for o in scenes[a.scene]}
     a.descriptions = {o: specs[o]["description"] for o in prompts if specs.get(o, {}).get("description")}
     os.makedirs(a.out, exist_ok=True)
-    results = {"prompts": prompts, "iou_threshold": a.iou, "min_px": a.min_px, "edge_min_px": a.edge_min_px,
-               "models": {}}
+    results = {"prompts": prompts, "iou_threshold": a.iou, "min_px": a.min_px, "edge_min_px": a.edge_min_px}
     lines = []
-    for mi, model in enumerate(a.models.split(",")):
-        try:
-            evaluate(a, mi, model, prompts, results, lines)
-        except torch.OutOfMemoryError as e:   # a benchmark model that does not fit must not hide the result
-            if mi == 0:
-                raise
-            results["models"][model] = {"error": f"CUDA OOM: {e}"[:300], "pass": False}
-            lines.append(f"== {model}  (benchmark): ERROR CUDA out of memory on this GPU")
-            print(lines[-1], flush=True)
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+    evaluate(a, prompts, results, lines)
     with open(os.path.join(a.out, "results.json"), "w") as fh:
         json.dump(results, fh, indent=1)
     with open(os.path.join(a.out, "summary.txt"), "w") as fh:
         fh.write("\n".join(lines) + "\n")
-    first = results["models"][a.models.split(",")[0]]
-    return 0 if first["pass"] else 1
+    return 0 if results["pass"] else 1
 
 
-def evaluate(a, mi, model, prompts, results, lines):
-    gc.collect()
+def evaluate(a, prompts, results, lines):
     if torch.cuda.is_available():
-        torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
     t0 = time.time()
-    seg = make_segmenter(model)
-    if getattr(seg, "descriptions", None) is not None:
-        seg.descriptions = dict(a.descriptions)       # SigLIP texts from objects.yaml
+    seg = make_segmenter()
+    seg.descriptions = dict(a.descriptions)       # SigLIP texts from objects.yaml
     load_s = time.time() - t0
-    if not hasattr(a, "frames"):            # one ROS grab per fixture, shared by every model
-        from tools.tests.ros_harness import harness
-        a.frames = {}
-        for cap in a.captures:
-            with harness().play(cap):
-                a.frames[cap] = harness().grab(depth=False)
-    first = load_rgb(a.frames[a.captures[0]], capture_cams(a.frames[a.captures[0]])[0])
-    seg.segment(first, prompts)                                   # warm-up (cudnn autotune, lazy init)
+    from tools.tests.ros_harness import harness
+    frames = {}
+    for cap in a.captures:                        # one ROS grab per fixture
+        with harness().play(cap):
+            frames[cap] = harness().grab(depth=False)
+    first = frames[a.captures[0]]
+    seg.segment(first[first.names()[0]]["rgb"], prompts)                                   # warm-up (cudnn autotune, lazy init)
     rows, lat, checks = [], [], []
     for cap in a.captures:
         run = os.path.basename(os.path.normpath(cap))
-        for cam in capture_cams(a.frames[cap]):
-            rgb = load_rgb(a.frames[cap], cam)
+        for cam in frames[cap].names():
+            rgb = frames[cap][cam]["rgb"]
             for _ in range(a.repeat):
                 dets = seg.segment(rgb, prompts)
                 lat.append(dict(seg.timings))
-            out_dir = os.path.join(a.out, model, run)
-            save_result(out_dir, cam, rgb, dets, dict(seg.timings), model)
+            out_dir = os.path.join(a.out, run)
+            save_result(out_dir, cam, rgb, dets, dict(seg.timings), seg.name)
             with open(os.path.join(out_dir, cam, "candidates.json"), "w") as fh:
                 json.dump(getattr(seg, "candidates", []), fh, indent=1)
             gt_path = os.path.join(cap, "gt", f"{cam}_labels.png")
@@ -137,7 +116,7 @@ def evaluate(a, mi, model, prompts, results, lines):
             gt = np.array(Image.open(gt_path))
             if gt.ndim == 3:
                 gt = gt[..., 0]
-            scored_image(rgb, dets, gt, f"{run} {cam} {model}").save(os.path.join(out_dir, cam, "scored.png"))
+            scored_image(rgb, dets, gt, f"{run} {cam} {seg.name}").save(os.path.join(out_dir, cam, "scored.png"))
             for obj in prompts:
                 g = gt == LABELS[obj]
                 npx = int(g.sum())
@@ -174,8 +153,8 @@ def evaluate(a, mi, model, prompts, results, lines):
            "memory": mem, "rows": rows, "pass": bool(checks) and all(checks),
            "min_visible_iou": min((i if i is not None else 0.0) for i in ious) if ious else None,
            "mean_visible_iou": float(np.mean([i or 0.0 for i in ious])) if ious else None}
-    results["models"][model] = res
-    lines.append(f"== {model}{'  (under test)' if mi == 0 else '  (benchmark)'}: "
+    results.update(res, model=seg.name)
+    lines.append(f"== {seg.name}: "
                  f"{'PASS' if res['pass'] else 'FAIL'}  min IoU {res['min_visible_iou']}  "
                  f"latency mean {tot.mean() * 1000:.0f} ms (detect {res['latency_s']['detect_mean'] * 1000:.0f} + "
                  f"SAM {res['latency_s']['sam_mean'] * 1000:.0f} + verify {res['latency_s']['verify_mean'] * 1000:.0f}), peak torch alloc "

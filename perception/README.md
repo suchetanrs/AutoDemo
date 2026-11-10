@@ -10,7 +10,7 @@ up axis, zoom crops, task role, which objects a scene has) is in `assets/objects
 `assets/<model>/model.json`.
 
 ## Segmentation: Grounding DINO + SAM 2.1 + SigLIP
-Default segmenter `gdino-base+sam2.1-large+siglip`.
+The segmenter is `gdino-base+sam2.1-large+siglip` (the only one).
 How it works (`segmentation/segmenter.py`): Grounding DINO base gets all phrases in one text prompt
 (fp16, box/text threshold 0.25) -> up to 10 candidate boxes -> SAM 2.1 large masks every box (bf16) ->
 SigLIP so400m/14-384 classifies each masked crop (outside the mask white) over one description per object (objects.yaml
@@ -18,15 +18,8 @@ SigLIP so400m/14-384 classifies each masked crop (outside the mask white) over o
 scene negatives ("a beige floor", "a grey wall", "a black robot gripper", "a grey robot arm"). A candidate
 takes the object SigLIP prefers (dropped if a negative wins); score = det x p_verifier; best candidate per object.
 
-Why this combination (dev frames, logs/t5_dev_*.log in the session folder; benchmark in metrics/t5/run1):
-- Grounding DINO base/tiny + SAM 2.1 already give IoU 0.98-0.99 on the scene camera. In the wrist views
-  (close-ups at home pose) GDINO alone hallucinates: the floor as "beige plate", the gripper fingers as
-  "tub", the close-up bin as "pink bowl". The zero-shot check removes these. CLIP ViT-L/14 as the checker
-  made 3-5/45 mistakes on the dev candidates (the close-up bin in the right wrist view became "a grey robot
-  arm": one official FAIL, logs/t5_run2_clip_fail.log); SigLIP so400m made 1/45 (a 1160 px plate sliver).
-- OWLv2 (base/large) missed the plate and swapped labels on these renders; MM-Grounding-DINO large ran out
-  of memory on the 8 GB GPU at its default 800x1333 input.
-- The bin phrase "dark blue plastic tub" scored highest of navy bin / blue tub / storage bin / black tub.
+Why: chosen over OWLv2, MM-Grounding-DINO and a CLIP verifier on the task-5 benchmark (GDINO alone hallucinates in the
+wrist close-ups; SigLIP removes those false positives; CLIP ViT-L/14 made 3-5/45 verifier mistakes, SigLIP 1/45).
 
 ## Pipeline input: the rig's camera topics (ros_capture.py); test fixtures
 Perception reads the rig's ROS 2 topics itself (below). Test fixtures are those topics frozen:
@@ -44,14 +37,13 @@ object poses. The capture world adds scorer-only segmentation cameras to the wri
 from perception.segmentation.segmenter import make_segmenter
 from perception.capture_io import segment_objects
 from perception.pose.estimator import load_specs
-seg = make_segmenter("gdino-base+sam2.1-large+siglip")
+seg = make_segmenter()
 dets = seg.segment(rgb, {"<key>": ["<phrase>", ...]}, instances={"<key>": 3})   # {key or key_i: Detection}
 dets[k].mask, .box, .score, .mask_score, .phrase                                # mask HxW bool in the colour image
 specs, scenes = load_specs()
 segment_objects(seg, frames, out_dir, scenes["vials"], specs)                   # frames = ros_capture.RosCamera(node).grab()
 ```
-`Segmenter.segment(rgb, prompts, instances)` is the swap point: a SAM 3.x back-end only implements that method and
-registers a name in `make_segmenter`. Masks are written as `<out>/<cam>/<key>[_i]_mask.png` (+ detections.json,
+Masks are written as `<out>/<cam>/<key>[_i]_mask.png` (+ detections.json,
 overlay.png). For the scene camera the depth image has other intrinsics (848x480 vs 1280x720, same optical frame):
 `pose/rgbd.depth_points` reprojects with both K's.
 
@@ -71,7 +63,7 @@ prompt, instances, symmetry, up_axis, optional zoom / role); `estimator.py` hold
   masks the pose explains) -> depth-consistency score (posed mesh rendered into every camera vs observed depth) ->
   one physical instance per position cluster; masks already explained are skipped, a merged mask is re-registered on its
   unexplained rest -> symmetry canonicalisation (`canonicalize`: z_continuous -> mesh x toward world x, z_discrete N ->
-  yaw in (-180/N, 180/N]). Backend `cpu` = same pipeline with geometric hypotheses (no GPU; slow, ~10 s/object).
+  yaw in (-180/N, 180/N]).
 - RGB-D geometry: `pose/rgbd.py` (depth -> colour pixel -> world points, RANSAC table plane). Overlays of the posed meshes: `pose/overlay.py` (`<out>/overlay_<cam>.png`); 3D view: `pose/rerun_view.py`
   (`<out>/perceive.rrd`, rerun-sdk 0.24.1: open with the same viewer version).
 - Relations (`pose/relations.py`, posed meshes + model.json only; objects.yaml `role` picks the adapter's job): in_bin
@@ -82,7 +74,7 @@ prompt, instances, symmetry, up_axis, optional zoom / role); `estimator.py` hold
   comms): services `/perception/perceive/<scene>` (std_srvs/Trigger, one per objects.yaml scene) = grab the frames
   (`ros_capture.py`) -> segment -> `estimate_capture` -> relations adapter; publishes `/perception/detections`
   (vision_msgs/Detection3DArray, frame world: id = instance key, class_id, score, mesh-frame pose) and `/perception/scene`
-  (std_msgs/String JSON: results, relations, 2D detections, meta), both transient-local. Parameters: out_dir, backend,
+  (std_msgs/String JSON: results, relations, 2D detections, meta), both transient-local. Parameters: out_dir,
   zoom, cams, pose_cams, render, rerun, dump_frames. Files in out_dir: masks, `perception.json`, overlays, `perceive.rrd`.
   Client: `python -m perception.node call <scene> [--out-dir D] [--param k=v]` (or `perception.node.Client`).
 - Input (`ros_capture.py`, config `cameras.yaml`): per camera `/cam_hal/<cam>/color/compressed` (JPEG),

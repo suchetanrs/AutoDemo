@@ -11,13 +11,13 @@ ROS 2 only: no other comms. Standard interfaces (no custom package):
             /perception/scene              std_msgs/msg/String, JSON {scene, stamp, results, relations, detections (2D, per
                                            camera), meta}: the relations adapters' scene facts (perception/pose/relations.py)
             both RELIABLE + TRANSIENT_LOCAL depth 1 (a late subscriber gets the last result)
-  parameters out_dir (output/perception/<scene>; files only: masks, overlays, perception.json, perceive.rrd), backend
-            ($AUTODEMO_POSE_BACKEND or foundationpose; cpu = no-GPU fallback), zoom (objects.yaml zoom crops, real scene
-            cam), cams (comma list of cameras to grab; default perception/cameras.yaml), pose_cams (comma list; default
-            $POSE_CAMS / all), render, rerun ($AUTODEMO_RERUN, default true),
+  parameters out_dir (output/perception/<scene>; files only: masks, overlays, perception.json, perceive.rrd), zoom
+            (objects.yaml zoom crops, real scene cam), cams (comma list of cameras to grab; default perception/cameras.yaml),
+            pose_cams (comma list of cameras the pose uses; default $POSE_CAMS / every camera with depth; real rig until
+            the wrist cameras are calibrated: cam_335lg), render, rerun ($AUTODEMO_RERUN, default true),
             dump_frames (out_dir/frames.npz for perception/pose/rerun_view.py)
 
-  python -m perception.node [--model gdino-base+sam2.1-large+siglip]        # the node
+  python -m perception.node                                                 # the node
   python -m perception.node call SCENE [--out-dir D] [--param k=v ...]      # client: set parameters, call, print
   python -m perception.node wait [--timeout S]                              # exit 0 once the services are up
 """
@@ -30,8 +30,6 @@ import time
 
 import numpy as np
 
-MODEL = "gdino-base+sam2.1-large+siglip"
-BACKEND = os.environ.get("AUTODEMO_POSE_BACKEND") or "foundationpose"   # foundationpose | cpu
 RERUN = os.environ.get("AUTODEMO_RERUN", "1") == "1"
 
 
@@ -39,7 +37,7 @@ def dets_of(seg):
     return {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()} for cam, r in seg.items()}
 
 
-def perceive(seg, frames, scene, out, backend=BACKEND, zoom=False, render=True, rerun=RERUN, pose_cams=None):
+def perceive(seg, frames, scene, out, zoom=False, render=True, rerun=RERUN, pose_cams=None):
     """segment (objects.yaml) -> estimate_capture -> relations adapter; files into `out`. -> perception.json dict."""
     from perception.capture_io import segment_objects
     from perception.pose import estimator, relations
@@ -50,7 +48,7 @@ def perceive(seg, frames, scene, out, backend=BACKEND, zoom=False, render=True, 
     masks = os.path.join(out, "masks")
     sg = segment_objects(seg, frames, masks, objs, specs, zoom=zoom)
     t1 = time.time()
-    est = estimator.estimate_capture(frames, masks, objs, specs, backend_name=backend, cams=pose_cams or None)
+    est = estimator.estimate_capture(frames, masks, objs, specs, cams=pose_cams or None)
     fl = est["_meta"].get("floor")
     if scene == "vials":
         res, rel = relations.vials_results(est, specs, objs, fl), None
@@ -66,12 +64,12 @@ def perceive(seg, frames, scene, out, backend=BACKEND, zoom=False, render=True, 
         try:
             from perception.pose import rerun_view
             rrd = rerun_view.write(frames, est, os.path.join(out, "perceive.rrd"), masks=masks, specs=specs,
-                                   title=f"perceive {scene} ({backend})")
+                                   title=f"perceive {scene}")
         except Exception as e:  # noqa: BLE001
             rrd = f"not written: {type(e).__name__}: {e}"
             print(f"[perception] rerun: {rrd}", flush=True)
     js = dict(scene=scene, stamp=frames.meta.get("stamp"), frames=frames.meta, results=res, detections=dets_of(sg),
-              model=seg.name, backend=backend, estimate=est,
+              model=seg.name, estimate=est,
               timings=dict(grab_s=frames.meta.get("wait_s"), segment_s=round(t1 - t0, 3), estimate_s=round(t2 - t1, 3),
                            render_s=round(t3 - t2, 3), rerun_s=round(time.time() - t3, 3),
                            per_object=est["_meta"]["per_object"]))
@@ -85,31 +83,13 @@ def perceive(seg, frames, scene, out, backend=BACKEND, zoom=False, render=True, 
     return js
 
 
-def quat_xyzw(R):
-    w = np.sqrt(max(0.0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2
-    x = np.copysign(np.sqrt(max(0.0, 1 + R[0, 0] - R[1, 1] - R[2, 2])) / 2, R[2, 1] - R[1, 2])
-    y = np.copysign(np.sqrt(max(0.0, 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2, R[0, 2] - R[2, 0])
-    z = np.copysign(np.sqrt(max(0.0, 1 - R[0, 0] - R[1, 1] + R[2, 2])) / 2, R[1, 0] - R[0, 1])
-    q = np.array([x, y, z, w])
-    return q / np.linalg.norm(q)
-
-
 def pose_msg(T):
     from geometry_msgs.msg import Pose
+    from scipy.spatial.transform import Rotation
     p = Pose()
     p.position.x, p.position.y, p.position.z = (float(v) for v in T[:3, 3])
-    p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w = (float(v) for v in quat_xyzw(T[:3, :3]))
+    p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w = (float(v) for v in Rotation.from_matrix(T[:3, :3]).as_quat())
     return p
-
-
-def T_of_pose(p):
-    x, y, z, w = p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w
-    T = np.eye(4)
-    T[:3, :3] = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                 [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                 [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
-    T[:3, 3] = p.position.x, p.position.y, p.position.z
-    return T
 
 
 def detections_msg(est, stamp, specs):
@@ -143,7 +123,7 @@ def latched_qos():
     return QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
-def make_node(seg=None, model=MODEL):
+def make_node(seg=None):
     """The perception node (rclpy must be initialised). seg: an already loaded segmenter (tests share one)."""
     from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
     from rclpy.node import Node
@@ -158,11 +138,11 @@ def make_node(seg=None, model=MODEL):
             super().__init__("perception")
             if seg is None:
                 from perception.segmentation.segmenter import make_segmenter
-                self.seg = make_segmenter(model)
+                self.seg = make_segmenter()
             else:
                 self.seg = seg
             self.specs, self.scenes = estimator.load_specs()
-            for name, val in (("out_dir", ""), ("backend", BACKEND), ("zoom", False), ("pose_cams", os.environ.get("POSE_CAMS", "")),
+            for name, val in (("out_dir", ""), ("zoom", False), ("pose_cams", os.environ.get("POSE_CAMS", "")),
                               ("cams", ""), ("render", True), ("rerun", RERUN), ("dump_frames", False)):
                 self.declare_parameter(name, val)
             self.camera = RosCamera(self, callback_group=ReentrantCallbackGroup())
@@ -189,7 +169,7 @@ def make_node(seg=None, model=MODEL):
                         os.makedirs(out, exist_ok=True)
                         frames.save(os.path.join(out, "frames.npz"))
                     pc = [c for c in str(self.p("pose_cams")).split(",") if c]
-                    js = perceive(self.seg, frames, scene, out, backend=self.p("backend"), zoom=bool(self.p("zoom")),
+                    js = perceive(self.seg, frames, scene, out, zoom=bool(self.p("zoom")),
                                   render=bool(self.p("render")), rerun=bool(self.p("rerun")), pose_cams=pc)
                     stamp = float(frames.meta["stamp"])
                     self.pub_det.publish(detections_msg(js["estimate"], stamp, self.specs))
@@ -299,14 +279,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", nargs="?", default="run", choices=["run", "call", "wait"])
     ap.add_argument("scene", nargs="?", default="table")
-    ap.add_argument("--model", default=MODEL)
     ap.add_argument("--out-dir", default="")
     ap.add_argument("--param", action="append", default=[], help="k=v (true/false, ints, floats, strings)")
     ap.add_argument("--timeout", type=float, default=900)
     a, ros_args = ap.parse_known_args()
     rclpy.init(args=[sys.argv[0], *ros_args])
     if a.cmd == "run":
-        node = make_node(model=a.model)
+        node = make_node()
         from rclpy.executors import MultiThreadedExecutor
         ex = MultiThreadedExecutor(num_threads=8)
         ex.add_node(node)
