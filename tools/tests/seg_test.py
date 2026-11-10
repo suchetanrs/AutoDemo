@@ -25,7 +25,8 @@ import torch
 from PIL import Image
 
 from perception.capture_io import capture_cams, load_rgb, overlay, save_result
-from perception.segmentation.segmenter import DEFAULT_PROMPTS, make_segmenter
+from perception.pose.estimator import load_specs
+from perception.segmentation.segmenter import make_segmenter
 
 LABELS = {"plate": 30, "bowl": 40, "bin": 50, "cup": 60}
 
@@ -62,7 +63,8 @@ def main():
     ap.add_argument("--captures", nargs="+", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--models", default="gdino-base+sam2.1-large+siglip")
-    ap.add_argument("--prompts", default="", help="JSON {obj: [phrases]} (default: segmenter.DEFAULT_PROMPTS)")
+    ap.add_argument("--scene", default="table", help="objects.yaml scene whose prompts / descriptions are used")
+    ap.add_argument("--prompts", default="", help="JSON {obj: [phrases]} (default: objects.yaml prompts of --scene)")
     ap.add_argument("--iou", type=float, default=0.7)
     ap.add_argument("--min-px", type=int, default=1500)
     # since task M the left wrist at the measured start pose sees only a shaded plate corner cut by the image's
@@ -70,7 +72,9 @@ def main():
     ap.add_argument("--edge-min-px", type=int, default=12000)
     ap.add_argument("--repeat", type=int, default=3, help="timed repeats per image (latency)")
     a = ap.parse_args()
-    prompts = json.loads(a.prompts) if a.prompts else DEFAULT_PROMPTS
+    specs, scenes = load_specs()
+    prompts = json.loads(a.prompts) if a.prompts else {o: list(specs[o]["prompt"]) for o in scenes[a.scene]}
+    a.descriptions = {o: specs[o]["description"] for o in prompts if specs.get(o, {}).get("description")}
     os.makedirs(a.out, exist_ok=True)
     results = {"prompts": prompts, "iou_threshold": a.iou, "min_px": a.min_px, "edge_min_px": a.edge_min_px,
                "models": {}}
@@ -102,6 +106,8 @@ def evaluate(a, mi, model, prompts, results, lines):
         torch.cuda.reset_peak_memory_stats()
     t0 = time.time()
     seg = make_segmenter(model)
+    if getattr(seg, "descriptions", None) is not None:
+        seg.descriptions = dict(a.descriptions)       # SigLIP texts from objects.yaml
     load_s = time.time() - t0
     first = load_rgb(a.captures[0], capture_cams(a.captures[0])[0])
     seg.segment(first, prompts)                                   # warm-up (cudnn autotune, lazy init)

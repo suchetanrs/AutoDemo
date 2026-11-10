@@ -1,22 +1,25 @@
 """Capture-dir I/O shared by the CLI, the HTTP service and the test (see simulation/bridge/capture_frames.py).
 
 Only <capture>/<cam>/{color.png,depth.npy,camera_info.json} are read here; <capture>/gt/ is for the
-scorer (seg_test.py) and is never touched by the pipeline.
+scorer (tools/tests/seg_test.py, pose_gt_test.py) and is never touched by the pipeline.
 """
 from __future__ import annotations
 
 import json
 import os
+import zlib
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-COLOURS = {"plate": (255, 200, 0), "bowl": (0, 220, 255), "bin": (60, 255, 60), "cup": (255, 80, 255),
-           "cap": (255, 60, 60), "rack": (0, 160, 255), "dish": (60, 255, 60), "tray": (255, 255, 255)}
+PALETTE = [(255, 200, 0), (0, 220, 255), (60, 255, 60), (255, 80, 255), (255, 60, 60), (0, 160, 255), (255, 255, 255),
+           (255, 140, 0), (160, 100, 255), (0, 255, 180)]
 
 
 def colour(obj):
-    return COLOURS.get(obj, COLOURS.get(obj.rsplit("_", 1)[0], (255, 0, 255)))
+    """Overlay colour of a mask key (<class> or <class>_<i>): fixed per class name, no object list."""
+    k = obj.rsplit("_", 1)[0] if obj.rsplit("_", 1)[-1].isdigit() else obj
+    return PALETTE[zlib.crc32(k.encode()) % len(PALETTE)]
 
 
 def load_rgb(capture, cam):
@@ -65,9 +68,9 @@ def save_result(out_dir, cam, rgb, dets, timings, model):
 
 def zoom_instances(seg, rgb, dets, around, prompts, instances, pad=(0.5, 1.0, 0.5, 0.2), scale=4.0, max_frac=0.3):
     """Re-segment the objects of `prompts` in an upscaled crop around detection `around` (pad = margins left / top /
-    right / bottom in units of its box size) and return them as full-image detections. Real scene camera: the
-    vial caps are ~15 px wide and Grounding DINO finds 1 of 3 in the full image. Masks larger than max_frac of
-    `around`'s mask are dropped (the whole rack labelled "cap"). {} when `around` is missing."""
+    right / bottom in units of its box size) and return them as full-image detections (objects.yaml `zoom`: small
+    objects in the real scene camera, ~15 px wide, that Grounding DINO misses in the full image). Masks larger than
+    max_frac of `around`'s mask are dropped (the whole holder labelled as the object). {} when `around` is missing."""
     import dataclasses
     if around not in dets:
         return {}
@@ -89,7 +92,7 @@ def zoom_instances(seg, rgb, dets, around, prompts, instances, pad=(0.5, 1.0, 0.
     return out
 
 
-def segment_capture(seg, capture, out_dir, prompts=None, cams=None, instances=None, zoom=()):
+def segment_capture(seg, capture, out_dir, prompts, cams=None, instances=None, zoom=()):
     """Segment every camera of a capture dir; writes <out>/<cam>/{<obj>_mask.png,detections.json,overlay.png}.
     instances: {obj: max_n} -> masks <obj>_1.. (Segmenter.segment)."""
     res = {}

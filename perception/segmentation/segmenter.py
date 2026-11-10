@@ -6,7 +6,7 @@
 
 segment(rgb, prompts) takes an HxWx3 uint8 RGB image and {object: [phrases]} and returns
 {object: Detection} for the objects it found (missing key = not found). One detection per
-object, except objects listed in instances={object: max_n} (task D: several vial caps / dishes):
+object, except objects listed in instances={object: max_n} (several copies of one object):
 those return up to max_n detections as "<object>_1".."<object>_n" (best score first; a mask that
 covers two others, i.e. a box around a group, and overlapping duplicates are dropped). GroundedSam2: Grounding DINO proposes boxes for all phrases in one pass, SAM 2.1 turns
 every candidate box into a mask, and (optionally) SigLIP/CLIP re-labels each masked crop over the
@@ -25,12 +25,9 @@ import numpy as np
 import torch
 from PIL import Image
 
-DEFAULT_PROMPTS = {"plate": ["beige plate"], "bowl": ["pink bowl"], "bin": ["dark blue plastic tub"],
-                   "cup": ["red plastic cup"]}
-# CLIP texts for the verifier: one description per object (first phrase if missing) + scene negatives
-DEFAULT_DESCRIPTIONS = {"plate": "a beige compartment plate", "bowl": "a pink bowl", "bin": "a navy blue plastic bin",
-                        "cup": "a red plastic cup", "cap": "a dark blue screw cap of a tube",
-                        "rack": "a yellow foam tube rack", "dish": "a square beige paper dish", "tray": "a black plastic serving tray"}
+# Prompts and verifier descriptions come from the caller (perception/object_models/objects.yaml via
+# perception/capture_io.segment_objects): the verifier text of an object = seg.descriptions[obj], else its first phrase.
+# Scene negatives for the verifier:
 NEGATIVES = ["a beige floor", "a grey wall", "a black robot gripper", "a grey robot arm"]
 
 
@@ -193,7 +190,7 @@ class GroundedSam2(Segmenter):
         self.verifier = Verifier(VERIFIERS[verifier], self.device) if verifier else None
         self.name = f"{detector}+{sam}" + (f"+{verifier}" if verifier else "")
         self.min_score, self.max_candidates = min_score, max_candidates
-        self.descriptions, self.negatives = DEFAULT_DESCRIPTIONS, NEGATIVES
+        self.descriptions, self.negatives = {}, NEGATIVES
         self.timings, self.candidates = {}, []
 
     @staticmethod
@@ -231,8 +228,7 @@ class GroundedSam2(Segmenter):
         return out
 
     @torch.inference_mode()
-    def segment(self, rgb, prompts=None, instances=None):
-        prompts = prompts or DEFAULT_PROMPTS
+    def segment(self, rgb, prompts, instances=None):
         instances = instances or {}
         img = Image.fromarray(rgb)
         sync = torch.cuda.synchronize if self.device == "cuda" else (lambda: None)

@@ -49,8 +49,8 @@ def segment_capture(capture_dir, out_dir, cams=None, prompts=None, url=URL, time
 
 
 def perceive(capture_dir, out_dir, render=True, url=URL, timeout=300):
-    """Task 7: segment + poses / grasps / bin drop point of a capture (service in the grasp image).
-    Paths as the service container sees them (/demo = repo root)."""
+    """Step 1 for the objects.yaml scene "table": segment + 6D poses + drop point + relations of a capture (service in
+    the pose image). Paths as the service container sees them (/demo = repo root)."""
     import urllib.error
     try:
         res = _post("/perceive", {"capture_dir": capture_dir, "out_dir": out_dir, "render": render}, url, timeout)
@@ -62,8 +62,8 @@ def perceive(capture_dir, out_dir, render=True, url=URL, timeout=300):
 
 
 def perceive_vials(capture_dir, out_dir, url=URL, timeout=300, zoom=None):
-    """Task D: tubes (by their caps), rack slots, dishes, tray of a capture (service in the grasp image). zoom (default
-    $VIAL_ZOOM=1): caps / dishes re-segmented in upscaled crops (real scene camera)."""
+    """Step 1 for the objects.yaml scene "vials": tubes, rack slots, dishes, tray of a capture (service in the pose
+    image). zoom (default $VIAL_ZOOM=1): the objects.yaml `zoom` crops (real scene camera)."""
     zoom = os.environ.get("VIAL_ZOOM") == "1" if zoom is None else zoom
     import urllib.error
     try:

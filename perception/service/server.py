@@ -3,28 +3,28 @@
   python -m perception.service.server [--model gdino-base+sam2.1-large+siglip] [--port 47200]
 
 GET  /health                -> {"model", "device", "ok"}
-POST /segment               {"rgb_npy_b64" | "rgb_png_b64", "prompts"?: {obj: [phrases]}}
+POST /segment               {"rgb_npy_b64" | "rgb_png_b64", "prompts"?: {obj: [phrases]}, "scene"?}
                             -> {"objects": {obj: {"mask_npy_b64" (np.packbits of the HxW mask, see client.py),
                                 "shape", "score", "mask_score", "box", "phrase"}}, "timings", "model"}
-POST /segment_capture       {"capture_dir", "out_dir", "cams"?, "prompts"?} (paths as seen in this container,
+POST /segment_capture       {"capture_dir", "out_dir", "cams"?, "prompts"?, "scene"?} (paths as seen in this container,
                             /demo = repo root) -> writes <out>/<cam>/{<obj>_mask.png,detections.json,
                             overlay.png} and returns the detections (no masks inline)
-POST /perceive              (task 7; needs the grasp image, autodemo-perception-grasp) {"capture_dir", "out_dir",
-                            "render"?: true} -> segments into <out>/masks, estimates poses / grasps / bin drop
-                            point (grasp_pose.estimate_all, no IK check) + "in_bin", "supported_by", "supports" per
-                            plate / bowl / cup, writes <out>/perception.json (+ renders) and returns
-                            {"results", "relations" (task S: on_top_of), "detections", "timings"}
-POST /perceive_vials        (task D; grasp image) {"capture_dir", "out_dir", "zoom"?} -> segments with the vial prompts (cap / dish
-                            instances) into <out>/masks, estimates tubes, rack slots, dishes, tray (perception/pose/vial_pose.py),
-                            writes <out>/perception.json, returns {"results", "detections", "timings"}
-POST /estimate              (batch GP; pose image) one view, one object: {"rgb_png_b64", "depth_npy_b64" (HxW float32 m,
-                            registered to rgb), "K", "mask_png_b64", "mesh" (model dir or objects.yaml key), "T_world_cam"?,
-                            "backend"?} -> perception/pose/estimator.estimate_pose result (T_obj, score, hypotheses, ...)
-Pose backend of /perceive and /perceive_vials: "backend" in the request, else $AUTODEMO_POSE_BACKEND, else "foundationpose"
-in the pose image (DEFAULT since GP2) / "legacy" (the hand fits above) in an image without FoundationPose. Any other value (foundationpose | cpu) = the generic path: segment with perception/object_models/
-objects.yaml prompts -> perception/pose/estimator.estimate_capture (every instance, any mesh) -> perception/pose/relations
-(table_results / vials_results: the SAME result dicts) + overlays of the posed meshes (<out>/overlay_<cam>.png) + a Rerun
-recording <out>/perceive.rrd (perception/pose/rerun_view.py; "rerun": false or AUTODEMO_RERUN=0 skips it; path in "rerun").
+                            (no "prompts": the objects.yaml prompts of "scene", default table)
+POST /perceive              {"capture_dir", "out_dir", "render"?: true, "rerun"?: true, "backend"?} -> step 1 for the
+                            objects.yaml scene "table": segment (objects.yaml prompts) into <out>/masks ->
+                            perception/pose/estimator.estimate_capture (every instance, any mesh) ->
+                            perception/pose/relations.table_results (pose, drop point of the container, "in_bin",
+                            "supported_by", "supports") -> {"results", "relations" (on_top_of), "detections", "timings",
+                            "estimate", "rerun"}
+POST /perceive_vials        {"capture_dir", "out_dir", "zoom"?} -> the same for the objects.yaml scene "vials"
+                            (relations.vials_results: tubes, rack slots, dishes, tray) -> {"results", "detections", ...}
+POST /estimate              one view, one object: {"rgb_png_b64", "depth_npy_b64" (HxW float32 m, registered to rgb), "K",
+                            "mask_png_b64", "mesh" (model dir or objects.yaml key), "T_world_cam"?, "backend"?}
+                            -> perception/pose/estimator.estimate_pose result (T_obj, score, hypotheses, ...)
+Every perceive writes <out>/perception.json, overlays of the posed meshes (<out>/overlay_<cam>.png) and a Rerun recording
+<out>/perceive.rrd (perception/pose/rerun_view.py; "rerun": false or AUTODEMO_RERUN=0 skips it; path in "rerun").
+Pose backend: "backend" in the request, else $AUTODEMO_POSE_BACKEND, else foundationpose (pose image); cpu = the
+no-GPU geometric fallback of the same estimator.
 """
 import argparse
 import base64
@@ -43,11 +43,8 @@ from perception.segmentation.segmenter import make_segmenter
 
 LOCK = threading.Lock()
 SEG = None
-# Pose backend (GP2: the generic estimator is the DEFAULT): $AUTODEMO_POSE_BACKEND, else "foundationpose" when the
-# FoundationPose image is running (FOUNDATIONPOSE_DIR exists), else "legacy" (hand fits; the laptop's grasp image)
-BACKEND = os.environ.get("AUTODEMO_POSE_BACKEND") or (
-    "foundationpose" if os.path.isdir(os.environ.get("FOUNDATIONPOSE_DIR", "/opt/FoundationPose")) else "legacy")
-RERUN = os.environ.get("AUTODEMO_RERUN", "1") == "1"     # generic path: <out>/perceive.rrd per call (rerun-sdk)
+BACKEND = os.environ.get("AUTODEMO_POSE_BACKEND") or "foundationpose"   # foundationpose | cpu
+RERUN = os.environ.get("AUTODEMO_RERUN", "1") == "1"     # <out>/perceive.rrd per perceive call (rerun-sdk)
 
 
 def decode_rgb(req):
@@ -60,8 +57,18 @@ def dets_of(seg):
     return {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()} for cam, r in seg.items()}
 
 
-def perceive_generic(req, scene, backend):
-    """segment (objects.yaml) -> estimate_capture -> relations adapter; same dicts as the legacy endpoints."""
+def yaml_prompts(req):
+    """The request's prompts, else the objects.yaml prompts of its scene (default table)."""
+    if req.get("prompts"):
+        return req["prompts"]
+    from perception.pose import estimator
+    specs, scenes = estimator.load_specs()
+    return {o: list(specs[o]["prompt"]) for o in scenes[req.get("scene", "table")]}
+
+
+def perceive(req, scene):
+    """segment (objects.yaml) -> estimate_capture -> relations adapter."""
+    backend = req.get("backend") or BACKEND
     from perception.capture_io import segment_objects
     from perception.pose import estimator, relations
     from perception.pose.overlay import render_capture
@@ -113,62 +120,10 @@ def estimate_one(req):
     mask = np.array(Image.open(io.BytesIO(base64.b64decode(req["mask_png_b64"]))).convert("L")) > 127
     r = estimator.estimate_pose(rgb, depth, np.array(req["K"], float), mask, sp.get("model", req["mesh"]),
                                 T_world_cam=req.get("T_world_cam"), sym=req.get("symmetry", sp.get("symmetry")),
-                                backend_name=req.get("backend") or (BACKEND if BACKEND != "legacy" else "foundationpose"))
+                                backend_name=req.get("backend") or BACKEND)
     if r.get("ok"):
         r["T_obj"] = np.asarray(r["T_obj"]).round(6).tolist()
     return r
-
-
-def perceive(req):
-    backend = req.get("backend") or BACKEND
-    if backend != "legacy":
-        return perceive_generic(req, "table", backend)
-    from perception.pose.grasp_pose import PICKABLE, estimate_all, in_bin, relations   # Open3D: grasp image only
-    t0 = time.time()
-    cap, out = req["capture_dir"], req["out_dir"]
-    masks = os.path.join(out, "masks")
-    seg = segment_capture(SEG, cap, masks, req.get("prompts"), req.get("cams"))
-    t1 = time.time()
-    res, sc = estimate_all(cap, masks)
-    for obj in PICKABLE:
-        res[obj]["in_bin"] = in_bin(sc, res, obj)
-    rel = relations(sc, res)          # task S: e.g. cup on_top_of plate
-    for obj in PICKABLE:
-        res[obj]["supported_by"] = [r["object"] for r in rel if r["subject"] == obj]
-        res[obj]["supports"] = [r["subject"] for r in rel if r["object"] == obj]
-    t2 = time.time()
-    if req.get("render", True):
-        from perception.pose.grasp_render import render_all
-        render_all(sc, res, out)
-    dets = {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()}
-            for cam, r in seg.items()}
-    timings = dict(segment_s=round(t1 - t0, 3), estimate_s=round(t2 - t1, 3), render_s=round(time.time() - t2, 3),
-                   segment_per_cam={cam: r["timings"] for cam, r in seg.items()})
-    js = dict(results=res, relations=rel, detections=dets, timings=timings, model=SEG.name)
-    with open(os.path.join(out, "perception.json"), "w") as fh:
-        json.dump(js, fh, indent=1)
-    return js
-
-
-def perceive_vials(req):
-    backend = req.get("backend") or BACKEND
-    if backend != "legacy":
-        return perceive_generic(req, "vials", backend)
-    from perception.pose import vial_pose
-    t0 = time.time()
-    cap, out = req["capture_dir"], req["out_dir"]
-    masks = os.path.join(out, "masks")
-    seg = segment_capture(SEG, cap, masks, vial_pose.PROMPTS, req.get("cams"), instances=vial_pose.INSTANCES,
-                          zoom=vial_pose.ZOOM if req.get("zoom") else ())
-    t1 = time.time()
-    res = vial_pose.estimate(cap, masks)
-    dets = {cam: {o: {k: d[k] for k in ("score", "pixels", "box")} for o, d in r["objects"].items()}
-            for cam, r in seg.items()}
-    js = dict(results=res, detections=dets, model=SEG.name,
-              timings=dict(segment_s=round(t1 - t0, 3), estimate_s=round(time.time() - t1, 3)))
-    with open(os.path.join(out, "perception.json"), "w") as fh:
-        json.dump(js, fh, indent=1)
-    return js
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -190,18 +145,18 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             with LOCK:
                 if self.path == "/segment":
-                    dets = SEG.segment(decode_rgb(req), req.get("prompts"))
+                    dets = SEG.segment(decode_rgb(req), yaml_prompts(req))
                     objs = {o: {"mask_npy_b64": base64.b64encode(np.packbits(d.mask).tobytes()).decode(),
                                 "shape": list(d.mask.shape), "score": d.score, "mask_score": d.mask_score,
                                 "box": list(d.box), "phrase": d.phrase} for o, d in dets.items()}
                     return self.reply(200, {"objects": objs, "timings": SEG.timings, "model": SEG.name})
                 if self.path == "/segment_capture":
-                    res = segment_capture(SEG, req["capture_dir"], req["out_dir"], req.get("prompts"), req.get("cams"))
+                    res = segment_capture(SEG, req["capture_dir"], req["out_dir"], yaml_prompts(req), req.get("cams"))
                     return self.reply(200, {"cams": res, "model": SEG.name})
                 if self.path == "/perceive":
-                    return self.reply(200, perceive(req))
+                    return self.reply(200, perceive(req, "table"))
                 if self.path == "/perceive_vials":
-                    return self.reply(200, perceive_vials(req))
+                    return self.reply(200, perceive(req, "vials"))
                 if self.path == "/estimate":
                     return self.reply(200, estimate_one(req))
             self.reply(404, {"error": "not found"})
@@ -220,7 +175,7 @@ def main():
     ap.add_argument("--port", type=int, default=47200)
     a = ap.parse_args()
     SEG = make_segmenter(a.model)
-    SEG.segment(np.zeros((480, 640, 3), np.uint8))   # warm-up
+    SEG.segment(np.zeros((480, 640, 3), np.uint8), yaml_prompts({}))   # warm-up
     print(f"perception service: {SEG.name} on {SEG.device}, http://{a.host}:{a.port}", flush=True)
     ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
 
