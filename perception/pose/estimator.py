@@ -527,22 +527,29 @@ def part_candidates(T_part, pmdl, part, symmetry):
 
 
 def merge_part_masks(vm_cam, pm_cam, obj, specs):
-    """One camera's masks for the full-mesh mask check of an object posed from its part: each part mask is added to the
-    object's instance mask it touches (a mask that missed the part, or a part seen without its object, still counts);
-    an untouched part mask becomes an extra instance mask; other objects' masks lose the part's pixels."""
+    """One camera's masks for the full-mesh mask check of an object posed from its part: each part mask is united with
+    the object's instance masks it lies in or that lie in it (overlap >= half the smaller mask: the segmenter can return
+    one copy twice, whole and part only, and the check would match a pose to the part-only mask), else with the one it
+    touches; an untouched part mask becomes an extra instance mask; other objects' masks lose the part's pixels."""
     out = dict(vm_cam)
     n = 0
     for pk, p in pm_cam.items():
         if key_class(pk, specs) != obj:
             continue
-        pd = ndimage.binary_dilation(p, iterations=2)
         for k in list(out):
             if key_class(k, specs) != obj:
                 out[k] = out[k] & ~p
-        mine = [(int((out[k] & pd).sum()), k) for k in out if key_class(k, specs) == obj]
-        best = max(mine) if mine else (0, None)
-        if best[0] > 0:
-            out[best[1]] = out[best[1]] | p
+        mine = sorted(((int(out[k].sum()), k) for k in out if key_class(k, specs) == obj), reverse=True)
+        same = [k for a, k in mine if (out[k] & p).sum() >= 0.5 * min(a, int(p.sum()))]
+        if not same:
+            pd = ndimage.binary_dilation(p, iterations=2)
+            touch = sorted(((int((out[k] & pd).sum()), k) for _, k in mine), reverse=True)
+            same = [touch[0][1]] if touch and touch[0][0] > 0 else []
+        if same:
+            u = p.copy()
+            for k in same:
+                u |= out.pop(k)
+            out[same[0]] = u
         else:
             n += 1
             out[f"{obj}_{900 + n}"] = p
