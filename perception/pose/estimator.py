@@ -528,14 +528,14 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
             c = max(mine, key=lambda c: (c["consistency"], c["n_agree"]))
             if c["consistency"] < MIN_SCORE:
                 continue
-            if n_inst > 1 and 0.5 <= c["own"] < 0.7:
+            if n_inst > 1 and c["own"] < 0.7:
                 # one mask over several copies (merged instances): register again on the part this pose leaves unexplained.
-                # Only when the pose explains at least half of this mask (a pose of another region, own < 0.5, says nothing
-                # about this mask): the residual then holds at most half the mask's depth pixels, so the splits terminate.
+                # Only a residual at least a quarter smaller than the mask (a pose that explains none of it, e.g. one of
+                # another region, would queue the same mask again forever): the splits shrink and terminate.
                 res = m & ~ndimage.binary_dilation(visible_agree(c["T"], mdl, v), iterations=3)
                 res = ndimage.binary_opening(res, iterations=2)
                 n_res = int((res & (v.depth > 0)).sum())
-                if n_res >= max(MIN_DEPTH_PX, 0.25 * npx) and res.sum() >= MIN_MASK_PX:
+                if max(MIN_DEPTH_PX, 0.25 * npx) <= n_res <= 0.75 * npx and res.sum() >= MIN_MASK_PX:
                     todo.insert(0, (n_res, cam, key + "~rest", res))
             ctr = c["T"][:3, :3] @ mdl.centre + c["T"][:3, 3]
             near = [i for i, k in enumerate(kept) if np.linalg.norm(k["ctr"] - ctr) < d_min]
