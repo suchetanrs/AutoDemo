@@ -28,7 +28,7 @@ import numpy as np
 from assets import ASSETS
 from planning.client import PlannerClient
 from planning.grasps.candidates import candidates, graspable
-from planning.piperx_kin import Rig
+from planning.piperx_kin import GEOMETRY, Rig
 from planning.poses import back, matrix
 
 ARM = "right"                   # only the right arm reaches the bin
@@ -42,10 +42,13 @@ CLOSE_SPEED = {"cup": 0.04, "bowl": 0.04, "plate": 0.02}
 HOLD_MIN = 0.0025               # jaw opening [m] above which something is between the fingers
 LIFTS = ((0.10, 0.0), (0.06, 0.0), (0.06, 0.05))    # (up, away from the bin) [m]: straight up, then up + away
 RETREAT = 0.06
-DROP_UP = (-0.08, -0.04, 0.03, 0.05)    # object's lowest point vs the rim [m] (negative: lowered into the bin)
+DROP_UP = (-0.08, -0.04, 0.03, 0.05)    # object's lowest point vs the rim [m] (< 0: lowered into the bin, preferred: the
+# high drops above the rim are at the edge of the reach and their carries swing the object off)
+SWING_DEG = 12.0                # a pinched object hinges about the jaw axis: it stays over the opening over +- this
 DROP_SPREAD = 0.12              # drops within this of an object already in the bin come last
 DROP_MAX = 300                  # drop poses offered to choose_grasp
 CARRY_TRIES = 4
+DROP_PRE = 0.08                 # the free carry ends this far back along the approach; then straight to the drop pose
 MAX_ATTEMPTS = int(os.environ.get("LOOP_MAX_ATTEMPTS", 3))
 STATUS = "/table_clean/status"
 
@@ -101,17 +104,30 @@ def drops(name, T_g, T_to, T_bin, avoid=()):
         for R in Rs:
             if -R[2, 2] > flat + 0.03:      # the direction that flattens the approach (both if equal)
                 continue
-            Q = (pts @ T_to[:3, :3].T + T_to[:3, 3]) @ R.T     # object with the TCP at the origin
+            Qs = [(pts @ Ts[:3, :3].T + Ts[:3, 3]) @ R.T for Ts in swings(T_to)]   # object, TCP at the origin
+            Q = Qs[1]
             c = Q.mean(axis=0)
             for up, dx, dy in itertools.product(DROP_UP, (0.0, -0.04, -0.08, -0.12), (0.0, 0.02, 0.04, 0.06)):
                 p = np.array([cx + dx - c[0], cy + dy - c[1], rim + up - Q[:, 2].min()])
-                if not over_opening(Q + p, T_bin).all():
+                if not all(over_opening(Qi + p, T_bin).all() for Qi in Qs):
                     continue
                 near = any(np.hypot(*(c[:2] + p[:2] - np.asarray(a))) < DROP_SPREAD for a in avoid)
                 T = np.eye(4)
                 T[:3, :3], T[:3, 3] = R, p
                 out.append((float(near) + float(np.linalg.norm(p - SHOULDER)) + 0.001 * phi + 0.5 * up, len(out), T))
     return [o[2] for o in sorted(out, key=lambda o: o[:2])]
+
+
+def swings(T_to, tip=0.018):
+    """Object-in-TCP poses turned -SWING_DEG, 0, +SWING_DEG about the jaw (x) axis through the fingertips (18 mm past the
+    TCP): where a pinched object hinges (task 7: a centre-held plate swung ~20 deg and hit the rim)."""
+    out = []
+    for a in np.radians((-SWING_DEG, 0.0, SWING_DEG)):
+        R, P = np.eye(4), np.eye(4)
+        R[1:3, 1:3] = [[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]
+        P[2, 3] = tip
+        out.append(P @ R @ np.linalg.inv(P) @ T_to)
+    return out
 
 
 class TableClean:
@@ -195,14 +211,22 @@ class TableClean:
             raise Fail(f"dropped ({key}: jaws {self.jaw * 1000:.1f} mm)")
 
     # ------------------------------------------------------------ one pick
-    def pick(self, rec, obj, T_obj, T_bin, under, avoid):
+    def pick(self, rec, obj, T_obj, T_bin, under, avoid, table_z):
         """Grasp, lift, carry over the bin, release, home. Raises Fail."""
         cands = candidates(obj, T_obj, GRASP_RULE, arm=ARM)
-        for d in PRE:
-            g = self.choose(rec, f"grasp (pre {d})", obj, cands, pre_distance=d, check_approach=True)
-            if g["ok"]:
-                break
-        else:
+        # the grasp choice without the table box: the fingertips of a low pinch (plate divider, bowl wall) sit on the
+        # table (choose_grasp lets the hand touch the object only); every move below has the table again
+        self.pc.remove("table")
+        try:
+            for d in PRE:
+                g = self.choose(rec, f"grasp (pre {d})", obj, cands, pre_distance=d, check_approach=True)
+                if g["ok"]:
+                    break
+        finally:
+            x, y = GEOMETRY["lightbox_inner"]["x"], GEOMETRY["lightbox_inner"]["y"]
+            self.pc.add_box("table", (np.mean(x), np.mean(y), table_z - 0.01, 1.0, 0.0, 0.0, 0.0),
+                            (x[1] - x[0], y[1] - y[0], 0.02))
+        if not g["ok"]:
             raise Fail(f"no motion plan: grasp: {g['message'][:200]}")
         touch = [obj, "table"]
         w_open = min(g["width"] + OPEN_MARGIN, MAX_OPEN)
@@ -240,15 +264,18 @@ class TableClean:
         i0, w_held = 0, rec["jaws"]["after_lift"]
         for _ in range(CARRY_TRIES):
             rest = poses[i0:]
-            gd = self.choose(rec, "drop pose", "", rest, widths=[w_held] * len(rest), pre_distance=-1.0,
-                             check_approach=False, timeout=30.0)
+            gd = self.choose(rec, "drop pose", "", rest, widths=[w_held] * len(rest), pre_distance=DROP_PRE,
+                             pre_width=w_held, check_approach=True, timeout=30.0)
             if not gd["ok"]:
                 break
             i0 += gd["index"] + 1
-            r = self.pc.move_joints(ARM, gd["grasp_joints"], speed="carry")
+            r = self.pc.move_joints(ARM, gd["pre_grasp_joints"], speed="carry")
             rec["moves"].append(dict(move="carry", ok=r["ok"], plan_s=round(r.get("plan_time", 0.0), 2),
-                                     duration_s=round(r.get("duration", 0.0), 2), message=r["message"][:200]))
+                                     duration_s=round(r.get("duration", 0.0), 2), collisions=r.get("executed_collisions"),
+                                     message=r["message"][:200]))
             if r["ok"]:
+                self.holding(rec, "over_bin")
+                r = self.move(rec, "to_drop", self.pc.move_ee(ARM, gd["grasp"], linear=True, speed="carry"))
                 break
         else:
             r = dict(ok=False)
@@ -313,14 +340,15 @@ class TableClean:
                 attempts[obj] += 1
                 rec.update(object=obj, attempt=attempts[obj])
                 sc = self.pc.load_scene(timeout=30)
-                if not sc["ok"] or obj not in sc["object_ids"] or "bin" not in sc["object_ids"]:
+                if not sc["ok"] or not {obj, "bin", "table"} <= set(sc["object_ids"]):
                     raise Fail(f"load_scene: {sc['message']} {sc.get('object_ids')}")
                 self.say(f"pick {obj} (attempt {attempts[obj]}/{MAX_ATTEMPTS})")
                 t1 = time.time()
                 try:
                     self.pick(rec, obj, np.asarray(seen[obj]["T_obj"], float), np.asarray(seen["bin"]["T_obj"], float),
                               [u for u in seen[obj].get("supported_by") or [] if u in sc["object_ids"]],
-                              [np.asarray(seen[o]["T_obj"])[:2, 3] for o in OBJECTS if o in seen and seen[o].get("in_bin")])
+                              [np.asarray(seen[o]["T_obj"])[:2, 3] for o in OBJECTS if o in seen and seen[o].get("in_bin")],
+                              sc["table_z"])
                     rec["outcome"] = "released over the bin"
                 except Fail as e:
                     rec["outcome"] = str(e)
