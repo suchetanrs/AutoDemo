@@ -15,7 +15,7 @@
   <group_state name="home" group="both_arms"><joint name="left_joint1" value="-0.02455"/><joint name="left_joint2" value="0.67188"/><joint name="left_joint3" value="-0.43991"/><joint name="left_joint4" value="-0.05667"/><joint name="left_joint5" value="-0.051138"/><joint name="left_joint6" value="0.006405"/><joint name="right_joint1" value="-0.02455"/><joint name="right_joint2" value="0.67188"/><joint name="right_joint3" value="-0.43991"/><joint name="right_joint4" value="-0.05667"/><joint name="right_joint5" value="-0.051138"/><joint name="right_joint6" value="0.006405"/></group_state>
   <end_effector name="left_hand" parent_link="left_tcp" group="left_gripper" parent_group="left_arm"/>
   <end_effector name="right_hand" parent_link="right_tcp" group="right_gripper" parent_group="right_arm"/>
-  <!-- Disabled collision pairs: 50000 random samples (143 s); cross-arm and arm-environment pairs are only disabled when Rigid/Adjacent. -->
+  <!-- Disabled collision pairs: 50000 random samples (137 s); cross-arm and arm-environment pairs are only disabled when Rigid/Adjacent. -->
   <disable_collisions link1="left_base_link" link2="left_link1" reason="Adjacent"/>
   <disable_collisions link1="left_gripper_base" link2="left_gripper_link1" reason="Adjacent"/>
   <disable_collisions link1="left_gripper_base" link2="left_gripper_link2" reason="Adjacent"/>
@@ -63,7 +63,6 @@
   <disable_collisions link1="left_gripper_link2" link2="left_link5" reason="Never"/>
   <disable_collisions link1="left_gripper_link2" link2="left_link6" reason="Never"/>
   <disable_collisions link1="left_gripper_link2" link2="left_wrist_camera_mount" reason="Never"/>
-  <disable_collisions link1="left_link1" link2="left_link3" reason="Never"/>
   <disable_collisions link1="left_link2" link2="left_link4" reason="Never"/>
   <disable_collisions link1="left_link3" link2="left_link5" reason="Never"/>
   <disable_collisions link1="left_link3" link2="left_link6" reason="Never"/>
@@ -90,7 +89,6 @@
   <disable_collisions link1="right_gripper_link2" link2="right_link5" reason="Never"/>
   <disable_collisions link1="right_gripper_link2" link2="right_link6" reason="Never"/>
   <disable_collisions link1="right_gripper_link2" link2="right_wrist_camera_mount" reason="Never"/>
-  <disable_collisions link1="right_link1" link2="right_link3" reason="Never"/>
   <disable_collisions link1="right_link2" link2="right_link4" reason="Never"/>
   <disable_collisions link1="right_link3" link2="right_link5" reason="Never"/>
   <disable_collisions link1="right_link3" link2="right_link6" reason="Never"/>
