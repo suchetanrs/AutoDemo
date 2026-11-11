@@ -61,7 +61,7 @@ ICP_DISTS = (0.010, 0.006, 0.004, 0.003, 0.002)
 _PCFG = yaml.safe_load(open(os.path.join(rgbd.ROOT, "perception", "config.yaml"))).get("pose_part") or {}
 PART_ENABLED = os.environ.get("POSE_PART", "1" if _PCFG.get("enabled") else "0") == "1"
 PART_REFINE_M = float(_PCFG.get("refine_tol_m", 0.03))
-PART_REFINE_DEG = float(_PCFG.get("refine_tol_deg", 10.0))
+PART_REFINE_DEG = float(_PCFG.get("refine_tol_deg", 30.0))
 
 
 # ---------------------------------------------------------------- config + meshes
@@ -550,16 +550,17 @@ def merge_part_masks(vm_cam, pm_cam, obj, specs):
 
 def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, mask_min):
     """Object pose from a polished part pose: the best of part_candidates by the full-mesh mask check against the merged
-    masks (score, then IoU, then full-mesh depth consistency), then the full-mesh ICP on the object's cloud, kept only if
+    masks (above the threshold first, then IoU, then full-mesh depth consistency; IoU, not the score, ranks: a candidate
+    buried in the support is mostly hidden, and its small visible silhouette keeps a high precision), then the full-mesh ICP on the object's cloud, kept only if
     the part stays within the pose_part refine tolerances and the mask score and IoU do not drop. -> (T, mask check, info)."""
     best = None
     for i, T in enumerate(part_candidates(Tp, pmdl, part, sp["symmetry"])):
         mc = mask_check.check(T, mdl, views, mvm, obj, specs, glctx, key_class)
         q = depth_consistency(T, mdl, views)[0]
-        k = (mc["score"] if mc["score"] is not None else -1.0, mc["iou"] if mc["iou"] is not None else -1.0, q)
+        k = (mc["score"] is None or mc["score"] >= mask_min, mc["iou"] if mc["iou"] is not None else -1.0, q)
         if best is None or k > best[0]:
             best = (k, i, T, mc)
-    (ks, ki, kq), i, T, mc = best[0], best[1], best[2], best[3]
+    kq, i, T, mc = best[0][2], best[1], best[2], best[3]
     info = dict(T_part=Tp.round(5).tolist(), candidate=i, mask_score=mc["score"], mask_iou=mc["iou"], consistency=round(kq, 4),
                 refined=False)
     if mc["score"] is not None and mc["score"] < mask_min:
@@ -609,79 +610,83 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
         part = sp.get("pose_part") if PART_ENABLED else None
         if part and not any(key_class(k, specs) == obj and m.sum() >= MIN_MASK_PX for c in pm for k, m in pm[c].items()):
             part = None                                # part not segmented anywhere: the full mesh path
-        # rmdl / rvm: the mesh registered, polished and depth-scored and its masks (the part's, or the object's own)
-        rmdl, rvm = (mesh(sp["model"], part["mesh"]), pm) if part else (mdl, vm)
-        mvm = {c: merge_part_masks(vm[c], pm[c], obj, specs) for c in vm} if part else vm
-        todo = sorted(((int((m & (vmap[c].depth > 0)).sum()), c, k) for c in rvm for k, m in rvm[c].items()
-                       if key_class(k, specs) == obj and m.sum() >= MIN_MASK_PX), reverse=True)
-        cands, kept = [], []
-        d_min = max(0.02, 0.5 * float(np.min(rmdl.size)))
-        todo = [(npx, cam, key, rvm[cam][key]) for npx, cam, key in todo]
-        while todo:
-            npx, cam, key, m = todo.pop(0)
-            if npx < MIN_DEPTH_PX:
-                continue
-            v = vmap[cam]
-            if any((m & visible_agree(k["Treg"], rmdl, v)).sum() >= 0.5 * npx for k in kept):
-                continue                               # already explained by an accepted instance
-            t2 = time.time()
-            # depth outside the (dilated) mask is zeroed for the registration: a neighbouring copy of the same object
-            # inside the refiner's crop (copies side by side) otherwise attracts it; the polish uses the full cloud
-            dm = v.depth * ndimage.binary_dilation(m, iterations=MASK_DEPTH_DILATE) if MASK_DEPTH_DILATE >= 0 else v.depth
-            hy = be.register(rmdl, v.rgb, dm, v.K, m)
-            t_reg = time.time() - t2
-            mine = []
-            for T, s in hy:
+        # the part path first; if it poses no instance at all, the object's normal (full mesh) path
+        for part in ([part, None] if part else [None]):
+            # rmdl / rvm: the mesh registered, polished and depth-scored and its masks (the part's, or the object's own)
+            rmdl, rvm = (mesh(sp["model"], part["mesh"]), pm) if part else (mdl, vm)
+            mvm = {c: merge_part_masks(vm[c], pm[c], obj, specs) for c in vm} if part else vm
+            cands, kept = [], []
+            todo = sorted(((int((m & (vmap[c].depth > 0)).sum()), c, k) for c in rvm for k, m in rvm[c].items()
+                           if key_class(k, specs) == obj and m.sum() >= MIN_MASK_PX), reverse=True)
+            d_min = max(0.02, 0.5 * float(np.min(rmdl.size)))
+            todo = [(npx, cam, key, rvm[cam][key]) for npx, cam, key in todo]
+            while todo:
+                npx, cam, key, m = todo.pop(0)
+                if npx < MIN_DEPTH_PX:
+                    continue
+                v = vmap[cam]
+                if any((m & visible_agree(k["Treg"], rmdl, v)).sum() >= 0.5 * npx for k in kept):
+                    continue                               # already explained by an accepted instance
                 t2 = time.time()
-                Tw = v.T_world_cam @ T
-                Tp, st, used = polish(Tw, rmdl, views, rvm, obj, specs)
-                q, n_agree = depth_consistency(Tp, rmdl, views)
-                own = (m & visible_agree(Tp, rmdl, v)).sum() / npx
-                To, pinfo = Tp, None
-                if part:
-                    To, mc, pinfo = pose_from_part(Tp, rmdl, mdl, part, sp, views, vm, mvm, obj, specs, be.glctx, mask_min)
-                else:
-                    mc = mask_check.check(Tp, mdl, views, vm, obj, specs, be.glctx, key_class)
-                mok = mc["score"] is None or mc["score"] >= mask_min
-                mine.append(dict(T=To, Treg=Tp, T0=Tw, src=f"{cam}:{key}", backend_score=round(s, 4), consistency=round(q, 4),
-                                 n_agree=n_agree, icp=st, used=used, own=round(float(own), 3), t_reg=round(t_reg, 3),
-                                 t_icp=round(time.time() - t2, 3), mask_score=mc["score"], mask_iou=mc["iou"],
-                                 mask_views=mc["views"], mask_ok=mok, part=pinfo))
-                per_view = ", ".join(f"{k} iou {r['iou']:.3f} p {r['precision']:.3f} r {r['recall']:.3f}"
-                                     + ("" if r["checked"] else " (unchecked)") for k, r in mc["views"].items())
-                print(f"[mask_check] {obj}{' (from part)' if part else ''} {cam}:{key} consistency {q:.3f} mask_score {mc['score']} mask_iou {mc['iou']} "
-                      f"[{per_view}] {'ok' if mok else f'REJECT (< {mask_min})'}", flush=True)
-            mine = [c for c in mine if c["own"] >= 0.5] or mine
-            if not mine:
-                continue
-            cands += mine
-            mine = [c for c in mine if c["mask_ok"]]      # silhouette disagrees with the masks: not that pose
-            if not mine:
-                continue
-            c = max(mine, key=lambda c: (c["consistency"], c["n_agree"]))
-            if c["consistency"] < MIN_SCORE:
-                continue
-            if n_inst > 1 and c["own"] < 0.7:
-                # one mask over several copies (merged instances): register again on the part this pose leaves unexplained.
-                # Only a residual at least a quarter smaller than the mask (a pose that explains none of it, e.g. one of
-                # another region, would queue the same mask again forever): the splits shrink and terminate.
-                res = m & ~ndimage.binary_dilation(visible_agree(c["Treg"], rmdl, v), iterations=3)
-                res = ndimage.binary_opening(res, iterations=2)
-                n_res = int((res & (v.depth > 0)).sum())
-                if max(MIN_DEPTH_PX, 0.25 * npx) <= n_res <= 0.75 * npx and res.sum() >= MIN_MASK_PX:
-                    todo.insert(0, (n_res, cam, key + "~rest", res))
-            ctr = c["Treg"][:3, :3] @ rmdl.centre + c["Treg"][:3, 3]
-            near = [i for i, k in enumerate(kept) if np.linalg.norm(k["ctr"] - ctr) < d_min]
-            c["ctr"], c["members"] = ctr, [c["src"]]
-            if near:
-                k = kept[near[0]]
-                k["members"].append(c["src"])
-                if (c["consistency"], c["n_agree"]) > (k["consistency"], k["n_agree"]):
-                    c["members"] = k["members"]
-                    kept[near[0]] = c
-            elif len(kept) < n_inst:
-                kept.append(c)
-            if n_inst == 1 and kept and kept[0]["consistency"] >= good:
+                # depth outside the (dilated) mask is zeroed for the registration: a neighbouring copy of the same object
+                # inside the refiner's crop (copies side by side) otherwise attracts it; the polish uses the full cloud
+                dm = v.depth * ndimage.binary_dilation(m, iterations=MASK_DEPTH_DILATE) if MASK_DEPTH_DILATE >= 0 else v.depth
+                hy = be.register(rmdl, v.rgb, dm, v.K, m)
+                t_reg = time.time() - t2
+                mine = []
+                for T, s in hy:
+                    t2 = time.time()
+                    Tw = v.T_world_cam @ T
+                    Tp, st, used = polish(Tw, rmdl, views, rvm, obj, specs)
+                    q, n_agree = depth_consistency(Tp, rmdl, views)
+                    own = (m & visible_agree(Tp, rmdl, v)).sum() / npx
+                    To, pinfo = Tp, None
+                    if part:
+                        To, mc, pinfo = pose_from_part(Tp, rmdl, mdl, part, sp, views, vm, mvm, obj, specs, be.glctx, mask_min)
+                    else:
+                        mc = mask_check.check(Tp, mdl, views, vm, obj, specs, be.glctx, key_class)
+                    mok = mc["score"] is None or mc["score"] >= mask_min
+                    mine.append(dict(T=To, Treg=Tp, T0=Tw, src=f"{cam}:{key}", backend_score=round(s, 4), consistency=round(q, 4),
+                                     n_agree=n_agree, icp=st, used=used, own=round(float(own), 3), t_reg=round(t_reg, 3),
+                                     t_icp=round(time.time() - t2, 3), mask_score=mc["score"], mask_iou=mc["iou"],
+                                     mask_views=mc["views"], mask_ok=mok, part=pinfo))
+                    per_view = ", ".join(f"{k} iou {r['iou']:.3f} p {r['precision']:.3f} r {r['recall']:.3f}"
+                                         + ("" if r["checked"] else " (unchecked)") for k, r in mc["views"].items())
+                    print(f"[mask_check] {obj}{' (from part)' if part else ''} {cam}:{key} consistency {q:.3f} mask_score {mc['score']} mask_iou {mc['iou']} "
+                          f"[{per_view}] {'ok' if mok else f'REJECT (< {mask_min})'}", flush=True)
+                mine = [c for c in mine if c["own"] >= 0.5] or mine
+                if not mine:
+                    continue
+                cands += mine
+                mine = [c for c in mine if c["mask_ok"]]      # silhouette disagrees with the masks: not that pose
+                if not mine:
+                    continue
+                c = max(mine, key=lambda c: (c["consistency"], c["n_agree"]))
+                if c["consistency"] < MIN_SCORE:
+                    continue
+                if n_inst > 1 and c["own"] < 0.7:
+                    # one mask over several copies (merged instances): register again on the part this pose leaves unexplained.
+                    # Only a residual at least a quarter smaller than the mask (a pose that explains none of it, e.g. one of
+                    # another region, would queue the same mask again forever): the splits shrink and terminate.
+                    res = m & ~ndimage.binary_dilation(visible_agree(c["Treg"], rmdl, v), iterations=3)
+                    res = ndimage.binary_opening(res, iterations=2)
+                    n_res = int((res & (v.depth > 0)).sum())
+                    if max(MIN_DEPTH_PX, 0.25 * npx) <= n_res <= 0.75 * npx and res.sum() >= MIN_MASK_PX:
+                        todo.insert(0, (n_res, cam, key + "~rest", res))
+                ctr = c["Treg"][:3, :3] @ rmdl.centre + c["Treg"][:3, 3]
+                near = [i for i, k in enumerate(kept) if np.linalg.norm(k["ctr"] - ctr) < d_min]
+                c["ctr"], c["members"] = ctr, [c["src"]]
+                if near:
+                    k = kept[near[0]]
+                    k["members"].append(c["src"])
+                    if (c["consistency"], c["n_agree"]) > (k["consistency"], k["n_agree"]):
+                        c["members"] = k["members"]
+                        kept[near[0]] = c
+                elif len(kept) < n_inst:
+                    kept.append(c)
+                if n_inst == 1 and kept and kept[0]["consistency"] >= good:
+                    break
+            if kept:
                 break
         kept.sort(key=lambda c: -c["consistency"])
         cands.sort(key=lambda c: (-c["consistency"], -c["n_agree"]))
