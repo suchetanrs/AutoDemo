@@ -538,13 +538,14 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                 if n_res >= max(MIN_DEPTH_PX, 0.25 * npx) and res.sum() >= MIN_MASK_PX:
                     todo.insert(0, (n_res, cam, key + "~rest", res))
             ctr = c["T"][:3, :3] @ mdl.centre + c["T"][:3, 3]
-            near = [k for k in kept if np.linalg.norm(k["ctr"] - ctr) < d_min]
+            near = [i for i, k in enumerate(kept) if np.linalg.norm(k["ctr"] - ctr) < d_min]
             c["ctr"], c["members"] = ctr, [c["src"]]
             if near:
-                near[0]["members"].append(c["src"])
-                if (c["consistency"], c["n_agree"]) > (near[0]["consistency"], near[0]["n_agree"]):
-                    c["members"] = near[0]["members"]
-                    kept[kept.index(near[0])] = c
+                k = kept[near[0]]
+                k["members"].append(c["src"])
+                if (c["consistency"], c["n_agree"]) > (k["consistency"], k["n_agree"]):
+                    c["members"] = k["members"]
+                    kept[near[0]] = c
             elif len(kept) < n_inst:
                 kept.append(c)
             if n_inst == 1 and kept and kept[0]["consistency"] >= good:
