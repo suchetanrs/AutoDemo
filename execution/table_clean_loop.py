@@ -275,8 +275,11 @@ class TableClean:
                                      message=r["message"][:200]))
             if r["ok"]:
                 self.holding(rec, "over_bin")
-                r = self.move(rec, "to_drop", self.pc.move_ee(ARM, gd["grasp"], linear=True, speed="carry"))
-                break
+                r = self.pc.move_ee(ARM, gd["grasp"], linear=True, speed="carry")
+                rec["moves"].append(dict(move="to_drop", ok=r["ok"], duration_s=round(r.get("duration", 0.0), 2),
+                                         message=r["message"][:200]))
+                if r["ok"]:         # else (choose's line check passed, the move's did not): the next drop pose
+                    break
         else:
             r = dict(ok=False)
         if not r["ok"]:
