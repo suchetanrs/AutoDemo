@@ -528,8 +528,10 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
             c = max(mine, key=lambda c: (c["consistency"], c["n_agree"]))
             if c["consistency"] < MIN_SCORE:
                 continue
-            if n_inst > 1 and c["own"] < 0.7:
-                # one mask over several copies (merged instances): register again on the part this pose leaves unexplained
+            if n_inst > 1 and 0.5 <= c["own"] < 0.7:
+                # one mask over several copies (merged instances): register again on the part this pose leaves unexplained.
+                # Only when the pose explains at least half of this mask (a pose of another region, own < 0.5, says nothing
+                # about this mask): the residual then holds at most half the mask's depth pixels, so the splits terminate.
                 res = m & ~ndimage.binary_dilation(visible_agree(c["T"], mdl, v), iterations=3)
                 res = ndimage.binary_opening(res, iterations=2)
                 n_res = int((res & (v.depth > 0)).sum())
