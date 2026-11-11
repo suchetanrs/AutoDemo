@@ -1,0 +1,23 @@
+# AprilTags lying on the desk for calibration/ (family tag36h11, printed by scripts/apriltag/make_tags.py of the session folder).
+# size = edge of the BLACK square [m]. Measured with a vernier by the user on 2026-11-11 (nominal print 45 / 80 mm; the printer
+# shrank every sheet by the same factor, so the tag spacing on a sheet scales by size / nominal_size as well).
+# Per-tag override: add `sizes: {<id>: <m>}` (wins over the sheet's size).
+family: tag36h11
+sizes: {}
+
+# Sheet layout (make_tags.py): board = 3 columns x 4 rows, ids row by row from the page top-left, centre pitch 62 mm (page right)
+# x 58 mm (page down), row 0 centre 97 mm above the page centre, at the 45 mm nominal print. single = one tag per (cut) sheet.
+board_layout_mm: {cols: 3, pitch_x: 62.0, pitch_y: 58.0, row0_dy: 97.0, nominal_size: 45.0}
+
+# nominal: sheet centre x, y on the desk [m, rig world] + yaw of the sheet's TOP edge direction [deg, 0 = +x]: the head-cam estimates
+# of the placed + taped sheets (2026-11-11, session logs/apriltag_check/recheck; large tags from logs/apriltag_check).
+# Only used to plan the wrist-cam views and as a fallback start; the fit solves every sheet's (or tag's) 6D pose.
+desk_z: 0.012
+sheets:
+  BOARD_A: {ids: [10, 21], layout: board, size: 0.0435, nominal_size: 0.045, nominal: [0.347, -0.009, 90]}
+  BOARD_B: {ids: [22, 33], layout: board, size: 0.0435, nominal_size: 0.045, nominal: [0.339, 0.250, 0]}
+  BOARD_C: {ids: [34, 45], layout: board, size: 0.0435, nominal_size: 0.045, nominal: [0.368, -0.321, 90]}
+  LARGE_1_top: {ids: [50, 50], layout: single, size: 0.0774, nominal_size: 0.080, nominal: [0.71, 0.46, 0]}
+  LARGE_1_bottom: {ids: [51, 51], layout: single, size: 0.0774, nominal_size: 0.080, nominal: [0.78, -0.46, 0]}
+  LARGE_2_top: {ids: [52, 52], layout: single, size: 0.0774, nominal_size: 0.080, nominal: [0.69, 0.22, 0]}
+  LARGE_2_bottom: {ids: [53, 53], layout: single, size: 0.0774, nominal_size: 0.080, nominal: [0.77, -0.09, 0]}
