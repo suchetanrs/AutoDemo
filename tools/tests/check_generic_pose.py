@@ -36,6 +36,9 @@ def main():
         for part in meta.get("visuals") or [dict(mesh=meta.get("visual"))]:
             if not part.get("mesh") or not os.path.exists(os.path.join(d, part["mesh"])):
                 problems.append(f"{k}: visual mesh {part.get('mesh')} missing")
+        pp = v.get("pose_part")
+        if pp and (not pp.get("mesh") or not os.path.exists(os.path.join(d, pp["mesh"])) or not pp.get("prompt")):
+            problems.append(f"{k}: pose_part needs an existing mesh in {d} and a prompt")
         sym = v.get("symmetry", "none")
         if not (sym in ("none", "z_continuous") or (isinstance(sym, dict) and int(sym.get("z_discrete", 0)) >= 2)):
             problems.append(f"{k}: unknown symmetry {sym}")

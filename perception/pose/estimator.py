@@ -18,6 +18,14 @@ Pipeline (estimate_capture, one capture = several calibrated RGB-D cameras + ins
      instance masks are not matched across cameras) and the best of each cluster is kept (up to `instances`);
   4. symmetry canonicalisation from the metadata (canonicalize): z_continuous -> mesh x closest to world x;
      z_discrete N -> yaw folded into (-180/N, 180/N]; none -> unchanged.
+Objects with an objects.yaml `pose_part` (an opaque part of an object whose rest breaks depth, e.g. a clear body; on when
+perception/config.yaml pose_part.enabled / $POSE_PART=1): steps 1-3 run on the PART (its own masks
+<cam>/part/<key>[_i]_mask.png from the part prompt, its mesh = one visual mesh of the model dir, in the object frame);
+every part hypothesis is expanded into the object poses the part cannot tell apart (part_candidates: turns about the
+part axis, end-over-end flip, part x / y as the axis, all about the part centre), each one scored with the FULL mesh by
+the mask check against the object's masks united with the part masks; the best is kept (below the mask threshold:
+rejected), then refined by the ICP of the full mesh on the object's cloud if the mask check agrees at least as well
+and the part stays within pose_part.refine_tol_m / refine_tol_deg. No part masks for an object -> its normal (full mesh) path.
 Never reads <capture>/gt/ or any sim object pose.
 
   from perception.pose.estimator import estimate_capture, load_specs
@@ -50,6 +58,10 @@ TOP_K = 3                   # hypotheses per registration that get the ICP polis
 MIN_SCORE = float(os.environ.get("POSE_MIN_SCORE", "0.6"))   # depth consistency below this = not that object
 MASK_DEPTH_DILATE = int(os.environ.get("POSE_MASK_DEPTH_DILATE", "8"))   # px; -1 = full depth to the registration
 ICP_DISTS = (0.010, 0.006, 0.004, 0.003, 0.002)
+_PCFG = yaml.safe_load(open(os.path.join(rgbd.ROOT, "perception", "config.yaml"))).get("pose_part") or {}
+PART_ENABLED = os.environ.get("POSE_PART", "1" if _PCFG.get("enabled") else "0") == "1"
+PART_REFINE_M = float(_PCFG.get("refine_tol_m", 0.03))
+PART_REFINE_DEG = float(_PCFG.get("refine_tol_deg", 10.0))
 
 
 # ---------------------------------------------------------------- config + meshes
@@ -83,10 +95,13 @@ class Mesh:
     """A model dir: vertices / faces / per-vertex colours (model.json `visuals` parts or `visual` + colour_rgb), dense
     area-weighted surface samples with normals (all faces) in a KD-tree, size and diameter."""
 
-    def __init__(self, model_dir, spacing=0.0015, seed=0):
+    def __init__(self, model_dir, spacing=0.0015, seed=0, part=None):
         self.dir = model_dir if os.path.isabs(model_dir) else os.path.join(MODELS, model_dir)
+        self.key = self.dir if part is None else f"{self.dir}:{part}"
         self.meta = json.load(open(os.path.join(self.dir, "model.json")))
         parts = self.meta.get("visuals") or [dict(mesh=self.meta["visual"], colour_rgb=self.meta.get("colour_rgb", [0.6] * 3))]
+        if part is not None:          # one visual mesh of the model (objects.yaml pose_part), same frame as the model
+            parts = [p for p in parts if p["mesh"] == part] or [dict(mesh=part, colour_rgb=self.meta.get("colour_rgb", [0.6] * 3))]
         V, F, C = [], [], []
         for p in parts:
             v, f = read_obj(os.path.join(self.dir, p["mesh"]))
@@ -117,10 +132,10 @@ class Mesh:
 _MESHES = {}
 
 
-def mesh(model_dir):
-    if model_dir not in _MESHES:
-        _MESHES[model_dir] = Mesh(model_dir)
-    return _MESHES[model_dir]
+def mesh(model_dir, part=None):
+    if (model_dir, part) not in _MESHES:
+        _MESHES[(model_dir, part)] = Mesh(model_dir, part=part)
+    return _MESHES[(model_dir, part)]
 
 
 # ---------------------------------------------------------------- small geometry
@@ -350,12 +365,12 @@ class FoundationPoseBackend:
         self.est = {}
 
     def _est(self, mdl):
-        if mdl.dir not in self.est:
+        if mdl.key not in self.est:
             tm = self.trimesh.Trimesh(mdl.V, mdl.F, vertex_colors=np.clip(np.hstack([mdl.C, np.ones((len(mdl.C), 1))]) * 255,
                                       0, 255).astype(np.uint8), process=False)
-            self.est[mdl.dir] = self.FP(model_pts=tm.vertices, model_normals=tm.vertex_normals, mesh=tm, scorer=self.scorer,
+            self.est[mdl.key] = self.FP(model_pts=tm.vertices, model_normals=tm.vertex_normals, mesh=tm, scorer=self.scorer,
                                         refiner=self.refiner, glctx=self.glctx, debug=0, debug_dir="/tmp/foundationpose_debug")
-        return self.est[mdl.dir]
+        return self.est[mdl.key]
 
     def register(self, mdl, rgb, depth, K, mask, top_k=TOP_K):
         """-> [(T_cam_obj 4x4, score)] best first (distinct hypotheses only)."""
@@ -474,7 +489,96 @@ def hyp_list(cands, n=12):
                  T=h["T"].round(5).tolist(), T_backend=h["T0"].round(5).tolist(), t_reg=h["t_reg"], t_icp=h["t_icp"],
                  cloud=h["used"], own=h.get("own"), mask_score=h.get("mask_score"), mask_iou=h.get("mask_iou"),
                  mask_views=h.get("mask_views"),
-                 mask_ok=h.get("mask_ok")) for h in cands[:n]]
+                 mask_ok=h.get("mask_ok"), part=h.get("part")) for h in cands[:n]]
+
+
+def _Rx(a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[1.0, 0, 0], [0, c, -s], [0, s, c]])
+
+
+def _Ry(a):
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, 0, s], [0, 1.0, 0], [-s, 0, c]])
+
+
+def part_candidates(T_part, pmdl, part, symmetry):
+    """Object poses (world) a posed part cannot tell apart: R = A F Rz(k 360/turns) about the part's bbox centre, with
+    F in {identity, end-over-end flip} (pose_part.flip, default on) and A in {identity, part x as the axis, part y as the
+    axis} (pose_part.axis_swap, default on: a squat part's axis is ambiguous); duplicates under the object's symmetry
+    dropped. The part mesh is in the object frame, so the identity candidate is T_part itself."""
+    turns = int(part.get("turns", 4))
+    Fs = [np.eye(3), _Rx(math.pi)] if part.get("flip", True) else [np.eye(3)]
+    As = [np.eye(3), _Ry(math.pi / 2), _Rx(math.pi / 2)] if part.get("axis_swap", True) else [np.eye(3)]
+    c = pmdl.centre
+    out = []
+    for A in As:
+        for F in Fs:
+            for k in range(turns):
+                R = A @ F @ _Rz(2 * math.pi * k / turns)
+                D = np.eye(4)
+                D[:3, :3], D[:3, 3] = R, c - R @ c
+                T = T_part @ D
+                if all(np.linalg.norm(T[:3, 3] - T2[:3, 3]) > 1e-4
+                       or sym_rot_err_deg(T[:3, :3], T2[:3, :3], symmetry) > 1.0 for T2 in out):
+                    out.append(T)
+    return out
+
+
+def merge_part_masks(vm_cam, pm_cam, obj, specs):
+    """One camera's masks for the full-mesh mask check of an object posed from its part: each part mask is added to the
+    object's instance mask it touches (a mask that missed the part, or a part seen without its object, still counts);
+    an untouched part mask becomes an extra instance mask; other objects' masks lose the part's pixels."""
+    out = dict(vm_cam)
+    n = 0
+    for pk, p in pm_cam.items():
+        if key_class(pk, specs) != obj:
+            continue
+        pd = ndimage.binary_dilation(p, iterations=2)
+        for k in list(out):
+            if key_class(k, specs) != obj:
+                out[k] = out[k] & ~p
+        mine = [(int((out[k] & pd).sum()), k) for k in out if key_class(k, specs) == obj]
+        best = max(mine) if mine else (0, None)
+        if best[0] > 0:
+            out[best[1]] = out[best[1]] | p
+        else:
+            n += 1
+            out[f"{obj}_{900 + n}"] = p
+    return out
+
+
+def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, mask_min):
+    """Object pose from a polished part pose: the best of part_candidates by the full-mesh mask check against the merged
+    masks (score, then IoU, then full-mesh depth consistency), then the full-mesh ICP on the object's cloud, kept only if
+    the part stays within the pose_part refine tolerances and the mask score and IoU do not drop. -> (T, mask check, info)."""
+    best = None
+    for i, T in enumerate(part_candidates(Tp, pmdl, part, sp["symmetry"])):
+        mc = mask_check.check(T, mdl, views, mvm, obj, specs, glctx, key_class)
+        q = depth_consistency(T, mdl, views)[0]
+        k = (mc["score"] if mc["score"] is not None else -1.0, mc["iou"] if mc["iou"] is not None else -1.0, q)
+        if best is None or k > best[0]:
+            best = (k, i, T, mc)
+    (ks, ki, kq), i, T, mc = best[0], best[1], best[2], best[3]
+    info = dict(T_part=Tp.round(5).tolist(), candidate=i, mask_score=mc["score"], mask_iou=mc["iou"], consistency=round(kq, 4),
+                refined=False)
+    if mc["score"] is not None and mc["score"] < mask_min:
+        return T, mc, info
+    Tr, st, used = polish(T, mdl, views, vm, obj, specs)
+    c = pmdl.centre
+    shift = float(np.linalg.norm((Tr[:3, :3] @ c + Tr[:3, 3]) - (T[:3, :3] @ c + T[:3, 3])))
+    turn = sym_rot_err_deg(Tr[:3, :3], T[:3, :3], sp["symmetry"])
+    mr = mask_check.check(Tr, mdl, views, mvm, obj, specs, glctx, key_class)
+    info.update(refine_shift_mm=round(shift * 1000, 2), refine_turn_deg=round(turn, 2), refine_mask_score=mr["score"],
+                refine_mask_iou=mr["iou"], refine_icp=st)
+    # the mask is the referee: the full-mesh ICP (depth of the whole object, unreliable where the part was needed) may
+    # move the part (a short part's position along its axis is weakly constrained by its own depth) as long as the
+    # silhouette agrees at least as well
+    if shift <= PART_REFINE_M and turn <= PART_REFINE_DEG and (mc["score"] is None or (
+            (mr["score"] or 0) >= mc["score"] - 0.02 and (mr["iou"] or 0) >= mc["iou"] - 0.01)):
+        info["refined"] = True
+        return Tr, mr, info
+    return T, mc, info
 
 
 def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
@@ -492,6 +596,8 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
     vmap = {v.name: v for v in views}
     t_views = time.time() - t0
     vm = {v.name: exclusive({k: v.mask(m) for k, m in load_masks(masks, v.name).items()}) for v in views}
+    pm = {v.name: exclusive({k: v.mask(m) for k, m in load_masks(masks, os.path.join(v.name, "part")).items()})
+          for v in views} if PART_ENABLED else {v.name: {} for v in views}
     be = foundationpose()
     out, per_obj = {}, {}
     for obj in objects:
@@ -500,40 +606,50 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
         n_inst = int(sp["instances"])
         mdl = mesh(sp["model"])
         mask_min = mask_check.min_score(obj, specs)
-        todo = sorted(((int((m & (vmap[c].depth > 0)).sum()), c, k) for c in vm for k, m in vm[c].items()
+        part = sp.get("pose_part") if PART_ENABLED else None
+        if part and not any(key_class(k, specs) == obj and m.sum() >= MIN_MASK_PX for c in pm for k, m in pm[c].items()):
+            part = None                                # part not segmented anywhere: the full mesh path
+        # rmdl / rvm: the mesh registered, polished and depth-scored and its masks (the part's, or the object's own)
+        rmdl, rvm = (mesh(sp["model"], part["mesh"]), pm) if part else (mdl, vm)
+        mvm = {c: merge_part_masks(vm[c], pm[c], obj, specs) for c in vm} if part else vm
+        todo = sorted(((int((m & (vmap[c].depth > 0)).sum()), c, k) for c in rvm for k, m in rvm[c].items()
                        if key_class(k, specs) == obj and m.sum() >= MIN_MASK_PX), reverse=True)
         cands, kept = [], []
-        d_min = max(0.02, 0.5 * float(np.min(mdl.size)))
-        todo = [(npx, cam, key, vm[cam][key]) for npx, cam, key in todo]
+        d_min = max(0.02, 0.5 * float(np.min(rmdl.size)))
+        todo = [(npx, cam, key, rvm[cam][key]) for npx, cam, key in todo]
         while todo:
             npx, cam, key, m = todo.pop(0)
             if npx < MIN_DEPTH_PX:
                 continue
             v = vmap[cam]
-            if any((m & visible_agree(k["T"], mdl, v)).sum() >= 0.5 * npx for k in kept):
+            if any((m & visible_agree(k["Treg"], rmdl, v)).sum() >= 0.5 * npx for k in kept):
                 continue                               # already explained by an accepted instance
             t2 = time.time()
             # depth outside the (dilated) mask is zeroed for the registration: a neighbouring copy of the same object
             # inside the refiner's crop (copies side by side) otherwise attracts it; the polish uses the full cloud
             dm = v.depth * ndimage.binary_dilation(m, iterations=MASK_DEPTH_DILATE) if MASK_DEPTH_DILATE >= 0 else v.depth
-            hy = be.register(mdl, v.rgb, dm, v.K, m)
+            hy = be.register(rmdl, v.rgb, dm, v.K, m)
             t_reg = time.time() - t2
             mine = []
             for T, s in hy:
                 t2 = time.time()
                 Tw = v.T_world_cam @ T
-                Tp, st, used = polish(Tw, mdl, views, vm, obj, specs)
-                q, n_agree = depth_consistency(Tp, mdl, views)
-                own = (m & visible_agree(Tp, mdl, v)).sum() / npx
-                mc = mask_check.check(Tp, mdl, views, vm, obj, specs, be.glctx, key_class)
+                Tp, st, used = polish(Tw, rmdl, views, rvm, obj, specs)
+                q, n_agree = depth_consistency(Tp, rmdl, views)
+                own = (m & visible_agree(Tp, rmdl, v)).sum() / npx
+                To, pinfo = Tp, None
+                if part:
+                    To, mc, pinfo = pose_from_part(Tp, rmdl, mdl, part, sp, views, vm, mvm, obj, specs, be.glctx, mask_min)
+                else:
+                    mc = mask_check.check(Tp, mdl, views, vm, obj, specs, be.glctx, key_class)
                 mok = mc["score"] is None or mc["score"] >= mask_min
-                mine.append(dict(T=Tp, T0=Tw, src=f"{cam}:{key}", backend_score=round(s, 4), consistency=round(q, 4),
+                mine.append(dict(T=To, Treg=Tp, T0=Tw, src=f"{cam}:{key}", backend_score=round(s, 4), consistency=round(q, 4),
                                  n_agree=n_agree, icp=st, used=used, own=round(float(own), 3), t_reg=round(t_reg, 3),
                                  t_icp=round(time.time() - t2, 3), mask_score=mc["score"], mask_iou=mc["iou"],
-                                 mask_views=mc["views"], mask_ok=mok))
+                                 mask_views=mc["views"], mask_ok=mok, part=pinfo))
                 per_view = ", ".join(f"{k} iou {r['iou']:.3f} p {r['precision']:.3f} r {r['recall']:.3f}"
                                      + ("" if r["checked"] else " (unchecked)") for k, r in mc["views"].items())
-                print(f"[mask_check] {obj} {cam}:{key} consistency {q:.3f} mask_score {mc['score']} mask_iou {mc['iou']} "
+                print(f"[mask_check] {obj}{' (from part)' if part else ''} {cam}:{key} consistency {q:.3f} mask_score {mc['score']} mask_iou {mc['iou']} "
                       f"[{per_view}] {'ok' if mok else f'REJECT (< {mask_min})'}", flush=True)
             mine = [c for c in mine if c["own"] >= 0.5] or mine
             if not mine:
@@ -549,12 +665,12 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                 # one mask over several copies (merged instances): register again on the part this pose leaves unexplained.
                 # Only a residual at least a quarter smaller than the mask (a pose that explains none of it, e.g. one of
                 # another region, would queue the same mask again forever): the splits shrink and terminate.
-                res = m & ~ndimage.binary_dilation(visible_agree(c["T"], mdl, v), iterations=3)
+                res = m & ~ndimage.binary_dilation(visible_agree(c["Treg"], rmdl, v), iterations=3)
                 res = ndimage.binary_opening(res, iterations=2)
                 n_res = int((res & (v.depth > 0)).sum())
                 if max(MIN_DEPTH_PX, 0.25 * npx) <= n_res <= 0.75 * npx and res.sum() >= MIN_MASK_PX:
                     todo.insert(0, (n_res, cam, key + "~rest", res))
-            ctr = c["T"][:3, :3] @ mdl.centre + c["T"][:3, 3]
+            ctr = c["Treg"][:3, :3] @ rmdl.centre + c["Treg"][:3, 3]
             near = [i for i, k in enumerate(kept) if np.linalg.norm(k["ctr"] - ctr) < d_min]
             c["ctr"], c["members"] = ctr, [c["src"]]
             if near:
@@ -578,14 +694,15 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                              tilt_deg=round(tilt_deg(T, sp["up_axis"]), 2), score=c["consistency"], icp=c["icp"],
                              mask_score=c["mask_score"], mask_iou=c["mask_iou"], mask_views=c["mask_views"],
                              n_points=c["icp"]["n"], views=c["used"], sources=c["members"],
-                             size=[round(float(x), 4) for x in mdl.size], hypotheses=hyp_list(cands))
+                             size=[round(float(x), 4) for x in mdl.size], hypotheses=hyp_list(cands),
+                             **({"part": c["part"]} if c.get("part") else {}))
         if not kept and n_inst == 1:
             out[obj] = dict(ok=False, object=obj, model=sp["model"], views=[], n_points=0,
                             hypotheses=hyp_list(cands),
                             error=f"no {obj} pose ({len(cands)} hypotheses, best consistency "
                                   f"{cands[0]['consistency'] if cands else None}, "
                                   f"{sum(not c['mask_ok'] for c in cands)} rejected by the mask check)")
-        per_obj[obj] = dict(s=round(time.time() - t1, 3), registrations=len({c["src"] for c in cands}))
+        per_obj[obj] = dict(s=round(time.time() - t1, 3), registrations=len({c["src"] for c in cands}), from_part=bool(part))
         for name in names:
             if name in out:
                 out[name]["runtime_s"] = per_obj[obj]["s"]

@@ -19,3 +19,8 @@ table_area: {x: [0.10, 0.99], y: [-0.975, 0.79]}
 # instance mask in each camera where they overlap (IoU >= min_overlap); per camera max(precision, recall); lowest over
 # those cameras < min_score -> hypothesis rejected
 mask_check: {min_score: 0.9, min_overlap: 0.05}
+# objects.yaml pose_part (perception/pose/estimator.py): pose an object from its opaque part (segmented on the part
+# prompt, registered + ICP on the part mesh), the full mesh's mask check picks the part's ambiguous turns / flips; the
+# full-mesh ICP refinement is kept only if the part moves <= refine_tol_m / turns <= refine_tol_deg and the mask check's
+# score and IoU do not drop. $POSE_PART=0|1 overrides.
+pose_part: {enabled: true, refine_tol_m: 0.03, refine_tol_deg: 10.0}

@@ -14,6 +14,11 @@
 #   grasps     optional offline PiperX grasps file in the model dir, grasps/<gripper>_<method>.npz (step 2:
 #              planning/grasps/candidates.py, which refuses it unless its meta mesh_sha256 is the mesh's; made with
 #              planning/grasps/antipodal.py, or graspgenx_generate.py); objects without one are not picked
+#   pose_part  optional: pose the object from an opaque part when the rest breaks depth (a clear body):
+#              {mesh: <one visual mesh of the model dir, in the object frame>, prompt: [part phrases], description: <SigLIP
+#              text>, turns (4), flip (true), axis_swap (true)}; the part is segmented + registered, the full mesh's mask
+#              check picks among the poses the part cannot tell apart (estimator.part_candidates); perception/config.yaml
+#              pose_part.enabled switches it ($POSE_PART)
 # Colours for render-and-compare come from model.json (colour_rgb, or per-part `visuals`).
 objects:
   plate:
@@ -43,6 +48,7 @@ objects:
     symmetry: z_continuous
     grasps: grasps/piperx_antipodal.npz
     zoom: {around: rack, pad: [0.5, 1.0, 0.5, 0.2], scale: 4.0}
+    pose_part: {mesh: vial_cap.obj, prompt: ["blue cap"], description: a blue screw cap}
   rack:
     prompt: ["yellow foam rack"]
     description: a yellow foam tube rack

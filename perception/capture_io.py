@@ -78,9 +78,12 @@ def zoom_instances(seg, rgb, dets, around, prompts, instances, pad=(0.5, 1.0, 0.
     return out
 
 
-def segment_capture(seg, frames, out_dir, prompts, cams=None, instances=None, zoom=()):
+def segment_capture(seg, frames, out_dir, prompts, cams=None, instances=None, zoom=(), parts=None):
     """Segment every camera of `frames`; writes <out>/<cam>/{<obj>_mask.png,detections.json,overlay.png}.
-    instances: {obj: max_n} -> masks <obj>_1.. (Segmenter.segment)."""
+    instances: {obj: max_n} -> masks <obj>_1.. (Segmenter.segment).
+    parts: optional second pass for objects.yaml `pose_part` (an opaque part of an object, segmented on its own prompt):
+    {prompts: {obj: [part phrases]}, instances, descriptions: {obj: part text}, zoom: [(obj, around, kwargs)]}
+    -> <out>/<cam>/part/{<obj>[_i]_mask.png,...} (mask keys = the object's, so the estimator pairs them)."""
     res = {}
     for cam in cams or frames.names():
         rgb = frames[cam]["rgb"]
@@ -90,23 +93,46 @@ def segment_capture(seg, frames, out_dir, prompts, cams=None, instances=None, zo
             if len(z) > sum(k.rsplit("_", 1)[0] == obj for k in dets):
                 dets = {k: v for k, v in dets.items() if k.rsplit("_", 1)[0] != obj} | z
         res[cam] = save_result(out_dir, cam, rgb, dets, dict(seg.timings), seg.name)
+        if parts:
+            old = getattr(seg, "descriptions", None)
+            if old is not None:
+                seg.descriptions = {**old, **parts["descriptions"]}
+            try:
+                pinst = parts["instances"]
+                pd = seg.segment(rgb, parts["prompts"], pinst) if pinst else seg.segment(rgb, parts["prompts"])
+                for obj, around, kw in parts["zoom"]:
+                    z = zoom_instances(seg, rgb, dets, around, {obj: parts["prompts"][obj]}, {obj: pinst[obj]}, **kw)
+                    if len(z) > sum(k.rsplit("_", 1)[0] == obj for k in pd):
+                        pd = {k: v for k, v in pd.items() if k.rsplit("_", 1)[0] != obj} | z
+            finally:
+                if old is not None:
+                    seg.descriptions = old
+            res[cam]["parts"] = save_result(out_dir, os.path.join(cam, "part"), rgb, pd, dict(seg.timings), seg.name)["objects"]
     return res
 
 
-def segment_objects(seg, frames, out_dir, objects, specs, cams=None, zoom=False):
+def segment_objects(seg, frames, out_dir, objects, specs, cams=None, zoom=False, parts=True):
     """segment_capture with everything taken from objects.yaml specs (perception/pose/estimator.load_specs): prompts,
-    instances, SigLIP descriptions, and (zoom=True, real scene camera) the optional zoom crops."""
+    instances, SigLIP descriptions, (zoom=True, real scene camera) the optional zoom crops, and (parts=True) the
+    `pose_part` prompts of the objects that have one."""
     prompts = {o: list(specs[o]["prompt"]) for o in objects}
     inst = {o: int(specs[o]["instances"]) for o in objects if int(specs[o].get("instances", 1)) > 1}
     zm = [(o, specs[o]["zoom"]["around"], {k: v for k, v in specs[o]["zoom"].items() if k != "around"})
           for o in objects if zoom and specs[o].get("zoom") and specs[o]["zoom"]["around"] in objects]
+    po = [o for o in objects if parts and specs[o].get("pose_part")]
+    pp = None
+    if po:
+        pp = dict(prompts={o: list(specs[o]["pose_part"]["prompt"]) for o in po},
+                  instances={o: inst[o] for o in po if o in inst},
+                  descriptions={o: specs[o]["pose_part"]["description"] for o in po if specs[o]["pose_part"].get("description")},
+                  zoom=[(o, a, kw) for o, a, kw in zm if o in po and o in inst])
     old = getattr(seg, "descriptions", None)
     if old is not None:
         seg.descriptions = {**old, **{o: specs[o]["description"] for o in objects if specs[o].get("description")}}
     try:
         # zoom_instances needs an instance count for the zoomed object
         return segment_capture(seg, frames, out_dir, prompts, cams, instances=inst or None,
-                               zoom=[(o, a, kw) for o, a, kw in zm if o in inst])
+                               zoom=[(o, a, kw) for o, a, kw in zm if o in inst], parts=pp)
     finally:
         if old is not None:
             seg.descriptions = old

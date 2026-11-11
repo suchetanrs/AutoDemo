@@ -46,7 +46,7 @@ def perceive(seg, frames, scene, out, zoom=False, render=True, rerun=RERUN, pose
     specs, scenes = estimator.load_specs()
     objs = scenes[scene]
     masks = os.path.join(out, "masks")
-    sg = segment_objects(seg, frames, masks, objs, specs, zoom=zoom)
+    sg = segment_objects(seg, frames, masks, objs, specs, zoom=zoom, parts=estimator.PART_ENABLED)
     t1 = time.time()
     est = estimator.estimate_capture(frames, masks, objs, specs, cams=pose_cams or None)
     fl = est["_meta"].get("floor")
