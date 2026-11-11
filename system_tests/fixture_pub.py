@@ -11,9 +11,10 @@ Published unchanged, re-stamped with ONE stamp per round (now), at --rate Hz unt
 The tf is what robot_state_publisher publishes from the rig URDF (planning/robot_description/urdf/bimanual_rig.urdf, the
 sim's too) at the fixture's joint states: one transform per joint, fixed joints static. Real fixtures also hold the rig's
 recorded tf, which is NOT played: the rig's tf_publisher still has the uncalibrated scene camera pose (36 mm / 9.8 deg off
-the measured one in our URDF, real_rig/description/measured.yaml). Sim fixtures record the camera joints their images were
-rendered with (meta_raw.json camera_joints: URDF name -> parent, child, xyz, rpy); those origins replace the URDF's, so a
-later camera-pose change in the URDF does not make old sim images inconsistent with their tf.
+the measured one in our URDF, real_rig/description/measured.yaml). Sim fixtures record the joint origins on the camera chains
+their images were rendered with (meta_raw.json camera_joints: URDF name -> parent, child, xyz, rpy; camera joints + the arm
+joints and mounts a wrist camera rides on); those origins replace the URDF's, so a later camera-pose or arm calibration
+change in the URDF does not make old sim images inconsistent with their tf.
 
   python3 -m system_tests.fixture_pub DIR [--rate 5]     (pose image or any Jazzy image with rclpy; ROS env from run.sh)
 """
