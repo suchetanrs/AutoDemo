@@ -10,7 +10,7 @@ MoveIt 2 planning, a closed-loop table-clean executor, skills + an LLM task plan
 | `simulation/` | the rig in Gazebo Kura + MuJoCo behind the real rig's ROS 2 interface ([`simulation/README.md`](simulation/README.md)): `gz/` (one image Kura + ROS 2 Jazzy + ros_gz: `build_gz.sh`, `docker/`; sources + workspaces in `ThirdParty/gazebo/`, `ThirdParty/ros_gz/`), `launch_sim.sh`, rig/world generator + in-sim controller (`rig/`), `ros/` (ros_gz bridge config, the rig-interface node), sim robot backend (`backends.py`, a ROS 2 client) | anything |
 | `perception/` | step 1: `segmentation/`, `pose/` (generic 6D pose of any mesh: `estimator.py`, `relations.py`, `rgbd.py`, overlays, Rerun view), `node.py` (the ROS 2 node: services + detections), `ros_capture.py` (camera topics + tf), `capture_io.py`, `docker/` (the pose image) | assets |
 | `planning/` | MoveIt + PiperX only: `config/`, `robot_description/`, `server/` (the planning ROS 2 node: task-agnostic actions + services over MoveIt), `interfaces/` (their types), `client.py` (rclpy client for task code, no MoveIt), `poses.py`, `piperx_kin.py`, `docker/`, `grasps/` (PiperX grasps on model meshes: offline antipodal sampler / GraspGen-X config + generator, metrics, MP4 renderer -> `assets/<m>/grasps/*.npz` (objects.yaml `grasps`); run time: `candidates.py` = load + step-1 pose + task rule + rank, used by both pick tasks) | - |
-| `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `pick_planner.py` | perception, planning |
+| `execution/` | `interfaces.py` (CameraSource, RobotExecutor), `table_clean_loop.py`, `vial_task.py` | perception, planning |
 | `tasks/` | `skills/` (registry + skills), `planner/` (LLM task planner) | execution, perception, planning |
 | `tools/` | `run.sh`, `entry.py` (`--backend sim\|real` factory), `tests/`, `reports/`, scorer, fixtures | anything |
 | `ThirdParty/` | third-party modules, one folder each with `MANIFEST` + `patches/` (table: `ThirdParty/README.md`): `gazebo/` (Kura `kura.repos`, 3 patches, git-ignored workspace `ws/`), `agx_arm_urdf/` (AgileX PiperX meshes, MIT), `foundationpose/`, `nvdiffrast/`, `pytorch3d/` (pose image), `graspgenx/` (offline grasps); `fetch.sh` clones the pinned sources into `<module>/src` (git-ignored) and applies the patches | - |
@@ -120,7 +120,7 @@ of the rig's robot_description is set to the rig's `/tf_static` (they agree: 0 o
 camera height/pitch/roll, floor height, side walls). Deterministic (`--check` regenerates and
 compares). Nothing in `planning/robot_description/urdf/bimanual_rig.urdf`, `cameras.yaml` or
 `rig_geometry.json` is edited by hand; `gen_piperx_rig.py`, `piperx_kin` (`GEOMETRY`, `START`),
-MoveIt (`BENCH`), `pick_planner` / `table_clean_loop` / `perception/pose/rgbd.py` (lightbox extents, floor) read them.
+MoveIt (`BENCH`), `table_clean_loop` / `perception/pose/rgbd.py` (lightbox extents, floor) read them.
 
 ```bash
 python3 real_rig/description/gen_rig_description.py            # regenerate from rig_snapshot/ + measured.yaml
@@ -230,21 +230,23 @@ cameras to the wrist cams; `--jitter SEED` moves the objects (+-2 cm, +-10 deg) 
 
 ## Closed-loop table cleaning from perception (`./run.sh table-clean`, task 7)
 
-Capture -> step 1 (masks, 6D poses, bin drop point, relations) -> pick, carry, drop, home -> re-capture,
-until no plate / bowl is detected outside the bin. No sim ground truth in the loop: the loop process runs in the
-MoveIt image, which has no Gazebo bindings, and sees the world only through camera captures, joint states and the
+Perceive (perception node: 6D poses, in_bin, supports) -> load the planning scene -> pick the first object on the
+table that nothing stands on (choose_grasp over its generated grasps, approach, close, lift), carry, drop over the bin,
+home -> perceive again, until no object is left on the table. ROS 2 only (perception + planning nodes,
+`planning/client.py`); no MoveIt import in execution/. No sim ground truth in the loop: the loop process runs in the
+MoveIt image, which has no Gazebo bindings, and sees the world only through perception, joint states and the
 gripper opening. Sim GT is read only by the scorer at the end of each episode.
 
 ```bash
 ./run.sh table-clean         # one episode (TC_JITTER=seed, TC_YAW=plate deg): output/table_clean/ep1/
-# scored regression episodes (planner -> skills -> this loop): ./run.sh test-e2e | test-full (tools/README.md)
+# scored regression episodes (this loop + scorer): ./run.sh test-e2e | test-full (tools/README.md)
 ```
 
 ```
  sim image (per episode)                MoveIt image (per episode)           pose image (whole run)
  gz sim + ros_gz + sim_rig  <--ROS 2--> execution/table_clean_loop.py  --ROS 2-->  perception node /perception/perceive/table
-   capture -> <ep>/cap<k>/              MoveItPy (planning scene from           masks, 6D poses, in_bin
-   table_clean_score.py (GT, scorer)      perception; candidates: pick_planner) -> <ep>/cap<k>/perception.json
+   rig interface + cameras              planning node /planning (MoveIt;        masks, 6D poses, in_bin, supports
+   table_clean_score.py (GT, scorer)      scene from perception)              -> <ep>/loop/perceive_<k>/
    system_tests/sim_test.py (MP4, verdict)
 ```
 
