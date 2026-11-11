@@ -113,6 +113,15 @@ class VialTask:
                 self.pc.add_box(f"laid_tube_{i}", T, (2 * VIAL["cap_radius"], 2 * VIAL["cap_radius"], VIAL["length"]))
         placed.clear()
 
+    @staticmethod
+    def lying_in(res, names, used):
+        """Dishes (names, positions used) with a lying tube: perception's dish, or the tube centre within 5 cm of a
+        used dish (perception misses a dish now and then, and names dishes positionally then)."""
+        lying = [v for v in res["vials"] if v.get("lying")]
+        c = [np.asarray(v["T_obj"])[:2, 3] + np.asarray(v["T_obj"])[:2, 2] * VIAL["length"] / 2 for v in lying]
+        return ({v["dish"] for v in lying if v["dish"]}
+                | {n for n, u in zip(names, used) if any(np.linalg.norm(x - u) < 0.05 for x in c)})
+
     def run(self, max_tubes=0, plan_only=False):
         t0 = time.time()
         self.ctx.wait_start()
@@ -126,12 +135,12 @@ class VialTask:
                 res, dt = self.perceive("perceive" if rnd == 0 else "verify" if rnd == 1 else f"verify_{rnd}")
                 summary.setdefault("perceive_s", dt)
                 if rnd:         # verify: a tube lying in every dish used
-                    seen = {v["dish"] for v in res["vials"] if v.get("lying") and v["dish"]}
+                    seen = self.lying_in(res, names, used)
                     if not all(d in seen for d in names):       # closed fingers hide part of the tray from the wrist
                         for a in ("left", "right"):             # cams: look again with the hands open
                             self.pc.open(a)
                         r2, _ = self.perceive(f"verify_{rnd}_open")
-                        seen |= {v["dish"] for v in r2["vials"] if v.get("lying") and v["dish"]}
+                        seen |= self.lying_in(r2, names, used)
                         for a in ("left", "right"):
                             self.pc.close(a)
                     summary["verified"] = all(d in seen for d in names)
