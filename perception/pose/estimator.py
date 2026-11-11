@@ -11,6 +11,9 @@ Pipeline (estimate_capture, one capture = several calibrated RGB-D cameras + ins
   2. every hypothesis: short generic 6-DoF point-to-plane ICP of the mesh on the object's cloud fused over all cameras
      (depth inside that object's masks, normals facing the camera that saw the point);
   3. score = depth consistency of the posed mesh rendered into every camera (agreeing / (agreeing + seen-through));
+     mask check (perception/pose/mask_check.py): the posed mesh's silhouette vs the object's 2D instance mask in every
+     camera that has one (IoU, precision, recall); a hypothesis below perception/config.yaml mask_check.min_score is
+     rejected (the next hypothesis / mask is tried);
      candidates of one object from all cameras/masks are clustered by position (one cluster = one physical instance:
      instance masks are not matched across cameras) and the best of each cluster is kept (up to `instances`);
   4. symmetry canonicalisation from the metadata (canonicalize): z_continuous -> mesh x closest to world x;
@@ -36,7 +39,7 @@ from PIL import Image
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from perception.pose import rgbd
+from perception.pose import mask_check, rgbd
 
 MODELS = rgbd.MODELS
 OBJECTS_YAML = os.path.join(MODELS, "objects.yaml")
@@ -469,7 +472,9 @@ def gated_cloud(T, mdl, views, vm, obj, specs, frac=0.3):
 def hyp_list(cands, n=12):
     return [dict(src=h["src"], consistency=h["consistency"], backend_score=h["backend_score"], icp=h["icp"],
                  T=h["T"].round(5).tolist(), T_backend=h["T0"].round(5).tolist(), t_reg=h["t_reg"], t_icp=h["t_icp"],
-                 cloud=h["used"], own=h.get("own")) for h in cands[:n]]
+                 cloud=h["used"], own=h.get("own"), mask_score=h.get("mask_score"), mask_iou=h.get("mask_iou"),
+                 mask_views=h.get("mask_views"),
+                 mask_ok=h.get("mask_ok")) for h in cands[:n]]
 
 
 def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
@@ -478,7 +483,8 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
     Instance masks are visited largest first; a mask that an accepted instance already explains (>= half of it) is not
     registered again; the search for a single-instance object stops at the first pose with consistency >= good.
     -> {instance key (key, or key_1.. when instances > 1): {ok, T_obj (4x4 list, world, canonical), pose{x,y,z,yaw_deg},
-        tilt_deg, score, n_points, views, size, hypotheses, runtime_s, object, model}}
+        tilt_deg, score, mask_score + mask_iou (mask check, lowest over the checked views), mask_views, n_points, views, size,
+        hypotheses, runtime_s, object, model}}
        + "_meta" {views, views_s, per_object, floor, total_s}."""
     t0 = time.time()
     specs = specs or load_specs()[0]
@@ -493,6 +499,7 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
         sp = specs[obj]
         n_inst = int(sp["instances"])
         mdl = mesh(sp["model"])
+        mask_min = mask_check.min_score(obj, specs)
         todo = sorted(((int((m & (vmap[c].depth > 0)).sum()), c, k) for c in vm for k, m in vm[c].items()
                        if key_class(k, specs) == obj and m.sum() >= MIN_MASK_PX), reverse=True)
         cands, kept = [], []
@@ -518,13 +525,23 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                 Tp, st, used = polish(Tw, mdl, views, vm, obj, specs)
                 q, n_agree = depth_consistency(Tp, mdl, views)
                 own = (m & visible_agree(Tp, mdl, v)).sum() / npx
+                mc = mask_check.check(Tp, mdl, views, vm, obj, specs, be.glctx, key_class)
+                mok = mc["score"] is None or mc["score"] >= mask_min
                 mine.append(dict(T=Tp, T0=Tw, src=f"{cam}:{key}", backend_score=round(s, 4), consistency=round(q, 4),
                                  n_agree=n_agree, icp=st, used=used, own=round(float(own), 3), t_reg=round(t_reg, 3),
-                                 t_icp=round(time.time() - t2, 3)))
+                                 t_icp=round(time.time() - t2, 3), mask_score=mc["score"], mask_iou=mc["iou"],
+                                 mask_views=mc["views"], mask_ok=mok))
+                per_view = ", ".join(f"{k} iou {r['iou']:.3f} p {r['precision']:.3f} r {r['recall']:.3f}"
+                                     + ("" if r["checked"] else " (unchecked)") for k, r in mc["views"].items())
+                print(f"[mask_check] {obj} {cam}:{key} consistency {q:.3f} mask_score {mc['score']} mask_iou {mc['iou']} "
+                      f"[{per_view}] {'ok' if mok else f'REJECT (< {mask_min})'}", flush=True)
             mine = [c for c in mine if c["own"] >= 0.5] or mine
             if not mine:
                 continue
             cands += mine
+            mine = [c for c in mine if c["mask_ok"]]      # silhouette disagrees with the masks: not that pose
+            if not mine:
+                continue
             c = max(mine, key=lambda c: (c["consistency"], c["n_agree"]))
             if c["consistency"] < MIN_SCORE:
                 continue
@@ -559,13 +576,15 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                              pose=dict(x=round(float(T[0, 3]), 4), y=round(float(T[1, 3]), 4), z=round(float(T[2, 3]), 4),
                                        yaw_deg=round(math.degrees(math.atan2(T[1, 0], T[0, 0])), 2)),
                              tilt_deg=round(tilt_deg(T, sp["up_axis"]), 2), score=c["consistency"], icp=c["icp"],
+                             mask_score=c["mask_score"], mask_iou=c["mask_iou"], mask_views=c["mask_views"],
                              n_points=c["icp"]["n"], views=c["used"], sources=c["members"],
                              size=[round(float(x), 4) for x in mdl.size], hypotheses=hyp_list(cands))
         if not kept and n_inst == 1:
             out[obj] = dict(ok=False, object=obj, model=sp["model"], views=[], n_points=0,
                             hypotheses=hyp_list(cands),
                             error=f"no {obj} pose ({len(cands)} hypotheses, best consistency "
-                                  f"{cands[0]['consistency'] if cands else None})")
+                                  f"{cands[0]['consistency'] if cands else None}, "
+                                  f"{sum(not c['mask_ok'] for c in cands)} rejected by the mask check)")
         per_obj[obj] = dict(s=round(time.time() - t1, 3), registrations=len({c["src"] for c in cands}))
         for name in names:
             if name in out:

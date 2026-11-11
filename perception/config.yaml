@@ -15,3 +15,7 @@ tf_timeout_s: 1.0             # wait this long for tf at the image stamp
 timeout_s: 60                 # grab() gives up after this (it retries until a full set with tf arrives)
 # table plane fit (rgbd.LIGHTBOX): world x / y range of the lightbox's inner faces (= the rig's rig_geometry.json lightbox_inner)
 table_area: {x: [0.10, 0.99], y: [-0.975, 0.79]}
+# FoundationPose mask check (perception/pose/mask_check.py): every pose hypothesis' rendered silhouette vs the object's 2D
+# instance mask in each camera where they overlap (IoU >= min_overlap); per camera max(precision, recall); lowest over
+# those cameras < min_score -> hypothesis rejected
+mask_check: {min_score: 0.9, min_overlap: 0.05}

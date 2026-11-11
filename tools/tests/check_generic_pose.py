@@ -14,7 +14,7 @@ import sys
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-GENERIC = [os.path.join(ROOT, "perception", *p) for p in (("pose", "estimator.py"), ("pose", "rgbd.py"), ("pose", "overlay.py"),
+GENERIC = [os.path.join(ROOT, "perception", *p) for p in (("pose", "estimator.py"), ("pose", "rgbd.py"), ("pose", "overlay.py"), ("pose", "mask_check.py"),
                                                            ("pose", "rerun_view.py"), ("capture_io.py",))]
 REMOVED = [os.path.join(ROOT, "perception", "pose", f) for f in ("grasp_pose.py", "vial_pose.py", "grasp_render.py")]
 sys.path.insert(0, ROOT)

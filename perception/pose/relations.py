@@ -139,6 +139,7 @@ def table_results(res, specs, objects, floor=None):
         d = dict(object=obj, ok=True, T_obj=T.round(6).tolist(), pose=pose_dict(T), tilt_deg=round(tilt(r, specs), 2),
                  table_z=round(tz, 4), base_above_table=round(float(T[2, 3]) - tz, 4),
                  size=[round(float(v), 4) for v in m.meta.get("size", m.size)], confidence=r["score"],
+                 mask_score=r.get("mask_score"), mask_iou=r.get("mask_iou"),
                  n_points=r["n_points"], views=r["views"], runtime_s=r.get("runtime_s"),
                  fit=r.get("icp"), init=dict(sources=r.get("sources")), hypotheses=r.get("hypotheses", [])[:5])
         if specs[obj].get("role") == "container":
@@ -197,13 +198,15 @@ def vials_results(res, specs, objects, floor=None):
                 slot_of[i] = name
             slots.append(dict(name=name, xy=p[:2].round(4).tolist(), occupied=bool(occ)))
         rack = dict(ok=True, T_obj=T.round(6).tolist(), pose=pose_dict(T), size=m.meta.get("size", m.size.tolist()),
-                    n_points=h["n_points"], views=h["views"], slots=slots, score=h["score"], fit=h.get("icp"))
+                    n_points=h["n_points"], views=h["views"], slots=slots, score=h["score"],
+                    mask_score=h.get("mask_score"), mask_iou=h.get("mask_iou"), fit=h.get("icp"))
     dishes = []
     for d in recs:
         T, m = T_of(d), mdl_of(d)
         dishes.append(dict(T_obj=T.round(6).tolist(), pose=pose_dict(T), size=m.meta.get("size", m.size.tolist()),
                            inner_floor=m.meta.get("inner_floor", m.size[:2].tolist()), n_points=d["n_points"], views=d["views"],
-                           score=d["score"], fit=d.get("icp"), _r=d))
+                           score=d["score"],
+                           mask_score=d.get("mask_score"), mask_iou=d.get("mask_iou"), fit=d.get("icp"), _r=d))
     for dd, n in zip(dishes, dish_names([np.array(dd["T_obj"])[:2, 3] for dd in dishes])):
         dd["name"] = n
     vials, k_table = [], 0
@@ -225,7 +228,8 @@ def vials_results(res, specs, objects, floor=None):
         top = world_point(r, m.hi[2] * est.axis_vec(specs[r["object"]].get("up_axis", "z")))
         vials.append(dict(name=name, location=loc, slot=slot, dish=dish, T_obj=T.round(6).tolist(), pose=pose_dict(T, yaw=False),
                           centre=ctr.round(4).tolist(), lying=bool(tl < LYING_MAX_DEG), tilt_deg=round(tl, 1), axis_from="pose",
-                          cap_top_z=round(float(top[2]), 4), n_points=r["n_points"], views=r["views"], score=r["score"]))
+                          cap_top_z=round(float(top[2]), 4), n_points=r["n_points"], views=r["views"], score=r["score"],
+                          mask_score=r.get("mask_score"), mask_iou=r.get("mask_iou")))
     for dd in dishes:
         dd["occupied"] = any(v["dish"] == dd["name"] for v in vials)
         dd.pop("_r")
@@ -234,7 +238,8 @@ def vials_results(res, specs, objects, floor=None):
         s = supports[0]
         T, m = T_of(s), mdl_of(s)
         tray = dict(ok=True, T_obj=T.round(6).tolist(), pose=pose_dict(T), size=m.meta.get("size", m.size.tolist()),
-                    n_points=s["n_points"], views=s["views"], score=s["score"], fit=s.get("icp"))
+                    n_points=s["n_points"], views=s["views"], score=s["score"],
+                    mask_score=s.get("mask_score"), mask_iou=s.get("mask_iou"), fit=s.get("icp"))
     ref = np.array(rack["T_obj"])[:2, 3] if rack.get("ok") else (0.5, 0.0)
     tz = plane_z(floor, *ref)
     return dict(vials=vials, rack=rack, dishes=sorted(dishes, key=lambda d: d["name"]), tray=tray,
