@@ -5,7 +5,8 @@ execution/skills/: the LEFT arm picks a tube by the cap, hands it to the RIGHT a
   perceive_scene -> load_scene -> per tube (nearest the left arm first):
     pick_vial_from_rack(left) -> transfer_vial_to_other_arm() -> place_vial_in_tray(right, free dishes nearest the
     right arm first); a failure -> go_home(both), stop
-  -> perceive again: verify (tubes lying in the dishes used) and one more round (scene reloaded, the tubes laid down
+  -> perceive again: verify (tubes lying in the dishes used; a miss -> a second look with both hands open, the
+     closed fingers hide part of the tray from the wrist cams) and one more round (scene reloaded, the tubes laid down
      kept as boxes) for tubes still in the rack that the first call missed -> "[loop] LOOP_END {...}" on the status topic.
 
   python3 -m execution.vial_task --out DIR [--max-tubes N] [--plan-only]      (MoveIt image: rclpy + planning_interfaces)
@@ -126,6 +127,13 @@ class VialTask:
                 summary.setdefault("perceive_s", dt)
                 if rnd:         # verify: a tube lying in every dish used
                     seen = {v["dish"] for v in res["vials"] if v.get("lying") and v["dish"]}
+                    if not all(d in seen for d in names):       # closed fingers hide part of the tray from the wrist
+                        for a in ("left", "right"):             # cams: look again with the hands open
+                            self.pc.open(a)
+                        r2, _ = self.perceive(f"verify_{rnd}_open")
+                        seen |= {v["dish"] for v in r2["vials"] if v.get("lying") and v["dish"]}
+                        for a in ("left", "right"):
+                            self.pc.close(a)
                     summary["verified"] = all(d in seen for d in names)
                     summary["verify"] = dict(placed=names, lying_tubes_seen_in=sorted(seen))
                 failed = any(not r["outcome"].startswith("released") for r in summary["tubes"])
