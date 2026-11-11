@@ -5,7 +5,7 @@ the cap, hands it to the RIGHT arm (body grasp at the CoM, perpendicular to the 
 ROS 2 only: perception node (/perception/perceive/vials -> /perception/scene facts) and planning node
 (planning/client.py PlannerClient). No MoveIt here; works the same against the sim or the rig.
 
-  perceive once -> load_scene once -> per tube (nearest the left arm first):
+  perceive -> load_scene -> per tube (nearest the left arm first):
     pick      left: choose_grasp over the vial's generated cap grasps (CAP_RULE) -> pre-grasp, straight approach,
               close (2 N), attach, straight lift out of the rack
     handover  left: a reachable handover pose (centre x heading turn x tilt about k = axis x left jaw, smallest left
@@ -16,7 +16,8 @@ ROS 2 only: perception node (/perception/perceive/vials -> /perception/scene fac
     place     right: choose_grasp over lying places on the free dishes (tube centre over the dish centre, axis
               horizontal along a diagonal, hand rolled about the axis) -> carry to 8 cm before it, straight down,
               open, retreat, home
-  -> verify with one perception call (tubes lying in the dishes used) -> "[loop] LOOP_END {...}" on the status topic.
+  -> perceive again: verify (tubes lying in the dishes used) and one more round (scene reloaded, the tubes laid down
+     kept as boxes) for tubes still in the rack that the first call missed -> "[loop] LOOP_END {...}" on the status topic.
 
   python3 -m execution.vial_task --out DIR [--max-tubes N] [--plan-only]      (MoveIt image: rclpy + planning_interfaces)
 """
@@ -55,6 +56,7 @@ HANDOVER_S = 60.0       # handover search budget (left pose x right body grasp c
 PLACE_CLEAR = (0.015, 0.020)    # lowest point of the lying tube over the dish floor (fingertips reach 2.6 mm past it)
 PLACE_PSI = (45, 135, -45, -135, 30, 60, 120, 150, -30, -60, -120, -150)   # tube axis in the dish frame [deg]
 PLACE_ROLL, PLACE_TILT_MAX = 15, 65     # hand roll step about the tube axis; approach at most 65 deg from straight down
+CAP_CLEAR = 0.002       # extra jaw opening a side in the cap approach check (execution tracks the plan only to ~1 mm)
 VIAL = json.loads((ASSETS / "vial" / "model.json").read_text())
 DISH_FLOOR = json.loads((ASSETS / "dish" / "model.json").read_text())["floor"]
 BASE = {a: np.array(GEOMETRY["arm_base"][a][:2]) for a in ("left", "right")}
@@ -62,6 +64,7 @@ BASE = {a: np.array(GEOMETRY["arm_base"][a][:2]) for a in ("left", "right")}
 # the right wrist camera just above them (the padded check fails the first cm of any retreat; executed path is checked
 # unpadded and reported: collisions in vial_summary.json)
 RIGHT_HAND = ["right_gripper_link1", "right_gripper_link2", "right_gripper_base", "cam_305g_b_link"]
+ROUNDS = 2              # perceive -> tubes, again for tubes a perception call missed (each call also verifies)
 STATUS = "/table_clean/status"      # progress lines; the scorer waits for "[loop] LOOP_END"
 
 
@@ -145,7 +148,7 @@ class VialTask:
         os.makedirs(out, exist_ok=True)
         self.pc = PlannerClient(wait=180)
         n = self.pc.node
-        self.t, self.jaw, self.facts = 0.0, {}, None
+        self.t, self.jaw, self.facts, self.support = 0.0, {}, None, []
         self.status = n.create_publisher(String, STATUS, 10)
         for a in ("left", "right"):
             n.create_subscription(JointState, f"/{a}/joint_states", lambda m, a=a: self._on_js(a, m), qos_profile_sensor_data)
@@ -229,8 +232,9 @@ class VialTask:
     # ------------------------------------------------------------ one tube
     def pick(self, rec, vid, T_v, rack):
         """Left: cap grasp from the rack, lift. -> (cap grasp width, left TCP at the lift end)."""
-        g = self.choose(rec, "cap grasp", "left", vid, candidates("vial", T_v, CAP_RULE, arm="left"),
-                        pre_distance=PRE, check_approach=True)
+        cands = candidates("vial", T_v, CAP_RULE, arm="left")
+        g = self.choose(rec, "cap grasp", "left", vid, cands, pre_distance=PRE, check_approach=True,
+                        pre_width=max(c["width"] for c in cands) + OPEN_CAP + 2 * CAP_CLEAR)
         if not g["ok"]:
             raise Fail(f"no motion plan: cap grasp: {g['message'][:200]}")
         w = g["width"]
@@ -317,18 +321,18 @@ class VialTask:
         self.sleep(1.0)
         self.pc.detach(vid, "right")
         T = matrix(r["final_poses"]["right"])
-        self.move(rec, "right_retreat", self.retreat("right", [vid, d["id"]], (back(T, PRE), up(T, 0.06))))
+        self.move(rec, "right_retreat", self.retreat("right", [vid, d["id"]] + self.support, (back(T, PRE), up(T, 0.06))))
         self.move(rec, "right_home", self.pc.home("right"))
         self.grip(rec, "right", 0.0)
         return d
 
     def retreat(self, arm, touch, targets):
-        """First straight retreat that plans (the hand may touch what it just let go of)."""
+        """First straight retreat that plans (the hand may touch what it just let go of), else a free move home."""
         for T_r in targets:
             r = self.pc.move_ee(arm, T_r, linear=True, speed="retreat", touch=touch)
             if r["ok"]:
-                break
-        return r
+                return r
+        return self.pc.move_joints(arm, "home", touch=touch)
 
     def recover(self, vid, near):
         """After a failure: nothing held in the scene, grippers open, both arms home (the hands may touch the objects
@@ -336,68 +340,103 @@ class VialTask:
         self.pc.detach(vid)
         for arm in ("left", "right"):
             self.pc.open(arm, OPEN_W)
-        r = self.pc.move_joints("both", "home", touch=[vid] + near)
+        r = self.pc.move_joints("both", "home", touch=[vid] + near + self.support)
         for arm in ("left", "right"):
             self.pc.close(arm)
         return r["ok"]
 
     # ------------------------------------------------------------ episode
+    def tubes(self, summary, res, used, placed, max_tubes, plan_only, rack_only):
+        """One round: load the scene from the last perception call, every tube still in the rack (nearest the left
+        arm first) into a free dish (nearest the right arm first); stops at the first failure. rack_only (a later
+        round): only tubes seen in the rack, the scene objects kept (+ the new detections)."""
+        sc = self.pc.load_scene(timeout=30, keep_existing=rack_only)
+        if not sc["ok"]:
+            raise Fail(f"load_scene: {sc['message']}")
+        ids = {o: self.pc.object_pose(o)["T"] for o in sc["object_ids"]}
+
+        def scene_id(T):        # perception names (vial_<slot>, dish_<n>) -> scene ids (detection ids): same pose
+            T = np.asarray(T, float)
+            o = min(ids, key=lambda o: np.linalg.norm(ids[o][:3, 3] - T[:3, 3]))
+            return o if np.linalg.norm(ids[o][:3, 3] - T[:3, 3]) < 0.005 else None
+        tubes = sorted((v for v in res["vials"] if v["location"] in (("rack",) if rack_only else ("rack", "table"))
+                        and scene_id(v["T_obj"])),
+                       key=lambda v: np.linalg.norm(np.asarray(v["T_obj"])[:2, 3] - BASE["left"]))
+        dishes = [dict(name=d["name"], id=scene_id(d["T_obj"]), T=np.asarray(d["T_obj"], float)) for d in res["dishes"]
+                  if not d["occupied"] and scene_id(d["T_obj"])
+                  and all(np.linalg.norm(np.asarray(d["T_obj"])[:2, 3] - u) > 0.03 for u in used)]
+        rack = scene_id(res["rack"]["T_obj"]) if res["rack"].get("ok") else None
+        tray = res.get("tray") or {}
+        self.support = [o for o in [scene_id(tray["T_obj"]) if tray.get("ok") else None] if o]   # the dishes stand on it
+        summary.setdefault("load_scene", []).append(sc["message"])
+        summary.setdefault("tubes_seen", []).append([v["name"] for v in tubes])
+        summary.setdefault("free_dishes", []).append([d["name"] for d in dishes])
+        for v in tubes[:max_tubes or None]:
+            dishes.sort(key=lambda d: np.linalg.norm(d["T"][:2, 3] - BASE["right"]))
+            rec = dict(vial=v["name"], id=scene_id(v["T_obj"]), moves=[], choices=[], jaws={}, fit={})
+            summary["tubes"].append(rec)
+            t1 = time.time()
+            try:
+                if not dishes:
+                    raise Fail("no free dish")
+                if plan_only:
+                    g = self.choose(rec, "cap grasp", "left", rec["id"],
+                                    candidates("vial", np.asarray(v["T_obj"]), CAP_RULE, arm="left"), check_approach=True)
+                    rec["outcome"] = "planned (plan only)" if g["ok"] else f"no motion plan: {g['message'][:200]}"
+                    continue
+                w, T = self.pick(rec, rec["id"], np.asarray(v["T_obj"], float), rack)
+                T = self.handover(rec, rec["id"], w, T)
+                d = self.place(rec, rec["id"], T, dishes)
+                dishes.remove(d)
+                used.append(d["T"][:2, 3])
+                placed.append(rec["id"])
+                rec.update(outcome="released in the dish", dish=d["name"])
+            except Fail as e:
+                rec["outcome"] = str(e)
+                self.recover(rec["id"], [d["id"] for d in dishes] + ([rack] if rack else []))
+            rec["wall_s"] = round(time.time() - t1, 1)
+            rec["plan_s"] = round(sum(c["s"] for c in rec["choices"]) + sum(m["plan_s"] for m in rec["moves"]), 1)
+            self.say(f"{rec['vial']}: {rec['outcome']} ({rec['wall_s']} s, planning {rec['plan_s']} s, "
+                     f"fit {rec['fit']}, jaws {rec['jaws']})")
+            self.dump(summary)
+            if rec["outcome"] != "released in the dish":
+                break
+
+    def stash(self, placed):
+        """The tubes laid down so far -> boxes in the scene (a new scene may reuse their detection ids)."""
+        for i, oid in enumerate(placed):
+            o = self.pc.object_pose(oid)
+            if o.get("ok") and o.get("T") is not None:
+                T = np.array(o["T"], float)
+                T[:3, 3] += T[:3, 2] * VIAL["length"] / 2
+                self.pc.remove(oid)
+                self.pc.add_box(f"laid_tube_{i}", T, (2 * VIAL["cap_radius"], 2 * VIAL["cap_radius"], VIAL["length"]))
+        placed.clear()
+
     def run(self, max_tubes=0, plan_only=False):
         t0 = time.time()
         while self.t < 2.0 and time.time() - t0 < 300:      # the world runs (sim time) and the objects settled
             time.sleep(0.05)
-        summary = dict(tubes=[], verified=None)
+        summary = dict(tubes=[], verified=None, rounds=0)
+        used, placed = [], []           # dish positions used (perception does not always see a lying tube), tube ids
         try:
-            res, summary["perceive_s"] = self.perceive("perceive")
-            sc = self.pc.load_scene(timeout=30)
-            if not sc["ok"]:
-                raise Fail(f"load_scene: {sc['message']}")
-            ids = {o: self.pc.object_pose(o)["T"] for o in sc["object_ids"]}
-
-            def scene_id(T):        # perception names (vial_<slot>, dish_<n>) -> scene ids (detection ids): same pose
-                T = np.asarray(T, float)
-                o = min(ids, key=lambda o: np.linalg.norm(ids[o][:3, 3] - T[:3, 3]))
-                return o if np.linalg.norm(ids[o][:3, 3] - T[:3, 3]) < 0.005 else None
-            tubes = sorted((v for v in res["vials"] if v["location"] != "dish" and scene_id(v["T_obj"])),
-                           key=lambda v: np.linalg.norm(np.asarray(v["T_obj"])[:2, 3] - BASE["left"]))
-            dishes = [dict(name=d["name"], id=scene_id(d["T_obj"]), T=np.asarray(d["T_obj"], float))
-                      for d in res["dishes"] if not d["occupied"] and scene_id(d["T_obj"])]
-            rack = scene_id(res["rack"]["T_obj"]) if res["rack"].get("ok") else None
-            summary.update(load_scene=sc["message"], tubes_seen=[v["name"] for v in tubes], free_dishes=[d["name"] for d in dishes])
-            for v in tubes[:max_tubes or None]:
-                dishes.sort(key=lambda d: np.linalg.norm(d["T"][:2, 3] - BASE["right"]))
-                rec = dict(vial=v["name"], id=scene_id(v["T_obj"]), moves=[], choices=[], jaws={}, fit={})
-                summary["tubes"].append(rec)
-                t1 = time.time()
-                try:
-                    if not dishes:
-                        raise Fail("no free dish")
-                    if plan_only:
-                        g = self.choose(rec, "cap grasp", "left", rec["id"],
-                                        candidates("vial", np.asarray(v["T_obj"]), CAP_RULE, arm="left"), check_approach=True)
-                        rec["outcome"] = "planned (plan only)" if g["ok"] else f"no motion plan: {g['message'][:200]}"
-                        continue
-                    w, T = self.pick(rec, rec["id"], np.asarray(v["T_obj"], float), rack)
-                    T = self.handover(rec, rec["id"], w, T)
-                    d = self.place(rec, rec["id"], T, dishes)
-                    dishes.remove(d)
-                    rec.update(outcome="released in the dish", dish=d["name"])
-                except Fail as e:
-                    rec["outcome"] = str(e)
-                    self.recover(rec["id"], [d["id"] for d in dishes] + ([rack] if rack else []))
-                rec["wall_s"] = round(time.time() - t1, 1)
-                rec["plan_s"] = round(sum(c["s"] for c in rec["choices"]) + sum(m["plan_s"] for m in rec["moves"]), 1)
-                self.say(f"{rec['vial']}: {rec['outcome']} ({rec['wall_s']} s, planning {rec['plan_s']} s, "
-                         f"fit {rec['fit']}, jaws {rec['jaws']})")
-                self.dump(summary)
-                if rec["outcome"] != "released in the dish":
+            for rnd in range(ROUNDS + 1):
+                names = [r["dish"] for r in summary["tubes"] if r.get("dish")]
+                if rnd and (plan_only or not names):
                     break
-            placed = [r["dish"] for r in summary["tubes"] if r.get("dish")]
-            if placed:      # verify: a tube lying in every dish used
-                res, _ = self.perceive("verify")
-                seen = {v["dish"] for v in res["vials"] if v.get("lying") and v["dish"]}
-                summary["verified"] = all(d in seen for d in placed)
-                summary["verify"] = dict(placed=placed, lying_tubes_seen_in=sorted(seen))
+                res, dt = self.perceive("perceive" if rnd == 0 else "verify" if rnd == 1 else f"verify_{rnd}")
+                summary.setdefault("perceive_s", dt)
+                if rnd:         # verify: a tube lying in every dish used
+                    seen = {v["dish"] for v in res["vials"] if v.get("lying") and v["dish"]}
+                    summary["verified"] = all(d in seen for d in names)
+                    summary["verify"] = dict(placed=names, lying_tubes_seen_in=sorted(seen))
+                failed = any(not r["outcome"].startswith("released") for r in summary["tubes"])
+                if rnd == ROUNDS or failed or rnd and not any(v["location"] == "rack" for v in res["vials"]):
+                    break
+                if rnd:         # tubes the last call missed: a new scene, the tubes laid down so far kept as boxes
+                    self.stash(placed)
+                summary["rounds"] = rnd + 1
+                self.tubes(summary, res, used, placed, max_tubes, plan_only, rack_only=bool(rnd))
         except Fail as e:
             summary["error"] = str(e)
         ok = bool(summary["tubes"]) and all(r["outcome"].startswith(("released", "planned")) for r in summary["tubes"])
