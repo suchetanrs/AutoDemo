@@ -10,8 +10,8 @@ largest IoU against the judged silhouette is its match (instance masks are not m
   iou = |S & m| / |S | m|,  precision = |S & m| / |S|  (a pose sticking out of the mask),  recall = |S & m| / |m|
   (the part of the mask the pose explains),  view score = max(precision, recall).
 A wrong pose (turned, shifted) both sticks out of the mask and leaves part of it unexplained; a correct pose on an
-imperfect mask loses only one side: an under-segmented mask (a tray mask on its rim only) keeps recall ~1, a mask over
-two touching copies (merged tubes) keeps precision ~1. IoU alone rejected such correct poses (sim fixtures: 0.27 / 0.38).
+imperfect mask loses only one side: an under-segmented mask (only the rim of a flat container) keeps recall ~1, a mask over
+two touching copies of an object keeps precision ~1. IoU alone rejected such correct poses (sim fixtures: 0.27 / 0.38).
 Checked views: the posed mesh is visible (>= MIN_PX judged pixels) and its matched mask overlaps it (IoU >=
 mask_check.min_overlap); a view where none of the object's masks touches the silhouette (instance missed by the
 segmenter there, or the class mask is another object) is not checked.
