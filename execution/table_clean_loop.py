@@ -39,6 +39,8 @@ PRE = (0.08, 0.05)              # pre-grasp distances tried (a top-down plate pi
 OPEN_MARGIN, MAX_OPEN = 0.03, 0.07      # approach opening = grasp width + 3 cm (<= 7 cm), else + 1 cm
 # slow closes: a step close tunnels a thin wall / pushes the plate divider aside (task C)
 CLOSE_SPEED = {"cup": 0.04, "bowl": 0.04, "plate": 0.02}
+# carry speed (profile kind): the plate divider pinch slips in a fast carry (the slower lift scaling for it)
+CARRY_SPEED = {"plate": "lift"}
 HOLD_MIN = 0.0025               # jaw opening [m] above which something is between the fingers
 LIFTS = ((0.10, 0.0), (0.06, 0.0), (0.06, 0.05))    # (up, away from the bin) [m]: straight up, then up + away
 RETREAT = 0.06
@@ -269,13 +271,13 @@ class TableClean:
             if not gd["ok"]:
                 break
             i0 += gd["index"] + 1
-            r = self.pc.move_joints(ARM, gd["pre_grasp_joints"], speed="carry")
+            r = self.pc.move_joints(ARM, gd["pre_grasp_joints"], speed=CARRY_SPEED.get(obj, "carry"))
             rec["moves"].append(dict(move="carry", ok=r["ok"], plan_s=round(r.get("plan_time", 0.0), 2),
                                      duration_s=round(r.get("duration", 0.0), 2), collisions=r.get("executed_collisions"),
                                      message=r["message"][:200]))
             if r["ok"]:
                 self.holding(rec, "over_bin")
-                r = self.pc.move_ee(ARM, gd["grasp"], linear=True, speed="carry")
+                r = self.pc.move_ee(ARM, gd["grasp"], linear=True, speed=CARRY_SPEED.get(obj, "carry"))
                 rec["moves"].append(dict(move="to_drop", ok=r["ok"], duration_s=round(r.get("duration", 0.0), 2),
                                          message=r["message"][:200]))
                 if r["ok"]:         # else (choose's line check passed, the move's did not): the next drop pose
