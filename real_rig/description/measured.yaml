@@ -61,3 +61,22 @@ wrist_cameras:
           mount_mesh: piper_x_wrist_camera_mount.stl}
   right: {camera: cam_305g_b, link_xyz: [-0.09413, 0.00332, -0.00240], link_rpy: [0.0, -0.88355, 0.0],
           mount_mesh: piper_x_wrist_camera_mount_mirrored.stl}           # = the mount STL mirrored y -> -y
+
+# Desk-AprilTag calibration of the real rig, 2026-11-11 (calibration/, CAL3 fit "fit_final": session data
+# data/calibration/calib_cap1/fit_final/calib_result.yaml; head-cam check of the TCP over tag corners rms ~2.5-3 mm per arm).
+# World = the right arm base at its URDF mount (unchanged). Applied by gen_rig_description.py AFTER tf_static, the wrist-camera
+# mount derivation above and the scene-camera derivation, and wins over all three.
+# Not in the URDF (planner side): the J3/J4 gravity sag beyond the encoder, q_true += c * tau_gravity(q), c [rad/Nm]:
+# left J3 -0.002801 J4 +0.007239, right J3 -0.002661 J4 +0.009100 (at HOME ~+0.017 / -0.011 rad).
+calibration:
+  scene_camera_link: {xyz: [-0.286144, 0.013377, 0.928473], rpy: [0.029965, 0.84852, 0.016564]}  # world -> cam_335lg_link
+  arm_base:                           # world -> <arm>_world; includes the left J1 zero offset (right = world, fixed)
+    left: {xyz: [-0.010285, 0.35185, 0.021167], rpy: [0.018582, -0.001071, 0.001656]}
+  joint_offsets:                      # [rad] q_true = q_reported + offset: <arm>_jointN origin rotated by the offset about
+    left:  [0.0, -0.0172, 0.04755, -0.01563, 0.02231, 0.0]    # the joint axis; J1 / J6 = 0 (in the base yaw / wrist-cam roll)
+    right: [0.0, -0.03373, 0.03448, -0.09303, 0.01051, 0.0]
+  wrist_camera_link:                  # <arm>_wrist_camera_mount -> <cam>_link; includes the J6 zero offset
+    left:  {xyz: [-0.095764, -0.003913, 0.001247], rpy: [-0.027236, -0.819617, -0.002522]}
+    right: {xyz: [-0.094466, -0.009267, -0.000501], rpy: [0.007976, -0.826126, -0.01675]}
+  tcp_offset:                         # added to <arm>_tcp_joint xyz (gripper_base frame); right: not significant, unchanged
+    left: [-0.00423, 0.00279, 0.0]

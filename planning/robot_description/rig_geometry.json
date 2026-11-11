@@ -37,9 +37,9 @@
  },
  "arm_base": {
   "left": [
-   0.0,
-   0.355,
-   0.015
+   -0.010285,
+   0.35185,
+   0.021167
   ],
   "right": [
    0.0,
@@ -75,13 +75,13 @@
  ],
  "scene_camera": {
   "link_xyz": [
-   -0.23,
-   0.0,
-   0.938598
+   -0.286144,
+   0.013377,
+   0.928473
   ],
-  "pitch_deg": 50.8,
-  "roll_deg": 0.3,
-  "optical_above_bowl_table": 0.9131,
+  "pitch_deg": 48.617,
+  "roll_deg": 1.717,
+  "optical_above_bowl_table": 0.903467,
   "residual_cam_minus_arm": [
    0.02,
    -0.02,
@@ -96,6 +96,13 @@
   "21 fixed joints set from tf_static (0 differed from robot_description)",
   "wrist camera cam_305g: depth optical frame moved 8.28 mm / 0.217 deg vs tf_static (measured.yaml wrist_cameras)",
   "wrist camera cam_305g_b: depth optical frame moved 18.15 mm / 0.217 deg vs tf_static (measured.yaml wrist_cameras)",
-  "scene camera link: tf_static (-0.23 0 0.9) pitch 41.00 -> (-0.23 0 0.9386) pitch 50.8 roll 0.3; optical centre 0.9131 m above the bowl table"
+  "scene camera link: tf_static (-0.23 0 0.9) pitch 41.00 -> (-0.23 0 0.9386) pitch 50.8 roll 0.3; optical centre 0.9131 m above the bowl table",
+  "calibration: scene camera link (-0.28614 0.01338 0.92847) rpy deg (1.717 48.617 0.949)",
+  "calibration: left base (-0.010285 0.35185 0.021167) rpy (0.018582 -0.001071 0.001656)",
+  "calibration: left joint zero offsets (rad) 0 -0.0172 0.04755 -0.01563 0.02231 0 in the joint origins",
+  "calibration: right joint zero offsets (rad) 0 -0.03373 0.03448 -0.09303 0.01051 0 in the joint origins",
+  "calibration: cam_305g link (-0.095764 -0.003913 0.001247) rpy (-0.027236 -0.819617 -0.002522)",
+  "calibration: cam_305g_b link (-0.094466 -0.009267 -0.000501) rpy (0.007976 -0.826126 -0.01675)",
+  "calibration: left tcp moved (-0.00423 0.00279 0) in gripper_base"
  ]
 }
