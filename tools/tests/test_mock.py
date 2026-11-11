@@ -1,17 +1,19 @@
 """Offline check of the agent loop + mock planner against a fake skill executor (host, no sim, stdlib only):
     python3 -m tools.tests.test_mock       (from the repo root)
 The fake executor plays a tiny world (objects with location / supports) and answers in the skills' result
-format; pick outcomes can be scripted per call to exercise retries, give-up and object_blocked.
+format; pick outcomes can be scripted per call to exercise retries, give-up and object_blocked. The tool list is
+the planner's old tool names (the skill registry is gone; the planner itself is not wired to execution/skills/).
 """
 import json
 import sys
-
-from tasks.skills import registry
 
 from tasks.planner.agent import run_agent
 from tasks.planner.mock_model import MockPlannerModel
 
 SIZES = {"plate": [0.25, 0.2, 0.022], "bowl": [0.218, 0.218, 0.085], "cup": [0.09, 0.09, 0.095]}
+TOOLS = [dict(name=n, description=n, input_schema={"type": "object", "properties": {}}) for n in (
+    "describe_scene", "pick_plate_place_in_tub", "pick_bowl_place_in_tub", "pick_cup_place_in_tub",
+    "pick_vial_place_in_dish", "go_home")]
 POSES = {"plate": (0.27, -0.16), "bowl": (0.32, 0.12), "cup": (0.23, -0.19), "bin": (0.55, -0.5)}
 
 
@@ -81,7 +83,7 @@ class FakeVials:
 
 
 def run(world):
-    s = run_agent(MockPlannerModel(), registry.tools(), world, log=lambda *_: None)
+    s = run_agent(MockPlannerModel(), TOOLS, world, log=lambda *_: None)
     return s, [c["name"].replace("_place_in_tub", "").replace("describe_scene", "D") for c in s["calls"]]
 
 
@@ -137,7 +139,7 @@ def main():
     # perceive-only (planner --perceive-only): describe_scene is the only tool -> one call, then the final report
     for name, world in (("table", FakeWorld(["plate", "bowl", "cup"], on={"cup": "plate"})),
                         ("vials", FakeVials(["rack_far_left", "rack_near_left"]))):
-        s = run_agent(MockPlannerModel(), [t for t in registry.tools() if t["name"] == "describe_scene"], world,
+        s = run_agent(MockPlannerModel(), [t for t in TOOLS if t["name"] == "describe_scene"], world,
                       log=lambda *_: None)
         seq = [c["name"] for c in s["calls"]]
         ok = seq == ["describe_scene"] and s["stop"] == "end_turn" and s["final_text"].startswith("Perceive-only")

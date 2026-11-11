@@ -46,12 +46,8 @@
 #                       One episode in output/table_clean/ep1: summary.{txt,json} (scorer checks), loop.log,
 #                       loop/{loop_summary.json,perceive_<k>/}, planning.log, episode.mp4. TC_JITTER=<seed>, TC_YAW=<plate deg>,
 #                       TC_BIN_GAP=<m> min bin-object gap for jittered scenes (default 0.01, 0 = off)
-#   ./run.sh skill-sim [LAYOUT]  task S: table_clean sim (headless) + perception node, idle, for
-#                       skill calls from another terminal. LAYOUT: nominal (default) | cup_only | cup_on_plate;
-#                       SKILL_JITTER=<seed> jitters it. The first skill call unpauses the world. Ctrl-C stops all.
-#   ./run.sh skill ARGS  task S skill CLI (tasks/skills/cli.py, MoveIt image) against a running skill-sim:
-#                       skill list | specs | tools | call NAME ['{"max_attempts": 2}'] (tasks/skills/README.md)
-#   ./run.sh planner ARGS  task P planner episode (tasks/planner/run.py, MoveIt image) against a running skill-sim:
+#   ./run.sh planner ARGS  task P planner episode (tasks/planner/run.py, MoveIt image; BROKEN: its skill registry is gone,
+#                       skills are execution/skills/ now):
 #                       planner [--backend mock|claude] [--out output/planner] [--perceive-only] (tasks/planner/README.md)
 #   ./run.sh planner-perceive [LAYOUT] [JITTER]  step 1 only, self-contained: sim (LAYOUT nominal (default) | cup_only |
 #                       cup_on_plate | vials1|2|3 | vials_lying: vials* = the vials scene) + perception node + the mock
@@ -59,7 +55,7 @@
 #                       output/planner_perceive/<LAYOUT>/: planner.log, planner/{transcript,planner_summary}.json and
 #                       planner/skills/01_describe_scene/cap/{perception.json,perceive.rrd,overlay_<cam>.png}
 # Vials (left arm picks each tube from the rack, hands it to the right arm, which lays it in a free dish):
-#   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; SKILL_JITTER=<seed>) + perception node + planning node,
+#   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; VIALS_JITTER=<seed>) + perception node + planning node,
 #                       running, idle, for `./run.sh vials-task`
 #   ./run.sh vials-task ARGS  execution/vial_task.py (ROS 2 client of the perception + planning nodes) against a running
 #                       vials-sim: --out /demo/DIR [--max-tubes N] [--plan-only]
@@ -68,8 +64,8 @@
 #                       nominal), output/test_vials/<name>/ (summary, vials/vial_summary.json, frames/), resumable like
 #                       test-full (VIALS_FRESH=1 wipes); VIALS_TIMEOUT (1800 s) per task run
 # Regression tiers (tools/README.md "Regression"): no video (SIM_VIDEO=1 records the episodes; + SIM_CLOSEUP=1: a video-only close-up camera at the vials handover), sim profile at 2x speed
-#   ./run.sh test-quick  ~4 min, no episodes: static checks (layers, MoveIt-only, vial assets, generic pose, GT-free, assets regen in the gz image), mock planner +
-#                       skill registry, real_rig fake-arm tests, perception offline on tools/fixtures (pose image: T5 masks +
+#   ./run.sh test-quick  ~4 min, no episodes: static checks (layers, MoveIt-only, vial assets, generic pose, GT-free, assets regen in the gz image), mock planner,
+#                       real_rig fake-arm tests, perception offline on tools/fixtures (pose image: T5 masks +
 #                       pose-GT vs sim GT, real/vials sanity), T2 rig, T3 moveit-test -> output/test_quick/summary.txt
 #   ./run.sh test-e2e    one scored cup_on_plate table-clean episode (E2E_SEED, default 601; execution/table_clean_loop.py
 #                       -> scorer; report tools/reports/loop_report.py) -> output/test_e2e/; perception overlays in <ep>/frames/
@@ -88,7 +84,7 @@ cd "$(dirname "$0")/.."   # repo root: every path below is relative to it, mount
 MODE="${1:-}"
 [[ -n "$MODE" ]] || { sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2; }
 SCENE=piperx_rig
-[[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-e2e || "$MODE" == test-full ]] && SCENE=piperx_table_clean
+[[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == planner* || "$MODE" == test-e2e || "$MODE" == test-full ]] && SCENE=piperx_table_clean
 [[ "$MODE" == vials* || "$MODE" == test-vials || "$MODE" == planning-smoke ]] && SCENE=piperx_vials
 [[ "$MODE" == pose-capture ]] && SCENE=piperx_${3:-table_clean}
 [[ "$MODE" == planner-perceive && "${2:-}" == vials* ]] && SCENE=piperx_vials
@@ -220,7 +216,7 @@ fi
 
 # ---- Perception (step 1): ONE image, autodemo-perception-pose (segmenter + FoundationPose), own container ----
 POSE_IMAGE=autodemo-perception-pose:latest
-[[ "$MODE" == seg-* || "$MODE" == pose-* || "$MODE" == perce* || "$MODE" == table-clean* || "$MODE" == skill* || "$MODE" == planner* || "$MODE" == test-* || "$MODE" == vials* ]] && mkdir -p perception/.cache
+[[ "$MODE" == seg-* || "$MODE" == pose-* || "$MODE" == perce* || "$MODE" == table-clean* || "$MODE" == planner* || "$MODE" == test-* || "$MODE" == vials* ]] && mkdir -p perception/.cache
 SEG_ARGS=(--rm --gpus all --net host --ipc host -u "$(id -u):$(id -g)" -e HOME=/tmp -e HF_HOME=/cache
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
   -v "$PWD/perception/.cache":/cache -v "$PWD":/demo -w /demo -e PYTHONPATH=/demo "${ROS_ENV[@]}"
@@ -314,13 +310,13 @@ if [[ "$MODE" == test-quick ]]; then
       "$(grep -E 'PASS|FAIL' $OUT/$n.log | tail -n 1 | cut -c1-150)" > $OUT/$n.res
     cat $OUT/$n.res
   }
-  GT_FILES=(execution/{interfaces,table_clean_loop,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
+  GT_FILES=(execution/{interfaces,table_clean_loop,vial_task}.py execution/skills/*.py
     perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,node,ros_capture,capture_io,segmentation/segmenter}.py
     tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py)
   host() {   # CPU-only checks, concurrent with the GPU perception step
     step static bash -c "python3 tools/tests/check_layers.py && python3 tools/tests/check_moveit_only.py && python3 tools/tests/check_vial_assets.py && python3 tools/tests/check_generic_pose.py && python3 tools/tests/check_no_gt.py ${GT_FILES[*]} \
       && docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/demo:ro -w /demo -e PYTHONPATH=/demo $IMAGE python3 tools/tests/check_assets.py"
-    step mock bash -c "python3 -m tools.tests.test_mock && python3 -m tools.tests.test_registry"
+    step mock bash -c "python3 -m tools.tests.test_mock"
     step real_rig bash -c "python3 real_rig/tests/test_backends.py $OUT/real_backends && python3 real_rig/tests/test_executor.py $OUT/real_executor"
   }
   host &
@@ -339,20 +335,11 @@ if [[ "$MODE" == test-quick ]]; then
 fi
 
 # ---- Task 7: closed loop (sim+scorer | perception node | MoveIt loop), no GT in the loop ----
-# ---- Task S: skill CLI against a running sim (skill-sim) ----
-if [[ "$MODE" == skill ]]; then
-  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e SKILL_OUT -e LOOP_PROBE_CAPTURE -e LOOP_INJECT -e AUTODEMO_SCENE \
-    -e VIAL_DIRECT $MOVEIT_IMAGE bash -c "$ROS_SRC"'; exec python3 -m tools.entry --backend sim skill "$@"' skill "${@:2}"
-fi
-if [[ "$MODE" == vials-task ]]; then   # ROS 2 client of the perception + planning nodes (vials-sim, or the rig)
-  exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c "$ROS_SRC"'; exec python3 -m execution.vial_task "$@"' \
-    vial_task "${@:2}"
-fi
 if [[ "$MODE" == planner ]]; then
   exec docker run "${TTY[@]}" "${MOVEIT_ARGS[@]}" -w /demo -e PLANNER_BACKEND -e ANTHROPIC_API_KEY -e AUTODEMO_SCENE $MOVEIT_IMAGE bash -c \
     "$ROS_SRC"'; exec python3 -m tools.entry --backend sim planner "$@"' planner "${@:2}"
 fi
-if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials || "$MODE" == planner-perceive || "$MODE" == perceive-sim || "$MODE" == planning-smoke ]]; then
+if [[ "$MODE" == table-clean || "$MODE" == test-e2e || "$MODE" == test-full || "$MODE" == vials-sim || "$MODE" == test-vials || "$MODE" == planner-perceive || "$MODE" == perceive-sim || "$MODE" == planning-smoke ]]; then
   set +e   # every step's status is collected below
   GEN_SCENE=table_clean; SCORER=tools/table_clean_score.py
   if [[ "$SCENE" == piperx_vials ]]; then GEN_SCENE=vials; SCORER=tools/vials_score.py; export AUTODEMO_SCENE=vials; fi
@@ -360,7 +347,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
   PERC=tc_perception_$TAG PLAN=tc_planning_$TAG
   ALLOW='huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
   # GT-free loop code (tools/tests/check_no_gt.py): execution, skills, perception
-  GT_FILES=(execution/{interfaces,table_clean_loop,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
+  GT_FILES=(execution/{interfaces,table_clean_loop,vial_task}.py execution/skills/*.py
     perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,node,ros_capture,capture_io,segmentation/segmenter}.py)
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
   PARGS=(); for a in "${SEG_ARGS[@]}"; do [[ "$a" == --rm ]] || PARGS+=("$a"); done
@@ -430,17 +417,17 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     tail -n 20 $out/sim_test.log 2>/dev/null | grep -E "PASS|FAIL" || true
     return $rc
   }
-  if [[ "$MODE" == skill-sim || "$MODE" == vials-sim ]]; then
+  if [[ "$MODE" == vials-sim ]]; then
     trap 'cleanup; exit 0' INT TERM
     start_perception || { echo "perception node did not start"; exit 1; }
     docker rm -f tc_sim_$TAG >/dev/null 2>&1 || true
-    mkdir -p output/skill_sim
+    mkdir -p output/vials_sim
     L=${2:-}; [[ -n "$L" ]] || { [[ $GEN_SCENE == vials ]] && L=vials1 || L=nominal; }
     docker run -d --name tc_sim_$TAG "${DARGS[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" bash -c "
-      cd output/skill_sim && exec /demo/simulation/launch_sim.sh --run $( [[ "${3:-}" == gui ]] && echo --gui ) --scene $GEN_SCENE \
-        --layout $L ${SKILL_JITTER:+--jitter $SKILL_JITTER}" >/dev/null
-    planning_node $PLAN output/skill_sim/planning.log || { echo "planning node did not start"; exit 1; }
-    echo "$MODE ready (layout $L, sim running, perception + planning nodes up): ./run.sh skill list | ./run.sh skill call describe_scene"
+      cd output/vials_sim && exec /demo/simulation/launch_sim.sh --run $( [[ "${3:-}" == gui ]] && echo --gui ) --scene $GEN_SCENE \
+        --layout $L ${VIALS_JITTER:+--jitter $VIALS_JITTER}" >/dev/null
+    planning_node $PLAN output/vials_sim/planning.log || { echo "planning node did not start"; exit 1; }
+    echo "$MODE ready (layout $L, sim running, perception + planning nodes up): ./run.sh vials-task --out /demo/output/vials_task"
     docker wait tc_sim_$TAG >/dev/null &
     wait $!
     exit 0

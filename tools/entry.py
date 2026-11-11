@@ -1,7 +1,7 @@
 """Entry point of the pipeline: picks the hardware backend and runs one command with it.
 
-  python3 -m tools.entry [--backend sim|real] skill   list | specs | tools | call NAME ... | end   (tasks/skills/cli.py)
-  python3 -m tools.entry [--backend sim|real] planner [--backend mock|claude] [--out DIR] ...    (tasks/planner/run.py)
+  python3 -m tools.entry [--backend sim|real] planner [--backend mock|claude] [--out DIR] ...    (tasks/planner/run.py;
+  BROKEN: it imports the removed skill registry; skills are execution/skills/ now)
 
 --backend (before the command; default $AUTODEMO_BACKEND or sim): real = real_rig/backends.py (DDS to the rig); sim has
 no backend any more (task code talks to the sim over ROS 2 through the perception + planning nodes:
@@ -26,16 +26,13 @@ def main(argv):
     backend = os.environ.get("AUTODEMO_BACKEND", "sim")
     if len(argv) >= 2 and argv[0] == "--backend":
         backend, argv = argv[1], argv[2:]
-    if not argv or argv[0] not in ("skill", "planner"):
+    if not argv or argv[0] != "planner":
         print(__doc__)
         return 2
-    cmd, rest = argv[0], argv[1:]
+    rest = argv[1:]
     os.environ.setdefault("PIPERX_PROFILE", backend)        # MoveIt motion profile (planning/config/profiles.yaml)
     camera, robot = backends(backend, unpause="--no-unpause" not in rest)
-    if cmd == "skill":
-        from tasks.skills.cli import main as run
-    else:
-        from tasks.planner.run import main as run
+    from tasks.planner.run import main as run
     return run(rest, camera, robot)
 
 
