@@ -62,6 +62,7 @@ _PCFG = yaml.safe_load(open(os.path.join(rgbd.ROOT, "perception", "config.yaml")
 PART_ENABLED = os.environ.get("POSE_PART", "1" if _PCFG.get("enabled") else "0") == "1"
 PART_REFINE_M = float(_PCFG.get("refine_tol_m", 0.03))
 PART_REFINE_DEG = float(_PCFG.get("refine_tol_deg", 30.0))
+PART_REFINE_IOU = float(_PCFG.get("refine_iou_drop", 0.05))
 
 
 # ---------------------------------------------------------------- config + meshes
@@ -552,7 +553,8 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
     """Object pose from a polished part pose: the best of part_candidates by the full-mesh mask check against the merged
     masks (above the threshold first, then IoU, then full-mesh depth consistency; IoU, not the score, ranks: a candidate
     buried in the support is mostly hidden, and its small visible silhouette keeps a high precision), then the full-mesh ICP on the object's cloud, kept only if
-    the part stays within the pose_part refine tolerances and the mask score and IoU do not drop. -> (T, mask check, info)."""
+    the part stays within the pose_part refine tolerances, the mask score stays above the threshold and the mask IoU
+    drops by at most pose_part.refine_iou_drop (2D masks are coarser than the depth ICP at the mm level). -> (T, mask check, info)."""
     best = None
     for i, T in enumerate(part_candidates(Tp, pmdl, part, sp["symmetry"])):
         mc = mask_check.check(T, mdl, views, mvm, obj, specs, glctx, key_class)
@@ -576,7 +578,7 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
     # move the part (a short part's position along its axis is weakly constrained by its own depth) as long as the
     # silhouette agrees at least as well
     if shift <= PART_REFINE_M and turn <= PART_REFINE_DEG and (mc["score"] is None or (
-            (mr["score"] or 0) >= mc["score"] - 0.02 and (mr["iou"] or 0) >= mc["iou"] - 0.01)):
+            (mr["score"] or 0) >= mask_min and (mr["iou"] or 0) >= mc["iou"] - PART_REFINE_IOU)):
         info["refined"] = True
         return Tr, mr, info
     return T, mc, info

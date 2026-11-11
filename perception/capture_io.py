@@ -86,9 +86,10 @@ def segment_capture(seg, frames, out_dir, prompts, cams=None, instances=None, zo
     instances: {obj: max_n} -> masks <obj>_1.. (Segmenter.segment).
     parts: optional second pass for objects.yaml `pose_part` (an opaque part of an object, segmented on its own prompt):
     {prompts: {obj: [part phrases]}, instances, descriptions: {obj: part text}, zoom: [(obj, around, kwargs)],
-    whole: {obj + WHOLE: [object phrases]}, whole_descriptions} -> <out>/<cam>/part/{<obj>[_i]_mask.png,...} (mask keys =
-    the object's, so the estimator pairs them). The whole object competes as a label in the verifier (a part phrase
-    also boxes the whole object; such candidates go to the WHOLE label and are dropped)."""
+    whole: {obj + WHOLE: [phrases]} for every object of the call, whole_descriptions, whole_instances} ->
+    <out>/<cam>/part/{<obj>[_i]_mask.png,...} (mask keys = the object's, so the estimator pairs them). Every object of the
+    call competes as a label with the parts (a part phrase also boxes the whole object or another object; the verifier
+    gives those candidates to the WHOLE labels, which are dropped)."""
     res = {}
     for cam in cams or frames.names():
         rgb = frames[cam]["rgb"]
@@ -103,12 +104,12 @@ def segment_capture(seg, frames, out_dir, prompts, cams=None, instances=None, zo
             if old is not None:
                 seg.descriptions = {**old, **parts["whole_descriptions"], **parts["descriptions"]}
             try:
-                pinst = parts["instances"]
+                pinst = {**parts["instances"], **parts["whole_instances"]}
                 pp = {**parts["prompts"], **parts["whole"]}
                 pd = seg.segment(rgb, pp, pinst) if pinst else seg.segment(rgb, pp)
                 pd = {k: v for k, v in pd.items() if WHOLE not in k}
                 for obj, around, kw in parts["zoom"]:
-                    z = zoom_instances(seg, rgb, dets, around, {obj: parts["prompts"][obj]}, {obj: pinst[obj]}, **kw)
+                    z = zoom_instances(seg, rgb, dets, around, {obj: parts["prompts"][obj]}, {obj: parts["instances"][obj]}, **kw)
                     if len(z) > sum(k.rsplit("_", 1)[0] == obj for k in pd):
                         pd = {k: v for k, v in pd.items() if k.rsplit("_", 1)[0] != obj} | z
             finally:
@@ -133,8 +134,9 @@ def segment_objects(seg, frames, out_dir, objects, specs, cams=None, zoom=False,
                   instances={o: inst[o] for o in po if o in inst},
                   descriptions={o: specs[o]["pose_part"]["description"] for o in po if specs[o]["pose_part"].get("description")},
                   zoom=[(o, a, kw) for o, a, kw in zm if o in po and o in inst],
-                  whole={o + WHOLE: prompts[o] for o in po},
-                  whole_descriptions={o + WHOLE: specs[o].get("description") or prompts[o][0] for o in po})
+                  whole={o + WHOLE: prompts[o] for o in objects},
+                  whole_descriptions={o + WHOLE: specs[o].get("description") or prompts[o][0] for o in objects},
+                  whole_instances={o + WHOLE: n for o, n in inst.items()})
     old = getattr(seg, "descriptions", None)
     if old is not None:
         seg.descriptions = {**old, **{o: specs[o]["description"] for o in objects if specs[o].get("description")}}
