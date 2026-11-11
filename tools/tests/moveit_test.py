@@ -45,19 +45,21 @@ LEFT_POSES = [
     ("pregrasp centre line", top_down(0.25, 0.00, 0.12, 0.0)),
     ("home", "home"),
 ]
+# Right arm: calibrated J4 zero offset -5.3 deg (robot_description, 2026-11-12) puts top-down poses (J4 ~81 deg) inside the
+# 0.10 rad margin of the J4 limit at y > ~-0.10 / z > ~0.12: the right poses below stay outside that band.
 RIGHT_POSES = [
-    ("pregrasp right centre", top_down(0.38, -0.10, 0.10, 0.0)),
+    ("pregrasp right centre", top_down(0.35, -0.15, 0.09, 0.0)),
     ("pregrasp front", top_down(0.25, -0.20, 0.12, math.pi / 2)),
     ("tilted wall pinch (real rig)", tilted(0.477, -0.341, 0.171, 72)),
     ("above tub, tilted", tilted(0.50, -0.65, 0.40, 30, -45)),
-    ("above tub, steeper", tilted(0.45, -0.60, 0.40, 45, -30)),
+    ("above tub, steeper", tilted(0.45, -0.60, 0.40, 40, -30)),
     ("pregrasp far, low", top_down(0.40, -0.30, 0.06, 0.0)),
     ("pregrasp right side", top_down(0.20, -0.45, 0.12, math.pi / 2)),
     ("high over table", top_down(0.25, -0.30, 0.15, 0.0)),
-    ("pregrasp centre line", top_down(0.25, 0.00, 0.12, 0.0)),
+    ("pregrasp centre line", top_down(0.25, 0.00, 0.09, 0.0)),
     ("home", "home"),
 ]
-BOTH = (top_down(0.30, 0.15, 0.15, 0.0), top_down(0.30, -0.15, 0.15, 0.0))
+BOTH = (top_down(0.30, 0.15, 0.15, 0.0), top_down(0.25, -0.20, 0.15, 0.0))
 
 
 def check(name, ok, value, limit):
@@ -131,7 +133,7 @@ def main():
         rej["on_right_arm"] = r["message"]
         checks.append(check("reject: left goal at the right arm's TCP", not r["ok"] and not r["executed"], r["message"],
                             "no plan"))
-    same = top_down(0.25, 0.0, 0.12, 0.0)
+    same = top_down(0.25, 0.0, 0.09, 0.0)
     rl = pc.move_ee("left", same, allow_flip=True, plan_only=True)
     rr = pc.move_ee("right", same, allow_flip=True, plan_only=True)
     rb = pc.move_both(same, same, allow_flip=True, plan_only=True)
