@@ -35,6 +35,9 @@ ARM = "right"                   # only the right arm reaches the bin
 OBJECTS = graspable("table")    # pickable = objects.yaml table objects with a grasps file (plate, bowl, cup)
 # approach at least 20 deg down, within 90 deg of the base -> object heading, preferred 60 deg down; 30 best + twins
 GRASP_RULE = dict(elev_deg=(20, 90), heading_max=90, reach_elev=60, max=30, twins=True)
+# per object: the plate's best-scored grasps pinch its rim 10 cm off the CoM and it twists out of the jaws at the start
+# of the carry (e2e cop601 3 of 4); pads within 6 cm of the CoM, nearest first = its dividers (task T4's grasp)
+GRASP_RULES = {"plate": dict(GRASP_RULE, com=0.06)}
 PRE = (0.08, 0.05)              # pre-grasp distances tried (a top-down plate pinch 8 cm up can be out of reach)
 OPEN_MARGIN, MAX_OPEN = 0.03, 0.07      # approach opening = grasp width + 3 cm (<= 7 cm), else + 1 cm
 # slow closes: a step close tunnels a thin wall / pushes the plate divider aside (task C)
@@ -215,7 +218,7 @@ class TableClean:
     # ------------------------------------------------------------ one pick
     def pick(self, rec, obj, T_obj, T_bin, under, avoid, table_z):
         """Grasp, lift, carry over the bin, release, home. Raises Fail."""
-        cands = candidates(obj, T_obj, GRASP_RULE, arm=ARM)
+        cands = candidates(obj, T_obj, GRASP_RULES.get(obj, GRASP_RULE), arm=ARM)
         # the grasp choice without the table box: the fingertips of a low pinch (plate divider, bowl wall) sit on the
         # table (choose_grasp lets the hand touch the object only); every move below has the table again
         self.pc.remove("table")
