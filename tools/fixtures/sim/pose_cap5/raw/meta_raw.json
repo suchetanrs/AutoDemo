@@ -320,5 +320,133 @@
   "cam_335lg": 0.001,
   "cam_305g": 0.0001,
   "cam_305g_b": 0.0001
+ },
+ "camera_joints": {
+  "cam_305g_link_joint": {
+   "parent": "left_wrist_camera_mount",
+   "child": "cam_305g_link",
+   "xyz": [
+    -0.09317,
+    -0.00532,
+    -0.00275
+   ],
+   "rpy": [
+    -0.00461,
+    -0.88349,
+    0.00597
+   ]
+  },
+  "cam_305g_depth_joint": {
+   "parent": "cam_305g_link",
+   "child": "cam_305g_depth",
+   "xyz": [
+    0.02,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    -1.57079633,
+    0.0,
+    -1.57079633
+   ]
+  },
+  "cam_305g_b_link_joint": {
+   "parent": "right_wrist_camera_mount",
+   "child": "cam_305g_b_link",
+   "xyz": [
+    -0.09317,
+    -0.00532,
+    -0.00275
+   ],
+   "rpy": [
+    -0.00461,
+    -0.88349,
+    0.00597
+   ]
+  },
+  "cam_305g_b_depth_joint": {
+   "parent": "cam_305g_b_link",
+   "child": "cam_305g_b_depth",
+   "xyz": [
+    0.02,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    -1.57079633,
+    0.0,
+    -1.57079633
+   ]
+  },
+  "cam_335lg_link_joint": {
+   "parent": "world",
+   "child": "cam_335lg_link",
+   "xyz": [
+    -0.23,
+    0.0,
+    0.938598413
+   ],
+   "rpy": [
+    0.00828429283,
+    0.886610453,
+    0.00641983774
+   ]
+  },
+  "cam_335lg_depth_joint": {
+   "parent": "cam_335lg_link",
+   "child": "cam_335lg_depth",
+   "xyz": [
+    0.02,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    -1.57079633,
+    0.0,
+    -1.57079633
+   ]
+  },
+  "cam_335lg_color_joint": {
+   "parent": "cam_335lg_depth",
+   "child": "cam_335lg_color",
+   "xyz": [
+    0.0237486515,
+    -7.74801522e-05,
+    -0.000126184851
+   ],
+   "rpy": [
+    -0.000234247549,
+    0.000249515286,
+    -0.00369738568
+   ]
+  },
+  "cam_305g_color_joint": {
+   "parent": "cam_305g_depth",
+   "child": "cam_305g_color",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.00142321599,
+    0.00368241801,
+    0.0025119967
+   ]
+  },
+  "cam_305g_b_color_joint": {
+   "parent": "cam_305g_b_depth",
+   "child": "cam_305g_b_color",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    -0.000332393062,
+    0.000810983216,
+    0.00125514234
+   ]
+  }
  }
 }

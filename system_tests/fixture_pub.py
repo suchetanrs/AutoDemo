@@ -11,7 +11,9 @@ Published unchanged, re-stamped with ONE stamp per round (now), at --rate Hz unt
 The tf is what robot_state_publisher publishes from the rig URDF (planning/robot_description/urdf/bimanual_rig.urdf, the
 sim's too) at the fixture's joint states: one transform per joint, fixed joints static. Real fixtures also hold the rig's
 recorded tf, which is NOT played: the rig's tf_publisher still has the uncalibrated scene camera pose (36 mm / 9.8 deg off
-the measured one in our URDF, real_rig/description/measured.yaml).
+the measured one in our URDF, real_rig/description/measured.yaml). Sim fixtures record the camera joints their images were
+rendered with (meta_raw.json camera_joints: URDF name -> parent, child, xyz, rpy); those origins replace the URDF's, so a
+later camera-pose change in the URDF does not make old sim images inconsistent with their tf.
 
   python3 -m system_tests.fixture_pub DIR [--rate 5]     (pose image or any Jazzy image with rclpy; ROS env from run.sh)
 """
@@ -30,13 +32,18 @@ from tf2_msgs.msg import TFMessage
 from planning import piperx_kin as pk
 
 
-def rig_tf(positions):
-    """robot_state_publisher's transforms at joint `positions` -> (static, moving) [TransformStamped] (stamp unset)."""
+def rig_tf(positions, camera_joints=None):
+    """robot_state_publisher's transforms at joint `positions` -> (static, moving) [TransformStamped] (stamp unset).
+    camera_joints {name: {parent, child, xyz, rpy}}: fixed-joint origins that replace the URDF's (a sim fixture's)."""
     rig = pk.Rig()
     q = rig.joint_values(positions)
     static, moving = [], []
     for j in rig.joints.values():
-        T = j["origin"] @ rig.joint_motion(j, q.get(j["name"], 0.0))
+        cj = (camera_joints or {}).get(j["name"])
+        if cj is not None and (cj["parent"], cj["child"]) != (j["parent"], j["child"]):
+            raise SystemExit(f"fixture camera joint {j['name']}: {cj['parent']} -> {cj['child']} is not the URDF's")
+        origin = j["origin"] if cj is None else pk.tf(cj["xyz"], cj["rpy"])
+        T = origin @ rig.joint_motion(j, q.get(j["name"], 0.0))
         t = TransformStamped()
         t.header.frame_id, t.child_frame_id = j["parent"], j["child"]
         t.transform.translation.x, t.transform.translation.y, t.transform.translation.z = (float(v) for v in T[:3, 3])
@@ -77,7 +84,7 @@ def main():
         out.append((node.create_publisher(JointState, f"/{arm}/joint_states", 10),
                     JointState(name=list(js["name"]), position=[float(v) for v in js["position"]])))
         positions.update(zip(js["name"], js["position"]))
-    static, moving = rig_tf(positions)
+    static, moving = rig_tf(positions, meta.get("camera_joints"))
     now = node.get_clock().now().to_msg()
     for t in static:
         t.header.stamp = now

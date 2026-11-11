@@ -13,7 +13,8 @@ Layout (= real_rig/dds_capture.py's raw grab, so real and sim fixtures play the 
   DIR/raw/<cam>_color.jpg      the CompressedImage payload (JPEG q95, what simulation/ros/sim_rig.py sends)
   DIR/raw/<cam>_depth.rvl      the compressedDepth payload (RVL, the rig's raw unit: simulation/ros/rvl.DEPTH_UNIT)
   DIR/raw/meta_raw.json        cams.<cam>.{color,depth}.{stamp, frame_id, format, info (camera_info)}, joint_states.<arm>
-                               .{stamp, name, position} (<arm>_joint1..6, <arm>_gripper)
+                               .{stamp, name, position} (<arm>_joint1..6, <arm>_gripper), camera_joints (the URDF's
+                               camera joint origins the images were rendered with; fixture_pub.py replays them)
   DIR/meta.json                world, sim time, arm joints, gt cams
 Scorer only (--gt, never read by the perception pipeline):
   DIR/gt/<cam>_labels.png    semantic labels (uint8, gen_piperx_rig.LABELS) from the
@@ -83,6 +84,21 @@ def false_colour(d, near, far):
     return rgb
 
 
+def camera_joints():
+    """The URDF's fixed camera joints (<cam>_link/_depth/_color) the sim renders with: {name: {parent, child, xyz, rpy}}.
+    fixture_pub.py plays these instead of the URDF's current ones, so the fixture stays consistent if the URDF changes."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(os.path.join(ROOT, "planning", "robot_description", "urdf", "bimanual_rig.urdf")).getroot()
+    out = {}
+    for j in root.findall("joint"):
+        child, o = j.find("child").get("link"), j.find("origin")
+        if j.get("type") == "fixed" and any(child.startswith(c + "_") for c in CAMS):
+            out[j.get("name")] = {"parent": j.find("parent").get("link"), "child": child,
+                                  "xyz": [float(v) for v in o.get("xyz", "0 0 0").split()],
+                                  "rpy": [float(v) for v in o.get("rpy", "0 0 0").split()]}
+    return out
+
+
 def write_raw(out, stamp, cams, arms):
     """The rig's topic form of one capture: cams {cam: (rgb uint8 or None, depth float m or None, {kind: (w, h, K 3x3)})},
     arms {arm: {"q": [6], "grip"}} -> out/raw/{<cam>_color.jpg, <cam>_depth.rvl, meta_raw.json}. Depth outside the camera's
@@ -118,6 +134,7 @@ def write_raw(out, stamp, cams, arms):
         meta["joint_states"][a] = {"stamp": stamp, "name": [f"{a}_joint{i}" for i in range(1, 7)] + [f"{a}_gripper"],
                                    "position": [float(x) for x in v["q"]] + [float(v.get("grip", 0.0))]}
     meta["depth_unit_m"] = {c: DEPTH_UNIT[c] for c in cams}
+    meta["camera_joints"] = camera_joints()
     with open(os.path.join(d_out, "meta_raw.json"), "w") as fh:
         json.dump(meta, fh, indent=1)
 
