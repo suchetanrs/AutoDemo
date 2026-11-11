@@ -25,7 +25,8 @@ every part hypothesis is expanded into the object poses the part cannot tell apa
 part axis, end-over-end flip, part x / y as the axis, all about the part centre), each one scored with the FULL mesh by
 the mask check against the object's masks united with the part masks; the best is kept (below the mask threshold:
 rejected), then refined by the ICP of the full mesh on the object's cloud if the mask check agrees at least as well
-and the part stays within pose_part.refine_tol_m / refine_tol_deg. No part masks for an object -> its normal (full mesh) path.
+and the part stays within pose_part.refine_tol_m / refine_tol_deg. The object's normal (full mesh) path runs too and
+challenges each part-path instance by mask IoU (merge_paths); no part masks for an object -> only the normal path.
 Never reads <capture>/gt/ or any sim object pose.
 
   from perception.pose.estimator import estimate_capture, load_specs
@@ -591,6 +592,41 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
     return T, mc, info
 
 
+def merge_paths(part_run, full_run, mdl, views, mvm, obj, specs, glctx, n_inst):
+    """Instances of an object with a part from both paths: each part-path instance, unless the full-mesh path posed the
+    same copy (object centres within max(2 cm, diameter / 4)) with a mask IoU (full mesh vs the merged masks) higher by
+    more than pose_part.refine_iou_drop (a short part's axis can be off where the whole object is plainly visible); then
+    full-path instances no part-path instance explains, up to `instances`. -> (kept, cands, number from the full path)."""
+    (kp, cp), (kf, cf) = part_run, full_run
+    d = max(0.02, 0.25 * mdl.diameter)
+
+    def ctr(c):
+        return c["T"][:3, :3] @ mdl.centre + c["T"][:3, 3]
+
+    def iou(c):
+        if "_iou_m" not in c:
+            c["_iou_m"] = mask_check.check(c["T"], mdl, views, mvm, obj, specs, glctx, key_class)["iou"]
+        return -1.0 if c["_iou_m"] is None else c["_iou_m"]
+    out, used, n_full = [], set(), 0
+    for c in kp:
+        near = [i for i, f in enumerate(kf) if i not in used and np.linalg.norm(ctr(f) - ctr(c)) < d]
+        if near:
+            i = min(near, key=lambda i: np.linalg.norm(ctr(kf[i]) - ctr(c)))
+            used.add(i)
+            if iou(kf[i]) > (c["mask_iou"] if c["mask_iou"] is not None else -1.0) + PART_REFINE_IOU:
+                print(f"[pose_part] {obj}: full-mesh pose kept over the part's (mask iou {iou(kf[i]):.3f} vs "
+                      f"{c['mask_iou']})", flush=True)
+                out.append(kf[i])
+                n_full += 1
+                continue
+        out.append(c)
+    for i, f in enumerate(kf):
+        if i not in used and len(out) < n_inst and all(np.linalg.norm(ctr(f) - ctr(c)) >= d for c in out):
+            out.append(f)
+            n_full += 1
+    return out, cp + cf, n_full
+
+
 def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
     """All instances of `objects` (objects.yaml keys) in one synchronized camera set (perception/ros_capture.Frames).
     masks: dir <masks>/<cam>/<key>[_i]_mask.png; cams: cameras used (default every camera with depth).
@@ -619,11 +655,13 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
         part = sp.get("pose_part") if PART_ENABLED else None
         if part and not any(key_class(k, specs) == obj and m.sum() >= MIN_MASK_PX for c in pm for k, m in pm[c].items()):
             part = None                                # part not segmented anywhere: the full mesh path
-        # the part path first; if it poses no instance at all, the object's normal (full mesh) path
-        for part in ([part, None] if part else [None]):
+        # with a part: the part path AND the object's normal (full mesh) path, then merge_paths
+        part0, runs = part, {}
+        mvm_p = {c: merge_part_masks(vm[c], pm[c], obj, specs) for c in vm} if part0 else vm
+        for part in ([part0, None] if part0 else [None]):
             # rmdl / rvm: the mesh registered, polished and depth-scored and its masks (the part's, or the object's own)
             rmdl, rvm = (mesh(sp["model"], part["mesh"]), pm) if part else (mdl, vm)
-            mvm = {c: merge_part_masks(vm[c], pm[c], obj, specs) for c in vm} if part else vm
+            mvm = mvm_p if part else vm
             cands, kept = [], []
             todo = sorted(((int((m & (vmap[c].depth > 0)).sum()), c, k) for c in rvm for k, m in rvm[c].items()
                            if key_class(k, specs) == obj and m.sum() >= MIN_MASK_PX), reverse=True)
@@ -695,8 +733,10 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                     kept.append(c)
                 if n_inst == 1 and kept and kept[0]["consistency"] >= good:
                     break
-            if kept:
-                break
+            runs["part" if part else "full"] = (kept, cands)
+        part = part0
+        if part:
+            kept, cands, n_full = merge_paths(runs["part"], runs["full"], mdl, views, mvm_p, obj, specs, be.glctx, n_inst)
         kept.sort(key=lambda c: -c["consistency"])
         cands.sort(key=lambda c: (-c["consistency"], -c["n_agree"]))
         names = [obj] if n_inst == 1 else [f"{obj}_{i + 1}" for i in range(n_inst)]
@@ -716,7 +756,8 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                             error=f"no {obj} pose ({len(cands)} hypotheses, best consistency "
                                   f"{cands[0]['consistency'] if cands else None}, "
                                   f"{sum(not c['mask_ok'] for c in cands)} rejected by the mask check)")
-        per_obj[obj] = dict(s=round(time.time() - t1, 3), registrations=len({c["src"] for c in cands}), from_part=bool(part))
+        per_obj[obj] = dict(s=round(time.time() - t1, 3), registrations=len({c["src"] for c in cands}),
+                            **({"from_part": len(kept) - n_full, "from_full": n_full} if part else {}))
         for name in names:
             if name in out:
                 out[name]["runtime_s"] = per_obj[obj]["s"]
