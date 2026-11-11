@@ -2,9 +2,9 @@
 """Task 7 scorer (scorer ONLY: the one task 7 process that reads sim ground truth).
 
 Runs in the gz image next to the sim. Records the initial object poses once the world runs,
-waits for the loop's "LOOP_END {...}" line on the status topic (execution/table_clean_loop.py,
-relayed by the bridge), lets everything settle and checks, like task 4: each object inside the
-bin footprint (all hull points), centre of mass below the rim, settled; nothing fell off the
+waits for the loop's "LOOP_END {...}" line on the status topic (execution/table_clean_loop.py),
+lets everything settle and checks, like task 4: each object inside the bin footprint (all hull points), centre of
+mass below the rim, settled; nothing fell off the
 lightbox floor; bin not pushed / tipped; arm home. Writes --result (checks, merged by
 system_tests/sim_test.py) and says "DONE SUCCESS|FAILED" on the status topic.
 
@@ -25,7 +25,27 @@ from gz.transport import Node
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from planning import piperx_kin as pk  # noqa: E402
-from execution.pick_planner import LIGHTBOX, ObjModel, q2R  # noqa: E402
+from assets import ASSETS  # noqa: E402
+from planning.poses import matrix_from_quat  # noqa: E402
+
+LIGHTBOX = {k: tuple(v) for k, v in pk.GEOMETRY["lightbox_inner"].items() if k in "xy"}   # inner faces (generated)
+
+
+def q2R(w, x, y, z):
+    return matrix_from_quat((w, x, y, z))
+
+
+class ObjModel:
+    """An asset's model.json (meta) and its collision-mesh vertices thinned to ~400 (hull points)."""
+    def __init__(self, name):
+        d = ASSETS / name
+        self.meta = json.loads((d / "model.json").read_text())
+        pts = np.array([[float(v) for v in ln.split()[1:4]] for c in self.meta["collision"] for ln in open(d / c)
+                        if ln.startswith("v ")])
+        self.pts = pts[:: max(1, len(pts) // 400)]
+
+    def world_pts(self, T):
+        return self.pts @ T[:3, :3].T + T[:3, 3]
 
 KNOWN = ("plate", "bowl", "cup", "bin")      # the objects present in the world are scored (task S layouts)
 SETTLE_MAX_S = 20.0
