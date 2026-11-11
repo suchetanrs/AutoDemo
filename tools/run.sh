@@ -149,9 +149,12 @@ planning_node() {   # planning_node NAME LOG: the planning node (planning/server
   for a in "${MOVEIT_ARGS[@]}"; do [[ "$a" == --rm ]] || args+=("$a"); done
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker run -d --name "$name" "${args[@]}" $MOVEIT_IMAGE bash -c "$ROS_SRC; exec python3 -m planning.server.node" >/dev/null
-  if docker exec "$name" bash -c "$ROS_SRC; timeout 180 python3 -c 'from planning.client import PlannerClient; PlannerClient(wait=170)'" >> "${log%.log}_check.log" 2>&1; then
-    return 0
-  fi
+  for a in 1 2 3; do   # the check client itself sometimes dies at start-up (core dump): try it again, same node
+    if docker exec "$name" bash -c "$ROS_SRC; timeout 180 python3 -c 'from planning.client import PlannerClient; PlannerClient(wait=170)'" >> "${log%.log}_check.log" 2>&1; then
+      return 0
+    fi
+    docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -q true || break
+  done
   docker logs "$name" > "$log" 2>&1; tail -20 "$log"
   return 1
 }
