@@ -1,5 +1,9 @@
 # Planner (task P)
 
+**BROKEN (2026-11-11):** the skill registry it called (`tasks/skills/`) was removed; skills are `execution/skills/`
+now (granular, not LLM tools). `run.py` still imports the old registry; `test_mock` runs the agent loop + mock on a
+fake world with inline tool names. `./run.sh skill-sim` is gone.
+
 An LLM-style task planner that clears the table by calling the skills of `skills/` one at a time
 (call -> execute skill -> call -> ...). The loop is a plain Anthropic Messages tool-use loop; the "model" is
 a deterministic mock today and Claude later, with no other change.

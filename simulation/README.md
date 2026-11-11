@@ -28,7 +28,7 @@ ros_gz has no release for Kura: it is the `jazzy` branch built from source with 
 
 ```bash
 ./run.sh moveit-sim [gui]           # rig world, headless (or GUI), idle: drive it over ROS 2 (below)
-./run.sh skill-sim [LAYOUT]         # table_clean world (+ perception node); vials-sim vials1|2|3: the vials world
+./run.sh vials-sim [LAYOUT]         # vials world vials1|2|3 (+ perception + planning nodes), idle for ./run.sh vials-task
 ./run.sh rig-gui                    # rig world with the Gazebo GUI, running
 ./run.sh moveit-shell               # a ROS 2 shell (MoveIt image) on the same domain: ros2 action list, ...
 ```
