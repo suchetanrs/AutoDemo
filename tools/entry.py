@@ -1,12 +1,11 @@
 """Entry point of the pipeline: picks the hardware backend and runs one command with it.
 
-  python3 -m tools.entry [--backend sim|real] loop    --out DIR [--order cup,bowl,plate]   (execution/table_clean_loop.py)
   python3 -m tools.entry [--backend sim|real] skill   list | specs | tools | call NAME ... | end   (tasks/skills/cli.py)
   python3 -m tools.entry [--backend sim|real] planner [--backend mock|claude] [--out DIR] ...    (tasks/planner/run.py)
 
 --backend (before the command; default $AUTODEMO_BACKEND or sim): real = real_rig/backends.py (DDS to the rig); sim has
-no backend any more (task code talks to the sim over ROS 2 through the perception + planning nodes, e.g.
-execution/vial_task.py); it also picks the MoveIt motion profile ($PIPERX_PROFILE). --no-unpause anywhere: another process unpauses the sim world
+no backend any more (task code talks to the sim over ROS 2 through the perception + planning nodes:
+`python3 -m execution.vial_task`, `python3 -m execution.table_clean_loop`); it also picks the MoveIt motion profile ($PIPERX_PROFILE). --no-unpause anywhere: another process unpauses the sim world
 (system_tests/sim_test.py starts the MP4 first). perception/, planning/, execution/ and tasks/ never import a backend themselves.
 """
 import os
@@ -27,15 +26,13 @@ def main(argv):
     backend = os.environ.get("AUTODEMO_BACKEND", "sim")
     if len(argv) >= 2 and argv[0] == "--backend":
         backend, argv = argv[1], argv[2:]
-    if not argv or argv[0] not in ("loop", "skill", "planner"):
+    if not argv or argv[0] not in ("skill", "planner"):
         print(__doc__)
         return 2
     cmd, rest = argv[0], argv[1:]
     os.environ.setdefault("PIPERX_PROFILE", backend)        # MoveIt motion profile (planning/config/profiles.yaml)
     camera, robot = backends(backend, unpause="--no-unpause" not in rest)
-    if cmd == "loop":
-        from execution.table_clean_loop import main as run
-    elif cmd == "skill":
+    if cmd == "skill":
         from tasks.skills.cli import main as run
     else:
         from tasks.planner.run import main as run

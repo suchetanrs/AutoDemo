@@ -41,11 +41,10 @@
 #                       incl. static models) of any layout (vials_lying: + a tube lying in a dish)
 #   ./run.sh pose-test   pose-GT test (tools/tests/pose_gt_test.py; fixtures played on the topics, perception called over
 #                       ROS 2) on tools/fixtures/sim/{grasp,pose}_cap* (POSE_CAPTURES="DIR ...") -> output/pose_test
-#   ./run.sh table-clean  task 7: closed loop from perception only (no sim GT in the loop): sim +
-#                       scorer (sim image), perception node (pose image), loop
-#                       (execution/table_clean_loop.py, MoveIt image). One episode in output/table_clean/ep1:
-#                       summary.{txt,json} (scorer checks), loop_summary.json, trace.json, cap<k>/
-#                       (captures, masks, renders), episode.mp4. TC_JITTER=<seed>, TC_YAW=<plate deg>,
+#   ./run.sh table-clean  closed loop from perception only (no sim GT in the loop): sim + scorer (sim image),
+#                       perception node (pose image), planning node + execution/table_clean_loop.py (MoveIt image).
+#                       One episode in output/table_clean/ep1: summary.{txt,json} (scorer checks), loop.log,
+#                       loop/{loop_summary.json,perceive_<k>/}, planning.log, episode.mp4. TC_JITTER=<seed>, TC_YAW=<plate deg>,
 #                       TC_BIN_GAP=<m> min bin-object gap for jittered scenes (default 0.01, 0 = off)
 #   ./run.sh skill-sim [LAYOUT]  task S: table_clean sim (headless) + perception node, idle, for
 #                       skill calls from another terminal. LAYOUT: nominal (default) | cup_only | cup_on_plate;
@@ -72,8 +71,8 @@
 #   ./run.sh test-quick  ~4 min, no episodes: static checks (layers, MoveIt-only, vial assets, generic pose, GT-free, assets regen in the gz image), mock planner +
 #                       skill registry, real_rig fake-arm tests, perception offline on tools/fixtures (pose image: T5 masks +
 #                       pose-GT vs sim GT, real/vials sanity), T2 rig, T3 moveit-test -> output/test_quick/summary.txt
-#   ./run.sh test-e2e    one scored cup_on_plate planner episode (E2E_SEED, default 601; mock planner -> skills -> MoveIt
-#                       loop -> scorer) -> output/test_e2e/; scene-camera key frames in <ep>/frames/
+#   ./run.sh test-e2e    one scored cup_on_plate table-clean episode (E2E_SEED, default 601; execution/table_clean_loop.py
+#                       -> scorer; report tools/reports/loop_report.py) -> output/test_e2e/; perception overlays in <ep>/frames/
 #   ./run.sh test-full   nightly: test-quick, then FULL_EPISODES (default: nominal x3 + plate 180 + cup_only + cup_on_plate
 #                       nominal + 2 jittered, seeds FULL_SEED+k, FULL_SEED fixed per output dir) with one warm perception
 #                       service; resumable (episodes with result.json are skipped; FULL_FRESH=1 wipes);
@@ -312,7 +311,7 @@ if [[ "$MODE" == test-quick ]]; then
       "$(grep -E 'PASS|FAIL' $OUT/$n.log | tail -n 1 | cut -c1-150)" > $OUT/$n.res
     cat $OUT/$n.res
   }
-  GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
+  GT_FILES=(execution/{interfaces,table_clean_loop,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
     perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,node,ros_capture,capture_io,segmentation/segmenter}.py
     tasks/planner/{__init__,agent,mock_model,claude_model,prompts,run}.py)
   host() {   # CPU-only checks, concurrent with the GPU perception step
@@ -358,7 +357,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
   PERC=tc_perception_$TAG PLAN=tc_planning_$TAG
   ALLOW='huge value in CTRL at ACTUATOR [0-9]+\. The simulation is unstable\. Time = 0\.0000'
   # GT-free loop code (tools/tests/check_no_gt.py): execution, skills, perception
-  GT_FILES=(execution/{interfaces,table_clean_loop,pick_planner,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
+  GT_FILES=(execution/{interfaces,table_clean_loop,vial_task}.py tasks/skills/{__init__,registry,library,context,cli}.py
     perception/{pose/rgbd,pose/estimator,pose/relations,pose/overlay,pose/rerun_view,node,ros_capture,capture_io,segmentation/segmenter}.py)
   DARGS=(); for a in "${DOCKER_ARGS[@]}"; do [[ "$a" == --rm || "$a" == -it ]] || DARGS+=("$a"); done
   PARGS=(); for a in "${SEG_ARGS[@]}"; do [[ "$a" == --rm ]] || PARGS+=("$a"); done
@@ -373,11 +372,22 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
     docker logs $PERC 2>&1 | tail -20
     return 1
   }
-  loop_driver() {   # the task 7 loop: MoveIt image, talks only to the sim's ROS 2 interface and the perception node (ROS 2)
+  task_nodes() {   # per sim episode: perception restarted after the first one (a new sim starts its clock at 0: the node's
+    # tf buffer from the last episode would be in the future), a fresh planning node
     local out=$1
+    if [[ -n "${EPISODE_DONE:-}" ]]; then start_perception || { echo "perception node did not restart"; docker rm -f tc_sim_$TAG >/dev/null 2>&1; return 1; }; fi
+    EPISODE_DONE=1
+    planning_node $PLAN $out/planning.log || planning_node $PLAN $out/planning.log \
+      || { echo "planning node did not start"; docker rm -f tc_sim_$TAG >/dev/null 2>&1; return 1; }
+  }
+  loop_driver() {   # table clean: execution/table_clean_loop.py (MoveIt image); ROS 2 only (perception + planning nodes)
+    local out=$1
+    task_nodes $out || return 1
     timeout "${TC_TIMEOUT:-2400}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" -e LOOP_ORDER -e LOOP_MAX_ATTEMPTS \
-      -e LOOP_INJECT -e LOOP_PROBE_CAPTURE $MOVEIT_IMAGE bash -c \
-      "$ROS_SRC; python3 -m tools.entry --backend sim loop --no-unpause --out /demo/$out" > $out/loop.log 2>&1 || true
+      $MOVEIT_IMAGE bash -c "$ROS_SRC; python3 -m execution.table_clean_loop --out /demo/$out/loop" > $out/loop.log 2>&1 || true
+    docker logs $PLAN > $out/planning.log 2>&1 || true
+    docker rm -f $PLAN >/dev/null 2>&1 || true
+    tail -n 1 $out/loop.log | cut -c1-300
   }
   planner_driver() {  # task P: one planner process (one MoveIt, one sim ROS 2 client) calls every skill, then LOOP_END
     local out=$1
@@ -388,11 +398,7 @@ if [[ "$MODE" == table-clean || "$MODE" == skill-sim || "$MODE" == test-e2e || "
   }
   vial_driver() {   # vial task: a fresh planning node + execution/vial_task.py (MoveIt image); ROS 2 only, like on the rig
     local out=$1
-    # a new sim starts its clock at 0: the perception node's tf buffer from the last episode would be in the future
-    if [[ -n "${VIAL_EPISODE_DONE:-}" ]]; then start_perception || { echo "perception node did not restart"; docker rm -f tc_sim_$TAG >/dev/null 2>&1; return 1; }; fi
-    VIAL_EPISODE_DONE=1
-    planning_node $PLAN $out/planning.log || planning_node $PLAN $out/planning.log \
-      || { echo "planning node did not start"; docker rm -f tc_sim_$TAG >/dev/null 2>&1; return 1; }
+    task_nodes $out || return 1
     timeout "${VIALS_TIMEOUT:-1800}" docker run --name tc_loop_$TAG "${MOVEIT_ARGS[@]}" $MOVEIT_IMAGE bash -c \
       "$ROS_SRC; python3 -m execution.vial_task --out /demo/$out/vials" > $out/vials.log 2>&1 || true
     docker logs $PLAN > $out/planning.log 2>&1 || true
@@ -528,7 +534,7 @@ print(f"VIALS_TEST {'PASS' if allok else 'FAIL'} ({n}/{len(names)} episodes)")
 sys.exit(0 if allok else 1)
 PY
   }
-  episodes() {   # episodes OUT "name|layout|seed|gen;..." : scored planner episodes, resumable; summary via planner_report
+  episodes() {   # episodes OUT "name|layout|seed|gen;..." : scored episodes (EP_DRIVER, default loop_driver), resumable
     local OUT=$1 EPS=$2 NAMES="" STARTED=0 name layout seed gen spec t0 RC
     mkdir -p $OUT
     export TC_TIMEOUT=${TC_TIMEOUT:-1800} PLANNER_TIMEOUT=${PLANNER_TIMEOUT:-1800}
@@ -544,26 +550,27 @@ PY
       [[ $STARTED == 1 ]] || { start_perception || { echo "perception node did not start"; return 1; }; STARTED=1; }
       echo "== episode $name (layout $layout, jitter seed: ${seed:-none}${gen:+, $gen}) $(date +%T)"
       t0=$(date +%s)
-      RC=0; episode $OUT/$name "$seed" "--layout $layout $gen" ${EP_DRIVER:-planner_driver} || RC=$?
+      RC=0; episode $OUT/$name "$seed" "--layout $layout $gen" ${EP_DRIVER:-loop_driver} || RC=$?
       # key frames instead of a video: the scene camera at every perception capture (skill order / vial task calls)
       mkdir -p $OUT/$name/frames
       for c in $OUT/$name/planner/skills/*/cap*/; do
         [[ -f $c/cam_335lg/color.png ]] && cp $c/cam_335lg/color.png "$OUT/$name/frames/$(basename "$(dirname "$c")")_$(basename "$c").png"
       done
-      for c in $OUT/$name/vials/*/; do
+      for c in $OUT/$name/{vials,loop}/*/; do
         for f in $c/overlay_*.png; do [[ -f $f ]] && cp $f "$OUT/$name/frames/$(basename "$c")_$(basename "$f")"; done
       done
       printf '{"name": "%s", "layout": "%s", "seed": "%s", "gen": "%s"}\n' "$name" "$layout" "$seed" "$gen" > $OUT/$name/spec.json
       echo "{\"rc\": $RC, \"wall_s\": $(( $(date +%s) - t0 ))}" > $OUT/$name/result.json
       if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
         m="$SIM_METRICS_DIR/$name"; mkdir -p "$m"
-        cp $OUT/$name/{summary.json,summary.txt,score.log,sim_test.log,bridge.log,sim_rig.log,gz_sim.log,gen.log,planner.log,spec.json,result.json} "$m"/ 2>/dev/null || true
+        cp $OUT/$name/{summary.json,summary.txt,score.log,sim_test.log,bridge.log,sim_rig.log,gz_sim.log,gen.log,planner.log,loop.log,spec.json,result.json} "$m"/ 2>/dev/null || true
         cp $OUT/$name/planner/{transcript.json,planner_summary.json} "$m"/ 2>/dev/null || true
         [[ $RC == 0 ]] || cp -r $OUT/$name/frames "$m"/ 2>/dev/null || true
       fi
     done
     if [[ "${EP_DRIVER:-}" == vial_driver ]]; then vials_report $OUT $GT_RC "$NAMES" | tee $OUT/summary.txt
-    else python3 tools/reports/planner_report.py $OUT $GT_RC "$NAMES" | tee $OUT/summary.txt; fi
+    elif [[ "${EP_DRIVER:-}" == planner_driver ]]; then python3 tools/reports/planner_report.py $OUT $GT_RC "$NAMES" | tee $OUT/summary.txt
+    else python3 tools/reports/loop_report.py $OUT $GT_RC "$NAMES" | tee $OUT/summary.txt; fi
     RC=${PIPESTATUS[0]}
     [[ -n "${SIM_METRICS_DIR:-}" ]] && cp $OUT/summary.txt $OUT/summary.json $OUT/gt_check.txt "$SIM_METRICS_DIR"/ 2>/dev/null
     return $RC
@@ -611,10 +618,10 @@ PY
     G=""; [[ -n "${TC_YAW:-}" ]] && G="--yaw-offset plate=$TC_YAW"
     RC=0; episode $OUT "${TC_JITTER:-}" "$G" || RC=$?
     if [[ -n "${SIM_METRICS_DIR:-}" ]]; then
-      mkdir -p "$SIM_METRICS_DIR" && cp $OUT/{summary.json,summary.txt,loop_summary.json,loop.log,score.log,sim_test.log,bridge.log,sim_rig.log,gz_sim.log,gen.log,trace.json} "$SIM_METRICS_DIR"/ 2>/dev/null || true
+      mkdir -p "$SIM_METRICS_DIR" && cp $OUT/{summary.json,summary.txt,loop/loop_summary.json,loop.log,planning.log,score.log,sim_test.log,bridge.log,sim_rig.log,gz_sim.log,gen.log} "$SIM_METRICS_DIR"/ 2>/dev/null || true
     fi
     if [[ -n "${SIM_DATA_DIR:-}" ]]; then
-      mkdir -p "$SIM_DATA_DIR" && cp $OUT/episode.mp4 $OUT/trace.json $OUT/loop_summary.json "$SIM_DATA_DIR"/ 2>/dev/null || true
+      mkdir -p "$SIM_DATA_DIR" && cp $OUT/episode.mp4 $OUT/loop/loop_summary.json "$SIM_DATA_DIR"/ 2>/dev/null || true
     fi
     exit $RC
   fi
