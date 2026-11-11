@@ -14,7 +14,7 @@ Layout (= real_rig/dds_capture.py's raw grab, so real and sim fixtures play the 
   DIR/raw/<cam>_depth.rvl      the compressedDepth payload (RVL, the rig's raw unit: simulation/ros/rvl.DEPTH_UNIT)
   DIR/raw/meta_raw.json        cams.<cam>.{color,depth}.{stamp, frame_id, format, info (camera_info)}, joint_states.<arm>
                                .{stamp, name, position} (<arm>_joint1..6, <arm>_gripper), camera_joints (the URDF's
-                               camera joint origins the images were rendered with; fixture_pub.py replays them)
+                               joint origins on the camera chains the images were rendered with; fixture_pub.py replays them)
   DIR/meta.json                world, sim time, arm joints, gt cams
 Scorer only (--gt, never read by the perception pipeline):
   DIR/gt/<cam>_labels.png    semantic labels (uint8, gen_piperx_rig.LABELS) from the
@@ -85,18 +85,23 @@ def false_colour(d, near, far):
 
 
 def camera_joints():
-    """The URDF's fixed camera joints (<cam>_link/_depth/_color) the sim renders with: {name: {parent, child, xyz, rpy}}.
+    """The URDF joint origins the sim renders the cameras with: every joint on the chain world -> <cam>_link/_depth/_color
+    (camera joints, and the arm joints + mounts a wrist camera rides on): {name: {parent, child, xyz, rpy}}.
     fixture_pub.py plays these instead of the URDF's current ones, so the fixture stays consistent if the URDF changes."""
     import xml.etree.ElementTree as ET
     root = ET.parse(os.path.join(ROOT, "planning", "robot_description", "urdf", "bimanual_rig.urdf")).getroot()
+    by_child = {j.find("child").get("link"): j for j in root.findall("joint")}
     out = {}
-    for j in root.findall("joint"):
-        child, o = j.find("child").get("link"), j.find("origin")
-        if j.get("type") == "fixed" and any(child.startswith(c + "_") for c in CAMS):
+    for child in by_child:
+        if not any(child.startswith(c + "_") for c in CAMS):
+            continue
+        while child in by_child and by_child[child].get("name") not in out:
+            j, o = by_child[child], by_child[child].find("origin")
             out[j.get("name")] = {"parent": j.find("parent").get("link"), "child": child,
-                                  "xyz": [float(v) for v in o.get("xyz", "0 0 0").split()],
-                                  "rpy": [float(v) for v in o.get("rpy", "0 0 0").split()]}
-    return out
+                                  "xyz": [float(v) for v in o.get("xyz", "0 0 0").split()] if o is not None else [0.0] * 3,
+                                  "rpy": [float(v) for v in o.get("rpy", "0 0 0").split()] if o is not None else [0.0] * 3}
+            child = j.find("parent").get("link")
+    return dict(sorted(out.items()))
 
 
 def write_raw(out, stamp, cams, arms):

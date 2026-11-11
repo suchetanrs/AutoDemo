@@ -322,23 +322,23 @@
   "cam_305g_b": 0.0001
  },
  "camera_joints": {
-  "cam_305g_link_joint": {
-   "parent": "left_wrist_camera_mount",
-   "child": "cam_305g_link",
+  "cam_305g_b_color_joint": {
+   "parent": "cam_305g_b_depth",
+   "child": "cam_305g_b_color",
    "xyz": [
-    -0.09317,
-    -0.00532,
-    -0.00275
+    0.0,
+    0.0,
+    0.0
    ],
    "rpy": [
-    -0.00461,
-    -0.88349,
-    0.00597
+    -0.000332393062,
+    0.000810983216,
+    0.00125514234
    ]
   },
-  "cam_305g_depth_joint": {
-   "parent": "cam_305g_link",
-   "child": "cam_305g_depth",
+  "cam_305g_b_depth_joint": {
+   "parent": "cam_305g_b_link",
+   "child": "cam_305g_b_depth",
    "xyz": [
     0.02,
     0.0,
@@ -364,9 +364,65 @@
     0.00597
    ]
   },
-  "cam_305g_b_depth_joint": {
-   "parent": "cam_305g_b_link",
-   "child": "cam_305g_b_depth",
+  "cam_305g_color_joint": {
+   "parent": "cam_305g_depth",
+   "child": "cam_305g_color",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.00142321599,
+    0.00368241801,
+    0.0025119967
+   ]
+  },
+  "cam_305g_depth_joint": {
+   "parent": "cam_305g_link",
+   "child": "cam_305g_depth",
+   "xyz": [
+    0.02,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    -1.57079633,
+    0.0,
+    -1.57079633
+   ]
+  },
+  "cam_305g_link_joint": {
+   "parent": "left_wrist_camera_mount",
+   "child": "cam_305g_link",
+   "xyz": [
+    -0.09317,
+    -0.00532,
+    -0.00275
+   ],
+   "rpy": [
+    -0.00461,
+    -0.88349,
+    0.00597
+   ]
+  },
+  "cam_335lg_color_joint": {
+   "parent": "cam_335lg_depth",
+   "child": "cam_335lg_color",
+   "xyz": [
+    0.0237486515,
+    -7.74801522e-05,
+    -0.000126184851
+   ],
+   "rpy": [
+    -0.000234247549,
+    0.000249515286,
+    -0.00369738568
+   ]
+  },
+  "cam_335lg_depth_joint": {
+   "parent": "cam_335lg_link",
+   "child": "cam_335lg_depth",
    "xyz": [
     0.02,
     0.0,
@@ -392,60 +448,312 @@
     0.00641983774
    ]
   },
-  "cam_335lg_depth_joint": {
-   "parent": "cam_335lg_link",
-   "child": "cam_335lg_depth",
-   "xyz": [
-    0.02,
-    0.0,
-    0.0
-   ],
-   "rpy": [
-    -1.57079633,
-    0.0,
-    -1.57079633
-   ]
-  },
-  "cam_335lg_color_joint": {
-   "parent": "cam_335lg_depth",
-   "child": "cam_335lg_color",
-   "xyz": [
-    0.0237486515,
-    -7.74801522e-05,
-    -0.000126184851
-   ],
-   "rpy": [
-    -0.000234247549,
-    0.000249515286,
-    -0.00369738568
-   ]
-  },
-  "cam_305g_color_joint": {
-   "parent": "cam_305g_depth",
-   "child": "cam_305g_color",
+  "left_flange_joint": {
+   "parent": "left_link6",
+   "child": "left_flange_link",
    "xyz": [
     0.0,
     0.0,
     0.0
    ],
    "rpy": [
-    0.00142321599,
-    0.00368241801,
-    0.0025119967
+    0.0,
+    0.0,
+    0.0
    ]
   },
-  "cam_305g_b_color_joint": {
-   "parent": "cam_305g_b_depth",
-   "child": "cam_305g_b_color",
+  "left_gripper_base_joint": {
+   "parent": "left_flange_link",
+   "child": "left_gripper_base",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0045
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    1.5707963
+   ]
+  },
+  "left_joint1": {
+   "parent": "left_base_link",
+   "child": "left_link1",
+   "xyz": [
+    0.0,
+    0.0,
+    0.123
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    3.1415926
+   ]
+  },
+  "left_joint2": {
+   "parent": "left_link1",
+   "child": "left_link2",
    "xyz": [
     0.0,
     0.0,
     0.0
    ],
    "rpy": [
-    -0.000332393062,
-    0.000810983216,
-    0.00125514234
+    -1.5707963,
+    -3.005806,
+    -3.1415926
+   ]
+  },
+  "left_joint3": {
+   "parent": "left_link2",
+   "child": "left_link3",
+   "xyz": [
+    0.28503,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    2.8380798
+   ]
+  },
+  "left_joint4": {
+   "parent": "left_link3",
+   "child": "left_link4",
+   "xyz": [
+    0.27364,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0806342
+   ]
+  },
+  "left_joint5": {
+   "parent": "left_link4",
+   "child": "left_link5",
+   "xyz": [
+    0.07466,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    -1.5707963,
+    1.5707963,
+    0.0
+   ]
+  },
+  "left_joint6": {
+   "parent": "left_link5",
+   "child": "left_link6",
+   "xyz": [
+    0.0,
+    -0.035,
+    0.0
+   ],
+   "rpy": [
+    1.5707963,
+    0.0,
+    0.0
+   ]
+  },
+  "left_world_joint": {
+   "parent": "world",
+   "child": "left_world",
+   "xyz": [
+    0.0,
+    0.355,
+    0.015
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "left_world_to_base_link": {
+   "parent": "left_world",
+   "child": "left_base_link",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "left_wrist_camera_mount_joint": {
+   "parent": "left_gripper_base",
+   "child": "left_wrist_camera_mount",
+   "xyz": [
+    0.0,
+    0.0,
+    0.046
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "right_flange_joint": {
+   "parent": "right_link6",
+   "child": "right_flange_link",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "right_gripper_base_joint": {
+   "parent": "right_flange_link",
+   "child": "right_gripper_base",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0045
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    1.5707963
+   ]
+  },
+  "right_joint1": {
+   "parent": "right_base_link",
+   "child": "right_link1",
+   "xyz": [
+    0.0,
+    0.0,
+    0.123
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    3.1415926
+   ]
+  },
+  "right_joint2": {
+   "parent": "right_link1",
+   "child": "right_link2",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    -1.5707963,
+    -3.005806,
+    -3.1415926
+   ]
+  },
+  "right_joint3": {
+   "parent": "right_link2",
+   "child": "right_link3",
+   "xyz": [
+    0.28503,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    2.8380798
+   ]
+  },
+  "right_joint4": {
+   "parent": "right_link3",
+   "child": "right_link4",
+   "xyz": [
+    0.27364,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0806342
+   ]
+  },
+  "right_joint5": {
+   "parent": "right_link4",
+   "child": "right_link5",
+   "xyz": [
+    0.07466,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    -1.5707963,
+    1.5707963,
+    0.0
+   ]
+  },
+  "right_joint6": {
+   "parent": "right_link5",
+   "child": "right_link6",
+   "xyz": [
+    0.0,
+    -0.035,
+    0.0
+   ],
+   "rpy": [
+    1.5707963,
+    0.0,
+    0.0
+   ]
+  },
+  "right_world_joint": {
+   "parent": "world",
+   "child": "right_world",
+   "xyz": [
+    0.0,
+    -0.355,
+    0.015
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "right_world_to_base_link": {
+   "parent": "right_world",
+   "child": "right_base_link",
+   "xyz": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "right_wrist_camera_mount_joint": {
+   "parent": "right_gripper_base",
+   "child": "right_wrist_camera_mount",
+   "xyz": [
+    0.0,
+    0.0,
+    0.046
+   ],
+   "rpy": [
+    0.0,
+    0.0,
+    0.0
    ]
   }
  }
