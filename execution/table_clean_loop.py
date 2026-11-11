@@ -271,13 +271,16 @@ class TableClean:
             if not gd["ok"]:
                 break
             i0 += gd["index"] + 1
-            r = self.pc.move_joints(ARM, gd["pre_grasp_joints"], speed=CARRY_SPEED.get(obj, "carry"))
+            sp = CARRY_SPEED.get(obj, "carry")      # a straight carry (no OMPL swings of the pinched object), else free
+            r = self.pc.move_ee(ARM, gd["pre_grasp"], linear=True, speed=sp)
+            if not r["ok"]:
+                r = self.pc.move_joints(ARM, gd["pre_grasp_joints"], speed=sp)
             rec["moves"].append(dict(move="carry", ok=r["ok"], plan_s=round(r.get("plan_time", 0.0), 2),
                                      duration_s=round(r.get("duration", 0.0), 2), collisions=r.get("executed_collisions"),
                                      message=r["message"][:200]))
             if r["ok"]:
                 self.holding(rec, "over_bin")
-                r = self.pc.move_ee(ARM, gd["grasp"], linear=True, speed=CARRY_SPEED.get(obj, "carry"))
+                r = self.pc.move_ee(ARM, gd["grasp"], linear=True, speed=sp)
                 rec["moves"].append(dict(move="to_drop", ok=r["ok"], duration_s=round(r.get("duration", 0.0), 2),
                                          message=r["message"][:200]))
                 if r["ok"]:         # else (choose's line check passed, the move's did not): the next drop pose
