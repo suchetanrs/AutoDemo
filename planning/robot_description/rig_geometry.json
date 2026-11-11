@@ -94,6 +94,8 @@
  },
  "log": [
   "21 fixed joints set from tf_static (0 differed from robot_description)",
+  "wrist camera cam_305g: depth optical frame moved 8.28 mm / 0.217 deg vs tf_static (measured.yaml wrist_cameras)",
+  "wrist camera cam_305g_b: depth optical frame moved 18.15 mm / 0.217 deg vs tf_static (measured.yaml wrist_cameras)",
   "scene camera link: tf_static (-0.23 0 0.9) pitch 41.00 -> (-0.23 0 0.9386) pitch 50.8 roll 0.3; optical centre 0.9131 m above the bowl table"
  ]
 }

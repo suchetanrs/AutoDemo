@@ -41,3 +41,23 @@ gripper:
   sim_squeeze_N: 1.5                  # sim: FINGER_KP x half wall thickness (piperx_rig_system.py), not changed
 
 # Object sizes, masses, colours and where the real objects stood: assets/specs.yaml (moved from here 2026-11-10).
+
+# Wrist cameras (Gemini 305g on our printed mount): the rig's /tf_static has a 40 mm cube centred on the mount's plate with
+# the optical frame at its front face (~1 cm off). These replace its <cam>_link / <cam>_depth joints, the link's box and
+# the mount mesh. Derivation: suchetan_claude_management/autodemo/WRIST_MOUNT_CHECK.md ("Applied"; archive
+# data/wrist_mount/scripts/a9.py). Mount frame = gripper_base axes + (0, 0, 0.046) (unchanged, from /tf_static).
+#  - seat: the camera's bottom on the plate (tilt 39.38 deg off the gripper axis -> pitch -0.88355 rad, no roll/yaw);
+#    user 2026-11-11: seen from behind, only the camera's LEFT top + bottom M3s are screwed in -> the camera's left screw
+#    column (Orbbec bottom M3s x {0, -23} mm, y +-10) is on the plate's left hole column (plate 22 x 16 mm pattern; the
+#    right column is 4 mm off, which is why it cannot be screwed); along the view the 23 mm pair is centred on the 22 mm pair.
+#  - right arm: a MIRRORED print (user): mount geometry mirrored y -> -y (plate offset +5.3 mm instead of -5.3); the camera is
+#    not mirrored and the same "left column" rule is used (assumed; the right column would put it 4 mm to its left).
+#  - body: Orbbec ROS2 gemini_305_g.urdf.xacro + base_link.STL: 40.3 (deep) x 42 x 42 mm; <cam>_link = the box centre;
+#    the depth (= colour, datasheet) optical centre is on the LEFT RGB module: 15.9 mm forward, 9.0 mm left of the centre.
+wrist_cameras:
+  body_box: [0.0403, 0.042, 0.042]
+  link_to_depth: [0.0159, 0.009004, -0.000006]      # <cam>_link -> <cam>_depth xyz (rotation = optical, from /tf_static)
+  left:  {camera: cam_305g,   link_xyz: [-0.09413, -0.00732, -0.00240], link_rpy: [0.0, -0.88355, 0.0],
+          mount_mesh: piper_x_wrist_camera_mount.stl}
+  right: {camera: cam_305g_b, link_xyz: [-0.09413, 0.00332, -0.00240], link_rpy: [0.0, -0.88355, 0.0],
+          mount_mesh: piper_x_wrist_camera_mount_mirrored.stl}           # = the mount STL mirrored y -> -y
