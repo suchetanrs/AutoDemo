@@ -7,7 +7,8 @@ ROS 2 only: perception node (/perception/perceive/vials -> /perception/scene fac
 
   perceive -> load_scene -> per tube (nearest the left arm first):
     pick      left: choose_grasp over the vial's generated cap grasps (CAP_RULE) -> pre-grasp, straight approach,
-              close (2 N), attach, straight lift out of the rack
+              close (2 N), attach, straight lift out of the rack (narrower openings when a neighbour's cap stops
+              the approach)
     handover  left: a reachable handover pose (centre x heading turn x tilt about k = axis x left jaw, smallest left
               rotation first; k stays horizontal so the tube cannot swing in the cap pinch);
               right: choose_grasp over the body grasps at the CoM (BODY_RULE) on the tube there, checked with the left
@@ -44,6 +45,7 @@ BODY_RULE = dict(com=0.010, axis_deg=(70, 110), jaw_deg=70, elev_deg=(-17, 90), 
 GRIP_EFFORT = 2.0       # N per finger: the sim's 10 N sank the fingers ~7 mm into the 12.5 g tube and it slipped out
 CLOSE_SPEED = 0.02      # m/s: slow closes (a step close pushes light objects)
 OPEN_CAP = 0.010        # left approach opening: cap grasp width + 5 mm a side (clears the neighbour caps)
+OPEN_CAPS = (OPEN_CAP, 0.006, 0.003)    # narrower openings when that approach has no plan (a neighbour cap)
 RELEASE_CAP = 0.005     # left lets go of the cap at the handover: grasp width + 2.5 mm a side
 OPEN_W = 0.055          # right approach / release opening (body 29 mm)
 HOLD_MIN = {"left": 0.02, "right": 0.015}   # jaw opening [m] above which the tube is between the fingers
@@ -56,7 +58,6 @@ HANDOVER_S = 60.0       # handover search budget (left pose x right body grasp c
 PLACE_CLEAR = (0.015, 0.020)    # lowest point of the lying tube over the dish floor (fingertips reach 2.6 mm past it)
 PLACE_PSI = (45, 135, -45, -135, 30, 60, 120, 150, -30, -60, -120, -150)   # tube axis in the dish frame [deg]
 PLACE_ROLL, PLACE_TILT_MAX = 15, 65     # hand roll step about the tube axis; approach at most 65 deg from straight down
-CAP_CLEAR = 0.002       # extra jaw opening a side in the cap approach check (execution tracks the plan only to ~1 mm)
 VIAL = json.loads((ASSETS / "vial" / "model.json").read_text())
 DISH_FLOOR = json.loads((ASSETS / "dish" / "model.json").read_text())["floor"]
 BASE = {a: np.array(GEOMETRY["arm_base"][a][:2]) for a in ("left", "right")}
@@ -232,17 +233,22 @@ class VialTask:
     # ------------------------------------------------------------ one tube
     def pick(self, rec, vid, T_v, rack):
         """Left: cap grasp from the rack, lift. -> (cap grasp width, left TCP at the lift end)."""
-        cands = candidates("vial", T_v, CAP_RULE, arm="left")
-        g = self.choose(rec, "cap grasp", "left", vid, cands, pre_distance=PRE, check_approach=True,
-                        pre_width=max(c["width"] for c in cands) + OPEN_CAP + 2 * CAP_CLEAR)
+        g = self.choose(rec, "cap grasp", "left", vid, candidates("vial", T_v, CAP_RULE, arm="left"),
+                        pre_distance=PRE, check_approach=True)
         if not g["ok"]:
             raise Fail(f"no motion plan: cap grasp: {g['message'][:200]}")
         w = g["width"]
         rec["fit"]["cap"] = pad_fit(matrix(g["grasp"]), T_v)
         self.grip(rec, "left", w + OPEN_CAP)
         self.move(rec, "left_to_pregrasp", self.pc.move_joints("left", g["pre_grasp_joints"], speed="transit"))
-        r = self.move(rec, "left_approach", self.pc.move_ee("left", g["grasp"], linear=True, speed="approach",
-                                                            touch=[vid], jaw_width=w + OPEN_CAP))
+        for o in OPEN_CAPS:     # a neighbour's cap next to a finger: the widest opening whose approach plans
+            if o != OPEN_CAP:
+                self.grip(rec, "left", w + o)
+            r = self.pc.move_ee("left", g["grasp"], linear=True, speed="approach", touch=[vid], jaw_width=w + o)
+            if r["ok"]:
+                break
+        rec["jaws"]["left_approach_open"] = round(w + o, 4)
+        self.move(rec, "left_approach", r)
         if self.grip(rec, "left", 0.0, GRIP_EFFORT, CLOSE_SPEED, "left_closed") < HOLD_MIN["left"]:
             self.grip(rec, "left", w + OPEN_CAP)
             self.pc.move_ee("left", g["pre_grasp"], linear=True, speed="retreat", touch=[vid])
