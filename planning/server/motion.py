@@ -76,6 +76,10 @@ class Motion:
         self.moveit = MoveItPy(node_name=node_name, config_dict=moveit_config(profile=self.profile))
         self.model = self.moveit.get_robot_model()
         self.psm = self.moveit.get_planning_scene_monitor()
+        # moveit_cpp (2.12) ignores planning_scene_monitor_options.joint_state_topic and subscribes to /joint_states,
+        # which the rig and the sim publish: its updates would overwrite set_state() (assumed / pre-pose joints)
+        # between the calls of one choose() check. The scene state is ours (sync / set_state) only.
+        self.psm.stop_state_monitor()
         self.named = named_states()
         self.poses = {}          # world object id -> 4x4 pose
         self.attached = {}       # object id -> (arm, 4x4 object pose in the TCP frame)
