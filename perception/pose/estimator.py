@@ -69,8 +69,9 @@ PART_IOU_TIE = float(_PCFG.get("iou_tie", 0.1))
 
 
 # ---------------------------------------------------------------- config + meshes
-def load_specs(path=OBJECTS_YAML):
-    """objects.yaml -> ({key: spec with defaults}, {scene: [keys]})."""
+def load_specs(path=OBJECTS_YAML, scene=None):
+    """objects.yaml -> ({key: spec with defaults}, {scene: [keys]}). A scene given as {key: n} sets those instance counts
+    in the specs returned for `scene=` that scene."""
     y = yaml.safe_load(open(path))
     specs = {}
     for k, v in (y.get("objects") or {}).items():
@@ -81,7 +82,10 @@ def load_specs(path=OBJECTS_YAML):
         v.setdefault("up_axis", "z")
         v.setdefault("prompt", [k])
         specs[k] = v
-    return specs, y.get("scenes") or {}
+    scenes = y.get("scenes") or {}
+    for k, n in (scenes.get(scene) or {}).items() if isinstance(scenes.get(scene), dict) else ():
+        specs[k]["instances"] = int(n)
+    return specs, {s: list(v) for s, v in scenes.items()}
 
 
 def read_obj(path):

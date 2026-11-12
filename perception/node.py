@@ -43,14 +43,14 @@ def perceive(seg, frames, scene, out, zoom=False, render=True, rerun=RERUN, pose
     from perception.pose import estimator, relations
     from perception.pose.overlay import render_capture
     t0 = time.time()
-    specs, scenes = estimator.load_specs()
+    specs, scenes = estimator.load_specs(scene=scene)
     objs = scenes[scene]
     masks = os.path.join(out, "masks")
     sg = segment_objects(seg, frames, masks, objs, specs, zoom=zoom, parts=estimator.PART_ENABLED)
     t1 = time.time()
     est = estimator.estimate_capture(frames, masks, objs, specs, cams=pose_cams or None)
     fl = est["_meta"].get("floor")
-    if scene == "vials":
+    if scene.split("_")[0] == "vials":
         res, rel = relations.vials_results(est, specs, objs, fl), None
     else:
         res, rel = relations.table_results(est, specs, objs, fl)

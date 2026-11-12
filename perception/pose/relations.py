@@ -166,8 +166,9 @@ def table_results(res, specs, objects, floor=None):
 
 # ---------------------------------------------------------------- vials scene -> /perceive_vials "results"
 def vials_results(res, specs, objects, floor=None):
-    """{vials[], rack{slots}, dishes[], tray, table_z} from the posed instances. Roles: holder (holes = slots),
-    receptacle (inner_floor = dish), support (tray), items = objects without a role."""
+    """{vials[], rack{slots}, racks[], dishes[], tray, table_z} from the posed instances. Roles: holder (holes = slots),
+    receptacle (inner_floor = dish), support (tray), items = objects without a role. Several holders: racks rack_1.. by
+    decreasing y (slots rack_<k>_far_left ...), rack = rack_1; one holder: rack (slots rack_far_left ...) as before."""
     role = {o: specs[o].get("role") for o in objects}
     items = [r for o in objects if not role[o] for r in instances(res, o)]
     holders = [r for o in objects if role[o] == "holder" for r in instances(res, o)]
@@ -183,23 +184,25 @@ def vials_results(res, specs, objects, floor=None):
             return centre(r)[:2]
         return (p + a * (z - p[2]) / a[2])[:2]
 
-    rack = dict(ok=False, error="holder not detected")
-    slot_of = {}
-    if holders:
-        h = holders[0]
+    racks, slot_of = [], {}
+    holders = sorted(holders, key=lambda h: -centre(h)[1])           # several holders: rack_1 = left-most (+y)
+    for j, h in enumerate(holders):
         T, m = T_of(h), mdl_of(h)
+        hname = "rack" if len(holders) == 1 else f"rack_{j + 1}"
         holes = [world_point(h, [hx, hy, m.hi[2]]) for hx, hy in m.meta.get("holes", [])]
         names = slot_names([p[:2] for p in holes]) if len(holes) == 4 else [f"slot_{i + 1}" for i in range(len(holes))]
         slots = []
         for name, p in zip(names, holes):
-            occ = [i for i, r in enumerate(items) if tilt(r, specs) >= LYING_MAX_DEG
+            name = hname + name[len("rack"):] if name.startswith("rack_") else f"{hname}_{name}"
+            occ = [i for i, r in enumerate(items) if i not in slot_of and tilt(r, specs) >= LYING_MAX_DEG
                    and np.linalg.norm(axis_xy_at(r, p[2]) - p[:2]) < SLOT_TOL]
             for i in occ:
                 slot_of[i] = name
             slots.append(dict(name=name, xy=p[:2].round(4).tolist(), occupied=bool(occ)))
-        rack = dict(ok=True, T_obj=T.round(6).tolist(), pose=pose_dict(T), size=m.meta.get("size", m.size.tolist()),
-                    n_points=h["n_points"], views=h["views"], slots=slots, score=h["score"],
-                    mask_score=h.get("mask_score"), mask_iou=h.get("mask_iou"), fit=h.get("icp"))
+        racks.append(dict(ok=True, name=hname, T_obj=T.round(6).tolist(), pose=pose_dict(T), size=m.meta.get("size", m.size.tolist()),
+                          n_points=h["n_points"], views=h["views"], slots=slots, score=h["score"],
+                          mask_score=h.get("mask_score"), mask_iou=h.get("mask_iou"), fit=h.get("icp")))
+    rack = racks[0] if racks else dict(ok=False, error="holder not detected")
     dishes = []
     for d in recs:
         T, m = T_of(d), mdl_of(d)
@@ -232,6 +235,7 @@ def vials_results(res, specs, objects, floor=None):
                           mask_score=r.get("mask_score"), mask_iou=r.get("mask_iou")))
     for dd in dishes:
         dd["occupied"] = any(v["dish"] == dd["name"] for v in vials)
+        dd["on_support"] = any(footprint_has(s, centre(dd["_r"])) for s in supports)
         dd.pop("_r")
     tray = dict(ok=False, error="support not detected")
     if supports:
@@ -242,6 +246,6 @@ def vials_results(res, specs, objects, floor=None):
                     mask_score=s.get("mask_score"), mask_iou=s.get("mask_iou"), fit=s.get("icp"))
     ref = np.array(rack["T_obj"])[:2, 3] if rack.get("ok") else (0.5, 0.0)
     tz = plane_z(floor, *ref)
-    return dict(vials=vials, rack=rack, dishes=sorted(dishes, key=lambda d: d["name"]), tray=tray,
+    return dict(vials=vials, rack=rack, racks=racks, dishes=sorted(dishes, key=lambda d: d["name"]), tray=tray,
                 table_z=round(tz if tz is not None else 0.0, 4), floor=floor,
                 runtime_s=round(sum(float((res.get("_meta") or {}).get("per_object", {}).get(o, {}).get("s", 0.0)) for o in objects), 3))

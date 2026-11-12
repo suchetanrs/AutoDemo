@@ -42,7 +42,8 @@ Scenes (--scene):
   vials        worlds/piperx_vials.sdf (world "piperx_vials", task D): the rig plus the yellow 2x2 rack
                (left) holding --layout vials1|vials2|vials3 tubes (vial_1..3, dynamic) and the black tray (right) with
                dish_1..3 (rack, tray, dishes static); poses in VIAL_POSES (the 2026-11-05 rig captures). Also writes
-               worlds/piperx_vials_gt.json (every object's pose: SCORER only).
+               worlds/piperx_vials_gt.json (every object's pose: SCORER only). --layout <name> with a file
+               simulation/rig/scenes/<name>.yaml = a measured multi-object layout instead (racks, dishes, tubes; see the file).
 
 Usage: gen_piperx_rig.py [--scene rig|table_clean|vials] [--layout L] [--out $SIM_GEN_DIR/models/piperx_rig] [--world W]
 """
@@ -120,6 +121,25 @@ VIAL_LAYOUTS = {"vials1": ("far_left",), "vials2": ("far_left", "near_left"), "v
 # pose-GT captures only (tools/tests/pose_gt_test.py): one more tube laid flat in a dish, (dish, axis yaw in the world [deg])
 VIAL_LYING = {"vials_lying": ("dish_2", 45.0)}
 RACK_HOLE = {"far_left": 0, "far_right": 1, "near_left": 2, "near_right": 3}
+# measured layouts (vials world): simulation/rig/scenes/<layout>.yaml
+SCENE_FILES = {q.stem: q for q in sorted((pathlib.Path(__file__).parent / "scenes").glob("*.yaml"))}
+
+
+def layout_spec(layout):
+    """-> poses {name: (x, y, yaw)}, names standing on the tray, tubes in racks [(rack, hole)], lying tubes
+    [(dish, axis yaw, along, across)] of a vials layout (VIAL_* tables, or a scenes/<layout>.yaml file)."""
+    if layout in SCENE_FILES:
+        y = yaml.safe_load(SCENE_FILES[layout].read_text())
+        v = y.get("vials") or {}
+        return ({n: tuple(map(float, p)) for n, p in y["objects"].items()}, set(y.get("on_tray") or ()),
+                [(r, h) for r, hs in (v.get("rack") or {}).items() for h in hs], [tuple(t) for t in v.get("lying") or ()])
+    poses = dict(VIAL_POSES)
+    tx, ty, tyaw = poses["tray"]
+    ct, st = math.cos(math.radians(tyaw)), math.sin(math.radians(tyaw))
+    for n, (u, v, yaw) in SPECS["dish_layout"].items():
+        poses[n] = (tx + ct * u - st * v, ty + st * u + ct * v, tyaw + yaw)
+    lying = [(VIAL_LYING[layout][0], VIAL_LYING[layout][1], 0.0, 0.0)] if layout in VIAL_LYING else []
+    return poses, set(SPECS["dish_layout"]), [("rack", h) for h in VIAL_LAYOUTS[layout]], lying
 
 
 def tube_rest_z(rack, vial):
@@ -610,12 +630,10 @@ def object_model(name, models_dir, inst=None):
 def vials_scene(layout, rng, models_dir, world_path):
     """Task D world objects (SDF includes) + <world>_gt.json (scorer only). rng: jitter rack / dishes +-1 cm, +-8 deg
     (tray +-1 cm), the same offset for the tray and its dishes."""
-    poses = dict(VIAL_POSES)
-    tx, ty, tyaw = poses["tray"]
-    ct, st = math.cos(math.radians(tyaw)), math.sin(math.radians(tyaw))
-    for n, (u, v, yaw) in SPECS["dish_layout"].items():
-        poses[n] = (tx + ct * u - st * v, ty + st * u + ct * v, tyaw + yaw)
-    if rng is not None:
+    poses, on_tray, holes, lying = layout_spec(layout)
+    if rng is not None and layout in SCENE_FILES:
+        print(f"jitter: ignored for the measured layout {layout}")
+    elif rng is not None:
         def jit(p, d=0.01, yaw=8.0):
             return (p[0] + rng.uniform(-d, d), p[1] + rng.uniform(-d, d), p[2] + rng.uniform(-yaw, yaw))
         poses["rack"] = jit(poses["rack"])
@@ -631,21 +649,20 @@ def vials_scene(layout, rng, models_dir, world_path):
     rack = json.load(open(OBJ_MODELS / "rack" / "model.json"))
     vial = json.load(open(OBJ_MODELS / "vial" / "model.json"))
     out = {}
-    for n, (x, y, yaw) in poses.items():     # dishes: static, lift_on_tray over the tray floor (the real trays' 5 mm)
-        out[n] = (x, y, TABLE_Z + 0.0002 + (tray_floor + dish["lift_on_tray"] if n.startswith("dish") else 0.0), yaw)
-    rx, ry, rz, ryaw = out["rack"]
-    c, s_ = math.cos(math.radians(ryaw)), math.sin(math.radians(ryaw))
+    for n, (x, y, yaw) in poses.items():     # dishes on the tray: static, lift_on_tray over the tray floor (the real trays' 5 mm)
+        out[n] = (x, y, TABLE_Z + 0.0002 + (tray_floor + dish["lift_on_tray"] if n in on_tray else 0.0), yaw)
     z_tip = tube_rest_z(rack, vial)
-    for k, hole in enumerate(VIAL_LAYOUTS[layout]):
+    for k, (rn, hole) in enumerate(holes):
+        rx, ry, rz, ryaw = out[rn]
+        c, s_ = math.cos(math.radians(ryaw)), math.sin(math.radians(ryaw))
         u, v = rack["holes"][RACK_HOLE[hole]]
         out[f"vial_{k + 1}"] = (rx + c * u - s_ * v, ry + s_ * u + c * v, rz + z_tip + 0.0003, 0.0)
     pitch = {}
-    if layout in VIAL_LYING:            # tube axis horizontal (pitch 90 deg: tube z -> world x, then yaw), centred over the
-        dn, ayaw = VIAL_LYING[layout]   # dish, axis 2 mm above the cap's resting height; it settles before the capture
-        dx_, dy_, dz_, _ = out[dn]
-        n = f"vial_{len(VIAL_LAYOUTS[layout]) + 1}"
+    for k, (dn, ayaw, along, across) in enumerate(lying):   # tube axis horizontal (pitch 90 deg: tube z -> world x, then
+        dx_, dy_, dz_, _ = out[dn]                         # yaw), centred over the dish (+ offsets along / across the axis),
+        n = f"vial_{len(holes) + k + 1}"                   # axis 2 mm above the cap's resting height; settles before use
         ax = np.array([math.cos(math.radians(ayaw)), math.sin(math.radians(ayaw))])
-        tip = np.array([dx_, dy_]) - ax * vial["length"] / 2
+        tip = np.array([dx_, dy_]) + ax * (along - vial["length"] / 2) + np.array([-ax[1], ax[0]]) * across
         out[n] = (tip[0], tip[1], dz_ + dish["floor"] + vial["cap_radius"] + 0.002, ayaw)
         pitch[n] = 90.0
     objects = ""
@@ -705,9 +722,10 @@ def main():
     ap.add_argument("--bin-gap", type=float, default=0.01,
                     help="table_clean, jittered: min gap [m] between the bin's and the other objects' footprints "
                          "(0 = off, the pre-task-7b scenes)")
-    ap.add_argument("--layout", choices=tuple(LAYOUTS) + tuple(VIAL_LAYOUTS), default="",
+    ap.add_argument("--layout", choices=tuple(LAYOUTS) + tuple(VIAL_LAYOUTS) + tuple(SCENE_FILES), default="",
                     help="table_clean: nominal (default; plate, bowl, bin), cup_only (cup, bin), cup_on_plate (nominal + "
-                         "the cup standing on the plate); vials: vials1 (default) | vials2 | vials3 (tubes in the rack)")
+                         "the cup standing on the plate); vials: vials1 (default) | vials2 | vials3 (tubes in the rack) | "
+                         "a measured layout simulation/rig/scenes/<name>.yaml")
     ap.add_argument("--closeup-cam", action="store_true",
                     help="add a video-only close-up camera at the vials handover region (never used by perception)")
     a = ap.parse_args()

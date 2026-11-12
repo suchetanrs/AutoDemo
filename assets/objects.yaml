@@ -66,7 +66,9 @@ objects:
     description: a black plastic serving tray
     symmetry: {z_discrete: 2}
     role: support
-# Which objects one perception call looks for (the service's /perceive = table, /perceive_vials = vials).
+# Which objects one perception call looks for (/perception/perceive/<scene>; scenes named vials* get the vials results).
+# A scene written as {key: n} also sets each object's max instance count for that scene.
 scenes:
   table: [plate, bowl, bin, cup]
   vials: [vial, rack, dish, tray]
+  vials_2_rack_extra_plate: {vial: 9, rack: 2, dish: 4, tray: 1}   # sim layout 2_rack_extra_plate (simulation/rig/scenes/)

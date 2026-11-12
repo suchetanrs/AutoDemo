@@ -1,0 +1,21 @@
+# Vials-world layout "2_rack_extra_plate" (gen_piperx_rig.py --scene vials --layout 2_rack_extra_plate): the real desk of
+# 2026-11-12, measured from one head-cam capture (calibrated cam_335lg; colour silhouettes / caps intersected with the known
+# object heights, cross-checked with the wrist-cam LOOK poses of the same desk; +-1 cm). AprilTag sheets left out.
+# Objects: assets/<name before "_">, world frame, bottom centre: [x, y, yaw_deg]. Static (rack, tray, dish).
+perception_scene: vials_2_rack_extra_plate     # assets/objects.yaml scene with these instance counts
+objects:
+  rack_1: [0.543, 0.349, 2.0]       # left-most rack (+y)
+  rack_2: [0.516, 0.074, 3.0]
+  tray: [0.555, -0.297, -0.6]       # black tray (real one ~0.36 x 0.43; the asset is 0.35 x 0.45)
+  dish_1: [0.636, -0.174, -3.0]     # on the tray, far left
+  dish_2: [0.628, -0.443, 0.9]      # on the tray, far right
+  dish_3: [0.463, -0.302, 1.5]      # on the tray, near middle
+  dish_4: [0.288, -0.515, 3.0]      # the extra plate, on the desk right of the tray
+on_tray: [dish_1, dish_2, dish_3]   # these stand on the tray floor (+ dish lift_on_tray), the rest on the desk
+vials:                              # vial_1.. in this order
+  rack:                             # rack -> holes (far / near = +x / -x, left / right = +y / -y in the rack frame)
+    rack_1: [far_left, far_right, near_left]   # real: far_left + far_right; near_left added (3 tubes for the N7 task)
+    rack_2: [far_left, far_right, near_left, near_right]
+  lying:                            # [dish, axis yaw (tip -> cap) deg, centre offset along / across the axis m]: cap to +x
+    - [dish_4, 3.0, 0.005, 0.029]
+    - [dish_4, 3.0, 0.005, -0.029]

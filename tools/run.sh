@@ -26,7 +26,8 @@
 #   ./run.sh perception  the perception ROS 2 node (perception/node.py, pose image): /perception/perceive/<scene>
 #                       (std_srvs/Trigger) -> /perception/detections (vision_msgs/Detection3DArray) + /perception/scene
 #   ./run.sh perceive-sim [LAYOUT] [JITTER]  step 1 over ROS 2 only, NO MoveIt: sim (LAYOUT nominal | cup_only |
-#                       cup_on_plate | vials1|2|3 | vials_lying) + perception node + one /perception/perceive/<scene>
+#                       cup_on_plate | vials1|2|3 | vials_lying | a measured vials layout simulation/rig/scenes/<LAYOUT>.yaml,
+#                       e.g. 2_rack_extra_plate: perception scene from the file) + perception node + one /perception/perceive/<scene>
 #                       call -> output/perceive_sim/<LAYOUT>/perception/{perception.json,perceive.rrd,overlay_<cam>.png}
 #   ./run.sh seg-test   task 5 test (pose image): Grounded-SAM2 masks (objects.yaml prompts) on fixtures played on the camera
 #                       topics and grabbed over ROS 2 (default tools/fixtures/sim/seg_cap*, SEG_CAPTURES="DIR ..." others)
@@ -55,7 +56,8 @@
 #                       output/planner_perceive/<LAYOUT>/: planner.log, planner/{transcript,planner_summary}.json and
 #                       planner/skills/01_describe_scene/cap/{perception.json,perceive.rrd,overlay_<cam>.png}
 # Vials (left arm picks each tube from the rack, hands it to the right arm, which lays it in a free dish):
-#   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3; VIALS_JITTER=<seed>) + perception node + planning node,
+#   ./run.sh vials-sim [LAYOUT]  vials world (vials1 | vials2 | vials3 | simulation/rig/scenes/<LAYOUT>.yaml, e.g. 2_rack_extra_plate;
+#                       VIALS_JITTER=<seed>) + perception node + planning node,
 #                       running, idle, for `./run.sh vials-task`
 #   ./run.sh vials-task ARGS  execution/vial_task.py (ROS 2 client of the perception + planning nodes) against a running
 #                       vials-sim: --out /demo/DIR [--max-tubes N] [--plan-only]
@@ -87,8 +89,10 @@ SCENE=piperx_rig
 [[ "$MODE" == table-clean* || "$MODE" == seg-* || "$MODE" == planner* || "$MODE" == test-e2e || "$MODE" == test-full ]] && SCENE=piperx_table_clean
 [[ "$MODE" == vials* || "$MODE" == test-vials || "$MODE" == planning-smoke ]] && SCENE=piperx_vials
 [[ "$MODE" == pose-capture ]] && SCENE=piperx_${3:-table_clean}
-[[ "$MODE" == planner-perceive && "${2:-}" == vials* ]] && SCENE=piperx_vials
-[[ "$MODE" == perceive-sim ]] && { SCENE=piperx_table_clean; [[ "${2:-}" == vials* ]] && SCENE=piperx_vials; }
+# vials-world layouts: vials* + the measured ones in simulation/rig/scenes/<layout>.yaml (perception scene in the file)
+vials_layout() { [[ "${1:-}" == vials* || -f "simulation/rig/scenes/${1:-_}.yaml" ]]; }
+[[ "$MODE" == planner-perceive ]] && vials_layout "${2:-}" && SCENE=piperx_vials
+[[ "$MODE" == perceive-sim ]] && { SCENE=piperx_table_clean; vials_layout "${2:-}" && SCENE=piperx_vials; }
 IMAGE=gz-kura-mujoco:latest
 
 # Allow the container to talk to the (X)Wayland display
@@ -435,6 +439,7 @@ if [[ "$MODE" == table-clean || "$MODE" == test-e2e || "$MODE" == test-full || "
   if [[ "$MODE" == perceive-sim ]]; then   # step 1 over ROS 2 only (no MoveIt): sim + perception node + one perceive call
     L=${2:-}; [[ -n "$L" ]] || L=nominal
     PSCENE=table; [[ $GEN_SCENE == vials ]] && PSCENE=vials
+    [[ -f simulation/rig/scenes/$L.yaml ]] && PSCENE=$(sed -n 's/^perception_scene: *\([^ #]*\).*/\1/p' simulation/rig/scenes/$L.yaml)
     OUT=output/perceive_sim/$L${3:+_j$3}
     rm -rf $OUT && mkdir -p $OUT
     echo "== perceive-sim $L (sim scene $GEN_SCENE, perception scene $PSCENE) $(date +%T)"
