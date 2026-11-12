@@ -21,7 +21,11 @@ planner_configs:
 left_arm: &arm
   default_planner_config: RRTConnectkConfigDefault
   planner_configs: [RRTConnectkConfigDefault, RRTstarkConfigDefault]
-  longest_valid_segment_fraction: 0.005
+  # motion check step = fraction x the group's extent (sum of joint ranges, ~23 rad per arm): 0.005 (~0.12 rad) stepped
+  # over thin objects on straight segments, which ValidateSolution then rejected after time parameterisation
+  longest_valid_segment_fraction: 0.001
   enforce_constrained_state_space: false
 right_arm: *arm
-both_arms: *arm
+both_arms:              # twice the extent (12 joints): half the fraction, the same joint-space step
+  <<: *arm
+  longest_valid_segment_fraction: 0.0005
