@@ -238,7 +238,7 @@ if [[ "$MODE" == seg-capture ]]; then
   exit $?
 fi
 if [[ "$MODE" == perception ]]; then
-  exec docker run "${TTY[@]}" "${SEG_ARGS[@]}" -e AUTODEMO_RERUN -e POSE_CAMS $POSE_IMAGE python -m perception.node
+  exec docker run "${TTY[@]}" "${SEG_ARGS[@]}" -e AUTODEMO_RERUN -e POSE_CAMS -e POSE_PART $POSE_IMAGE python -m perception.node
 fi
 if [[ "$MODE" == seg-test ]]; then
   SCENE=piperx_table_clean
@@ -291,7 +291,7 @@ if [[ "$MODE" == pose-test ]]; then
   CAPS=(); RO=()
   saved_captures "${POSE_CAPTURES:-$(echo tools/fixtures/sim/grasp_cap* tools/fixtures/sim/pose_cap*)}"
   RC=0
-  timeout "${POSE_TEST_TIMEOUT:-3600}" docker run "${SEG_ARGS[@]}" "${RO[@]}" $POSE_IMAGE \
+  timeout "${POSE_TEST_TIMEOUT:-3600}" docker run "${SEG_ARGS[@]}" "${RO[@]}" -e POSE_PART $POSE_IMAGE \
     python -m tools.tests.pose_gt_test --captures "${CAPS[@]}" --names $(for c in ${POSE_CAPTURES:-$(echo tools/fixtures/sim/grasp_cap* tools/fixtures/sim/pose_cap*)}; do basename $c; done) \
     --out /demo/$OUT ${POSE_ARGS_EXTRA:-} || RC=$?
   exit $RC
@@ -356,7 +356,7 @@ if [[ "$MODE" == table-clean || "$MODE" == test-e2e || "$MODE" == test-full || "
   start_perception() {   # the perception ROS 2 node in the pose image
     docker rm -f $PERC >/dev/null 2>&1 || true
     docker image inspect $POSE_IMAGE >/dev/null 2>&1 || { echo "no image $POSE_IMAGE: ./run.sh pose-build (tokyo04)"; return 1; }
-    docker run -d --name $PERC "${PARGS[@]}" -e AUTODEMO_RERUN -e POSE_CAMS $POSE_IMAGE python -m perception.node >/dev/null
+    docker run -d --name $PERC "${PARGS[@]}" -e AUTODEMO_RERUN -e POSE_CAMS -e POSE_PART $POSE_IMAGE python -m perception.node >/dev/null
     # up = its services answer discovery (a ROS 2 client in the same container)
     docker exec $PERC python -m perception.node wait --timeout 300 >/dev/null 2>&1 && return 0
     docker logs $PERC 2>&1 | tail -20
