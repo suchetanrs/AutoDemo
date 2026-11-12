@@ -121,8 +121,8 @@ def segment_capture(seg, frames, out_dir, prompts, cams=None, instances=None, zo
 
 def segment_objects(seg, frames, out_dir, objects, specs, cams=None, zoom=False, parts=True):
     """segment_capture with everything taken from objects.yaml specs (perception/pose/estimator.load_specs): prompts,
-    instances, SigLIP descriptions, (zoom=True, real scene camera) the optional zoom crops, and (parts=True) the
-    `pose_part` prompts of the objects that have one."""
+    instances, SigLIP descriptions (+ the objects' `negatives` added to the verifier's scene negatives), (zoom=True, real
+    scene camera) the optional zoom crops, and (parts=True) the `pose_part` prompts of the objects that have one."""
     prompts = {o: list(specs[o]["prompt"]) for o in objects}
     inst = {o: int(specs[o]["instances"]) for o in objects if int(specs[o].get("instances", 1)) > 1}
     zm = [(o, specs[o]["zoom"]["around"], {k: v for k, v in specs[o]["zoom"].items() if k != "around"})
@@ -138,8 +138,11 @@ def segment_objects(seg, frames, out_dir, objects, specs, cams=None, zoom=False,
                   whole_descriptions={o + WHOLE: specs[o].get("description") or prompts[o][0] for o in objects},
                   whole_instances={o + WHOLE: n for o, n in inst.items()})
     old = getattr(seg, "descriptions", None)
+    old_neg = getattr(seg, "negatives", None)
     if old is not None:
         seg.descriptions = {**old, **{o: specs[o]["description"] for o in objects if specs[o].get("description")}}
+    if old_neg is not None:       # objects.yaml `negatives`: verifier texts of look-alikes that are no object of the call
+        seg.negatives = list(old_neg) + [t for o in objects for t in specs[o].get("negatives", []) if t not in old_neg]
     try:
         # zoom_instances needs an instance count for the zoomed object
         return segment_capture(seg, frames, out_dir, prompts, cams, instances=inst or None,
@@ -147,3 +150,5 @@ def segment_objects(seg, frames, out_dir, objects, specs, cams=None, zoom=False,
     finally:
         if old is not None:
             seg.descriptions = old
+        if old_neg is not None:
+            seg.negatives = old_neg

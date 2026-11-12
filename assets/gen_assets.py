@@ -8,7 +8,7 @@
          screenshot 2026-11-02 22-24-46; may stand on the plate)
   vial   LabXprt 50 mL conical centrifuge tube, empty: body 29.15 mm, cap 34.79 x 17 mm, 119.5 mm with the cap
   rack   the real 2x2 tube rack from its STL (rack/centrifuge_vial_rack_v6.stl), 120 x 120 x 79 mm (static)
-  dish   beige moulded-paper tray, 150 x 150 x 25 mm (static)
+  dish   beige moulded-paper tray, 150 x 150 x 25 mm, with a thin yellow paper base on its floor (static)
   tray   black tray, 350 x 450 mm, 25 mm side walls (static)
 
 Every dimension, mass and colour comes from assets/specs.yaml (the single source: real objects; the rack's
@@ -310,8 +310,9 @@ def make_vial():
                 body_length=z_cap, cap_radius=r_c, cap_height=h_cap, cone_length=h_cone, tip_radius=r_tip,
                 cone_half_angle_deg=round(math.degrees(math.atan((r_b - r_tip) / h_cone)), 2), cap_mass=v["cap_mass"],
                 self_standing=False, source="assets/specs.yaml (LabXprt 50 mL product drawing)",
-                material="clear polypropylene body, blue screw cap, empty",
-                visuals=[dict(mesh="vial_body.obj", colour_rgb=list(v["colour_body"]), transparency=v["body_transparency"]),
+                material="polypropylene body wrapped in off-white paper tape (opaque), blue screw cap, empty",
+                visuals=[dict(mesh="vial_body.obj", colour_rgb=list(v["colour_body"]),
+                              **({"transparency": v["body_transparency"]} if v.get("body_transparency") else {})),
                          dict(mesh="vial_cap.obj", colour_rgb=list(v["colour_cap"]))])
     return visual, pieces, meta, {"vial_body.obj": body, "vial_cap.obj": cap}, (com, I)
 
@@ -420,7 +421,10 @@ def make_rack():
 
 
 def make_dish():
-    """Beige moulded-paper tray (specs.yaml "dish"): rounded square, walls sloping out from the bottom to the rim."""
+    """Beige moulded-paper tray (specs.yaml "dish"): rounded square, walls sloping out from the bottom to the rim, and the
+    yellow paper base (specs.yaml dish.base) lying centred on its floor: its own visual mesh + colour (`visuals`) and a
+    collision piece, so a tube on the dish rests on the base. model.json `floor` = top of what a tube rests on (paper
+    floor + base); `paper_floor` = the floor alone."""
     v = SPEC["dish"]
     S, H, t, tf, rc = v["size"], v["height"], v["wall"], v["floor"], v["corner_radius"]
     flare = (S - v["bottom"]) / 2
@@ -432,11 +436,22 @@ def make_dish():
     ib = offset_rr(S / 2 - flare - t, S / 2 - flare - t, rc, -t, nc, ns)
     loops = [loop3(ob, 0.0), loop3(ot, H), loop3(it, H), loop3(ib, tf)]
     pieces = [prism(ob, 0.0, tf)] + segment_pieces(loops)
-    visual = trimesh.util.concatenate([loft(loops, closed=True), pieces[0]])
-    meta = dict(size=[S, S, H], floor=tf, wall=t, flare=round(flare, 5), bottom=v["bottom"],
-                inner_floor=[round(v["bottom"] - 2 * t, 5)] * 2, corner_radius=rc, lift_on_tray=v["lift_on_tray"],
-                source="assets/specs.yaml", material="beige moulded paper")
-    return visual, pieces, meta
+    shell = trimesh.util.concatenate([loft(loops, closed=True), pieces[0]])
+    b = v["base"]
+    base = prism(rounded_rect(b["size"] / 2, b["size"] / 2, b["corner_radius"], nc), tf, tf + b["thickness"])
+    pieces.append(base)
+    visual = trimesh.util.concatenate([shell, base])
+    meta = dict(size=[S, S, H], floor=round(tf + b["thickness"], 5), paper_floor=tf, wall=t, flare=round(flare, 5),
+                bottom=v["bottom"], inner_floor=[round(v["bottom"] - 2 * t, 5)] * 2, corner_radius=rc,
+                lift_on_tray=v["lift_on_tray"],
+                base=dict(size=b["size"], thickness=b["thickness"], corner_radius=b["corner_radius"], top=round(tf + b["thickness"], 5),
+                          colour_rgb=list(b["colour"]), note="yellow paper insert, centred, square to the dish"),
+                source="assets/specs.yaml", material="beige moulded paper, yellow paper base",
+                visuals=[dict(mesh="dish_shell.obj", colour_rgb=list(v["colour"])),
+                         dict(mesh="dish_base.obj", colour_rgb=list(b["colour"]))])
+    base_visual = base.copy()                # a thin slab: per-face vertices, so its (smooth) vertex normals are the face
+    base_visual.unmerge_vertices()           # normals (shared ones tilt the top ~45 deg and the sim renders it dark)
+    return visual, pieces, meta, {"dish_shell.obj": shell, "dish_base.obj": base_visual}
 
 
 def make_tray():

@@ -36,7 +36,8 @@ cup:    # red plastic (party) cup, task S (screenshot 2026-11-02 22-24-46; may s
   colour: [0.78, 0.07, 0.09]
 
 # --- vial-scene objects as they are on the real rig
-vial:   # LabXprt 50 mL centrifuge tube, empty, clear PP body, blue screw cap, CONICAL bottom (stands only in the rack)
+vial:   # LabXprt 50 mL centrifuge tube, empty, PP body wrapped in off-white paper tape (2026-11-12), blue screw cap,
+        # CONICAL bottom (stands only in the rack)
   length: 0.1195          # tip to cap top (drawing "total length with cap")
   length_no_cap: 0.11634  # tip to the tube rim (drawing)
   body_od: 0.02915        # drawing
@@ -50,8 +51,11 @@ vial:   # LabXprt 50 mL centrifuge tube, empty, clear PP body, blue screw cap, C
   tip_diameter: 0.006
   mass: 0.0125            # empty tube + cap (user: ~12-13 g; listing 330 g per 10 with packaging)
   cap_mass: 0.0035        # of the 12.5 g (user: "a few g")
-  colour_body: [0.85, 0.88, 0.90]
-  body_transparency: 0.6
+  # body: off-white paper tape, opaque (T1 taped captures 2026-11-12, logs/taped_survey: tape / table = 1.09, 1.10, 1.04
+  # (scene cam, 3 lying tubes) and 1.02, 1.03, 1.03 (right wrist cam, tray_r3 vial masks), mean x the lightbox floor
+  # (0.86, 0.83, 0.76); the tape reads like the dish rims). Was clear PP: [0.85, 0.88, 0.90] at transparency 0.6.
+  colour_body: [0.91, 0.89, 0.79]
+  body_transparency: 0.0  # opaque (taped); > 0 makes the sim body see-through
   colour_cap: [0.06, 0.18, 0.80]
 
 rack:   # 3D-printed 2x2 centrifuge-tube rack: the exact STL (mm, origin at a bottom corner + 6 mm, z up)
@@ -62,7 +66,7 @@ rack:   # 3D-printed 2x2 centrifuge-tube rack: the exact STL (mm, origin at a bo
   mass: 0.30              # estimate (printed, ~885 cm^3 solid); static in sim
   colour: [0.93, 0.88, 0.36]   # pale yellow (real captures: R ~ G, B ~ 0.65 R relative to the table)
 
-dish:   # beige moulded-paper tray, one tube each (3 of them)
+dish:   # beige moulded-paper tray with a yellow paper base inside, one tube each (3 of them)
   size: 0.150             # outer, at the rim (square)
   height: 0.025           # bottom to rim ("2.5 cm deep")
   bottom: 0.128           # outer, at the bottom (assumed: walls ~24 deg from vertical, like the real moulded trays)
@@ -72,6 +76,13 @@ dish:   # beige moulded-paper tray, one tube each (3 of them)
   mass: 0.012             # estimate; static in sim
   colour: [0.90, 0.87, 0.78]   # off-white / cream (real: ~1.04 x the table, slightly warm)
   lift_on_tray: 0.005     # real: a dish's bottom is 5 mm above the black tray's floor (user). Sim: static at that height.
+  base:   # yellow paper insert lying on the dish floor (added 2026-11-12 so tubes on the dish stand out), centred, square
+    size: 0.108           # T1 wrist views (logs/taped_survey/tray_r1..3, cam_305g_b, depth -> world, yellow pixels, min-area
+                          # rectangle): unoccluded dish 104 x 106, 103 x 108, 110 x 118 mm; scene cam ~114 mm (rough)
+    thickness: 0.001      # paper: not visible in depth (rim - base top 21.6-24.3 mm vs 23 mm for the bare floor); assumed 1 mm
+    corner_radius: 0.002  # cut sheet (square corners)
+    colour: [0.99, 0.96, 0.66]   # pale yellow: base / table = 1.19, 1.19, 0.82 (scene cam) and 1.15, 1.15, 0.97 (wrist), mean x the
+                                 # lightbox floor (0.86, 0.83, 0.76); laid square to the dish (real sheets sit up to ~10 deg off)
 
 tray:   # black serving tray
   size: [0.35, 0.45]      # outer, x (depth, toward the far wall) x y (across the rig)

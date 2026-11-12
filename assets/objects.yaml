@@ -3,6 +3,8 @@
 # The estimator code has no object names; everything object-specific is in this file or in model.json.
 #   model      model dir (default: the key)
 #   prompt     Grounding DINO phrases (segmenter); description: SigLIP verifier text (default: the first phrase)
+#   negatives  optional SigLIP texts of look-alikes the phrases also box (added to the verifier's scene negatives while
+#              the object is in the call: a candidate a negative wins is dropped)
 #   instances  max number of copies in a scene (masks <key>_1..N; default 1 -> mask <key>)
 #   symmetry   none | z_continuous | {z_discrete: N}  (about the mesh z axis; the estimate is canonicalised:
 #              continuous -> mesh x as close to world x as possible, discrete -> yaw folded into (-180/N, 180/N])
@@ -42,21 +44,22 @@ objects:
     symmetry: {z_discrete: 2}
     role: container
   vial:
-    prompt: ["plastic centrifuge tube with blue cap"]
-    description: a clear plastic centrifuge tube with a blue screw cap
+    prompt: ["white centrifuge tube with blue cap"]          # the real tubes are wrapped in off-white paper tape (2026-11-12)
+    description: an off-white taped centrifuge tube with a blue screw cap
     instances: 3
     symmetry: z_continuous
     grasps: grasps/piperx_antipodal.npz
     zoom: {around: rack, pad: [0.5, 1.0, 0.5, 0.2], scale: 4.0}
     pose_part: {mesh: vial_cap.obj, prompt: ["blue cap"], description: a blue screw cap}
   rack:
-    prompt: ["yellow foam rack"]
-    description: a yellow foam tube rack
+    prompt: ["yellow foam block"]                             # not "rack": the dishes' yellow bases also read as a rack
+    description: a solid yellow foam cube with round holes
     symmetry: {z_discrete: 4}
     role: holder
   dish:
-    prompt: ["square paper dish"]
-    description: a square beige paper dish
+    prompt: ["square paper dish with yellow base", "square paper dish"]   # 2nd phrase: dishes whose base reads dull (sim)
+    description: a white paper dish with a yellow paper sheet inside
+    negatives: ["a printed sheet of black square markers", "a plain yellow paper square"]   # desk AprilTag sheets; a base alone
     instances: 3
     symmetry: {z_discrete: 4}
     zoom: {around: tray, pad: [0.05, 0.05, 0.05, 0.05], scale: 2.0}

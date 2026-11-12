@@ -3,16 +3,16 @@
  "generator": "assets/gen_assets.py",
  "frame": "origin at the centre of the bottom face, z up, metres",
  "mass": 0.012,
- "density_effective": 136.5,
+ "density_effective": 120.52,
  "com": [
+  0.0,
   -0.0,
-  -0.0,
-  0.008573
+  0.007862
  ],
  "inertia": {
-  "ixx": 2.89158e-05,
-  "iyy": 2.89158e-05,
-  "izz": 5.63084e-05,
+  "ixx": 2.69405e-05,
+  "iyy": 2.69405e-05,
+  "izz": 5.24444e-05,
   "ixy": 0.0,
   "ixz": 0.0,
   "iyz": 0.0
@@ -67,14 +67,16 @@
   "collision/dish_c29.obj",
   "collision/dish_c30.obj",
   "collision/dish_c31.obj",
-  "collision/dish_c32.obj"
+  "collision/dish_c32.obj",
+  "collision/dish_c33.obj"
  ],
  "size": [
   0.15,
   0.15,
   0.025
  ],
- "floor": 0.002,
+ "floor": 0.003,
+ "paper_floor": 0.002,
  "wall": 0.002,
  "flare": 0.011,
  "bottom": 0.128,
@@ -84,6 +86,36 @@
  ],
  "corner_radius": 0.02,
  "lift_on_tray": 0.005,
+ "base": {
+  "size": 0.108,
+  "thickness": 0.001,
+  "corner_radius": 0.002,
+  "top": 0.003,
+  "colour_rgb": [
+   0.99,
+   0.96,
+   0.66
+  ],
+  "note": "yellow paper insert, centred, square to the dish"
+ },
  "source": "assets/specs.yaml",
- "material": "beige moulded paper"
+ "material": "beige moulded paper, yellow paper base",
+ "visuals": [
+  {
+   "mesh": "dish_shell.obj",
+   "colour_rgb": [
+    0.9,
+    0.87,
+    0.78
+   ]
+  },
+  {
+   "mesh": "dish_base.obj",
+   "colour_rgb": [
+    0.99,
+    0.96,
+    0.66
+   ]
+  }
+ ]
 }
