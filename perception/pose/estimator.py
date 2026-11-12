@@ -527,12 +527,13 @@ def part_candidates(T_part, pmdl, part, symmetry):
     return out
 
 
-def merge_part_masks(vm_cam, pm_cam, obj, specs):
+def merge_part_masks(vm_cam, pm_cam, obj, specs, raw_cam=None):
     """One camera's masks for the full-mesh mask check of an object posed from its part: each part mask is united with
     the object's instance masks it lies in or that lie in it (overlap >= half the smaller mask: the segmenter can return
     one copy twice, whole and part only, and the check would match a pose to the part-only mask), else with the one it
     touches; a part mask touching none is not used (a part alone cannot judge the whole object's silhouette: it favours
-    poses seen end-on); other objects' masks lose the part's pixels."""
+    poses seen end-on); other objects' masks lose the part's pixels. Overlaps are measured on raw_cam (the masks before
+    `exclusive`, which hands a whole-copy mask's part pixels to the smaller part-only mask, so the two no longer overlap)."""
     out = dict(vm_cam)
     for pk, p in pm_cam.items():
         if key_class(pk, specs) != obj:
@@ -540,8 +541,9 @@ def merge_part_masks(vm_cam, pm_cam, obj, specs):
         for k in list(out):
             if key_class(k, specs) != obj:
                 out[k] = out[k] & ~p
-        mine = sorted(((int(out[k].sum()), k) for k in out if key_class(k, specs) == obj), reverse=True)
-        same = [k for a, k in mine if (out[k] & p).sum() >= 0.5 * min(a, int(p.sum()))]
+        raw = raw_cam or {}
+        mine = sorted(((int(raw.get(k, out[k]).sum()), k) for k in out if key_class(k, specs) == obj), reverse=True)
+        same = [k for a, k in mine if (raw.get(k, out[k]) & p).sum() >= 0.5 * min(a, int(p.sum()))]
         if not same:
             pd = ndimage.binary_dilation(p, iterations=2)
             touch = sorted(((int((out[k] & pd).sum()), k) for _, k in mine), reverse=True)
@@ -654,7 +656,8 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
     views = [View(frames, c) for c in (cams or rgbd.capture_cams(frames))]
     vmap = {v.name: v for v in views}
     t_views = time.time() - t0
-    vm = {v.name: exclusive({k: v.mask(m) for k, m in load_masks(masks, v.name).items()}) for v in views}
+    raw = {v.name: {k: v.mask(m) for k, m in load_masks(masks, v.name).items()} for v in views}
+    vm = {c: exclusive(ms) for c, ms in raw.items()}
     pm = {v.name: exclusive({k: v.mask(m) for k, m in load_masks(masks, os.path.join(v.name, "part")).items()})
           for v in views} if PART_ENABLED else {v.name: {} for v in views}
     be = foundationpose()
@@ -670,7 +673,7 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
             part = None                                # part not segmented anywhere: the full mesh path
         # with a part: the part path AND the object's normal (full mesh) path, then merge_paths
         part0, runs = part, {}
-        mvm_p = {c: merge_part_masks(vm[c], pm[c], obj, specs) for c in vm} if part0 else vm
+        mvm_p = {c: merge_part_masks(vm[c], pm[c], obj, specs, raw[c]) for c in vm} if part0 else vm
         for part in ([part0, None] if part0 else [None]):
             # rmdl / rvm: the mesh registered, polished and depth-scored and its masks (the part's, or the object's own)
             rmdl, rvm = (mesh(sp["model"], part["mesh"]), pm) if part else (mdl, vm)
