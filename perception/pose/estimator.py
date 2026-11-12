@@ -24,8 +24,8 @@ perception/config.yaml pose_part.enabled, default on; $POSE_PART=0 off): steps 1
 every part hypothesis is expanded into the object poses the part cannot tell apart (part_candidates: turns about the
 part axis, end-over-end flip, part x / y as the axis, all about the part centre), each one scored with the FULL mesh by
 the mask check against the object's masks united with the part masks; the best is kept (below the mask threshold, or
-no checked view with the object's own mask and a full-mesh depth consistency < POSE_MIN_SCORE, i.e. the turn / flip
-unsettled: rejected), then refined by the ICP of the full mesh on the object's cloud if the mask check agrees at least as well
+a full-mesh depth consistency < POSE_MIN_SCORE, i.e. unsettled: rejected), then refined by the ICP of the full mesh on
+the object's cloud if the mask check agrees at least as well
 and the part stays within pose_part.refine_tol_m / refine_tol_deg. The object's normal (full mesh) path runs too and
 challenges each part-path instance by mask IoU (merge_paths); no part masks for an object -> only the normal path.
 Never reads <capture>/gt/ or any sim object pose.
@@ -560,7 +560,8 @@ def merge_part_masks(vm_cam, pm_cam, obj, specs, raw_cam=None):
 
 def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, mask_min):
     """Object pose from a polished part pose: the best of part_candidates by the full-mesh mask check against the merged
-    masks: of the candidates above the mask threshold, those within pose_part.iou_tie of the best mask IoU (IoU, not the
+    masks: of the candidates above the mask threshold (those with a full-mesh depth consistency >= POSE_MIN_SCORE if
+    any), those within pose_part.iou_tie of the best mask IoU (IoU, not the
     score: a candidate buried in the support is mostly hidden, and its small visible silhouette keeps a high precision;
     the IoU is coarse where instance masks are missing or mismatched across views), the best by full-mesh depth
     consistency, then the full-mesh ICP on the object's cloud, kept only if
@@ -571,14 +572,14 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
         mc = mask_check.check(T, mdl, views, mvm, obj, specs, glctx, key_class)
         q = depth_consistency(T, mdl, views)[0]
         cs.append((mc["score"] is None or mc["score"] >= mask_min, mc["iou"] if mc["iou"] is not None else -1.0, q, i, T, mc))
-    ok = [c for c in cs if c[0]] or cs
+    ok = [c for c in cs if c[0] and c[2] >= MIN_SCORE] or [c for c in cs if c[0]] or cs
     top = max(c[1] for c in ok)
     _, _, kq, i, T, mc = max((c for c in ok if c[1] >= top - PART_IOU_TIE), key=lambda c: (c[2], c[1]))
-    # the turn / flip is settled by a view where the object's own mask (not just its part's) was checked; with no such
-    # view (object not segmented anywhere) only by the full mesh's depth consistency (>= POSE_MIN_SCORE)
+    # settled only if the full mesh's depth agrees (>= POSE_MIN_SCORE): a part registered off its object (floating above
+    # it) can still pass the mask check with a turned candidate whose silhouette lies on other copies' masks
     seen = any(r["checked"] and r["key"] in vm.get(cam, {}) for cam, r in mc["views"].items())
     info = dict(T_part=Tp.round(5).tolist(), candidate=i, mask_score=mc["score"], mask_iou=mc["iou"], consistency=round(kq, 4),
-                refined=False, object_mask_seen=seen, settled=seen or kq >= MIN_SCORE)
+                refined=False, object_mask_seen=seen, settled=kq >= MIN_SCORE)
     if not info["settled"] or (mc["score"] is not None and mc["score"] < mask_min):
         return T, mc, info
     Tr, st, used = polish(T, mdl, views, vm, obj, specs)
