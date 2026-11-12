@@ -531,9 +531,9 @@ def merge_part_masks(vm_cam, pm_cam, obj, specs):
     """One camera's masks for the full-mesh mask check of an object posed from its part: each part mask is united with
     the object's instance masks it lies in or that lie in it (overlap >= half the smaller mask: the segmenter can return
     one copy twice, whole and part only, and the check would match a pose to the part-only mask), else with the one it
-    touches; an untouched part mask becomes an extra instance mask; other objects' masks lose the part's pixels."""
+    touches; a part mask touching none is not used (a part alone cannot judge the whole object's silhouette: it favours
+    poses seen end-on); other objects' masks lose the part's pixels."""
     out = dict(vm_cam)
-    n = 0
     for pk, p in pm_cam.items():
         if key_class(pk, specs) != obj:
             continue
@@ -551,9 +551,6 @@ def merge_part_masks(vm_cam, pm_cam, obj, specs):
             for k in same:
                 u |= out.pop(k)
             out[same[0]] = u
-        else:
-            n += 1
-            out[f"{obj}_{900 + n}"] = p
     return out
 
 
@@ -596,9 +593,10 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
 
 def merge_paths(part_run, full_run, mdl, pmdl, views, mvm, obj, specs, glctx, n_inst):
     """Instances of an object with a part from both paths: each part-path instance, unless the full-mesh path posed the
-    same copy (object centres, or part centres, within max(2 cm, diameter / 4)) with a mask IoU (full mesh vs the merged masks) higher by
-    more than pose_part.refine_iou_drop (a short part's axis can be off where the whole object is plainly visible); then
-    full-path instances no part-path instance explains, up to `instances`. -> (kept, cands, number from the full path)."""
+    same copy (object centres, or part centres, within max(2 cm, diameter / 4); nearest pairs first) with a mask IoU
+    (full mesh vs the merged masks) higher by more than pose_part.refine_iou_drop (a short part's axis can be off where
+    the whole object is plainly visible); unmatched part-path instances unless they duplicate a kept copy; then
+    full-path instances no kept one explains, up to `instances`. -> (kept, cands, number from the full path)."""
     (kp, cp), (kf, cf) = part_run, full_run
     d = max(0.02, 0.25 * mdl.diameter)
 
@@ -616,21 +614,27 @@ def merge_paths(part_run, full_run, mdl, pmdl, views, mvm, obj, specs, glctx, n_
         if "_iou_m" not in c:
             c["_iou_m"] = mask_check.check(c["T"], mdl, views, mvm, obj, specs, glctx, key_class)["iou"]
         return -1.0 if c["_iou_m"] is None else c["_iou_m"]
-    out, used, n_full = [], set(), 0
-    for c in kp:
-        near = [i for i, f in enumerate(kf) if i not in used and dist(f, c) < d]
-        if near:
-            i = min(near, key=lambda i: dist(kf[i], c))
-            used.add(i)
-            if iou(kf[i]) > (c["mask_iou"] if c["mask_iou"] is not None else -1.0) + PART_REFINE_IOU:
-                print(f"[pose_part] {obj}: full-mesh pose kept over the part's (mask iou {iou(kf[i]):.3f} vs "
-                      f"{c['mask_iou']})", flush=True)
-                out.append(kf[i])
-                n_full += 1
-                continue
-        out.append(c)
-    for i, f in enumerate(kf):
-        if i not in used and len(out) < n_inst and all(dist(f, c) >= d for c in out):
+    pairs = sorted((dist(f, c), i, j) for i, c in enumerate(kp) for j, f in enumerate(kf) if dist(f, c) < d)
+    match, used = {}, set()
+    for _, i, j in pairs:                         # nearest pairs first, one to one
+        if i not in match and j not in used:
+            match[i] = j
+            used.add(j)
+    out, n_full = [], 0
+    for i, c in sorted(match.items()):
+        f = kf[c]
+        if iou(f) > (kp[i]["mask_iou"] if kp[i]["mask_iou"] is not None else -1.0) + PART_REFINE_IOU:
+            print(f"[pose_part] {obj}: full-mesh pose kept over the part's (mask iou {iou(f):.3f} vs {kp[i]['mask_iou']})",
+                  flush=True)
+            out.append(f)
+            n_full += 1
+        else:
+            out.append(kp[i])
+    for i, c in enumerate(kp):                    # unmatched: kept unless it duplicates a kept copy
+        if i not in match and all(dist(o, c) >= d for o in out):
+            out.append(c)
+    for j, f in enumerate(kf):
+        if j not in used and len(out) < n_inst and all(dist(f, o) >= d for o in out):
             out.append(f)
             n_full += 1
     return out, cp + cf, n_full
