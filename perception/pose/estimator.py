@@ -23,8 +23,8 @@ perception/config.yaml pose_part.enabled / $POSE_PART=1): steps 1-3 run on the P
 <cam>/part/<key>[_i]_mask.png from the part prompt, its mesh = one visual mesh of the model dir, in the object frame);
 every part hypothesis is expanded into the object poses the part cannot tell apart (part_candidates: turns about the
 part axis, end-over-end flip, part x / y as the axis, all about the part centre), each one scored with the FULL mesh by
-the mask check against the object's masks united with the part masks; the best is kept (below the mask threshold:
-rejected), then refined by the ICP of the full mesh on the object's cloud if the mask check agrees at least as well
+the mask check against the object's masks united with the part masks; the best is kept (below the mask threshold, or
+no checked view with the object's own mask, i.e. the turn / flip unsettled: rejected), then refined by the ICP of the full mesh on the object's cloud if the mask check agrees at least as well
 and the part stays within pose_part.refine_tol_m / refine_tol_deg. The object's normal (full mesh) path runs too and
 challenges each part-path instance by mask IoU (merge_paths); no part masks for an object -> only the normal path.
 Never reads <capture>/gt/ or any sim object pose.
@@ -571,9 +571,11 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
         if best is None or k > best[0]:
             best = (k, i, T, mc)
     kq, i, T, mc = best[0][2], best[1], best[2], best[3]
+    # the turn / flip is settled only by a view where the object's own mask (not just its part's) was checked
+    seen = any(r["checked"] and r["key"] in vm.get(cam, {}) for cam, r in mc["views"].items())
     info = dict(T_part=Tp.round(5).tolist(), candidate=i, mask_score=mc["score"], mask_iou=mc["iou"], consistency=round(kq, 4),
-                refined=False)
-    if mc["score"] is not None and mc["score"] < mask_min:
+                refined=False, object_mask_seen=seen)
+    if not seen or (mc["score"] is not None and mc["score"] < mask_min):
         return T, mc, info
     Tr, st, used = polish(T, mdl, views, vm, obj, specs)
     c = pmdl.centre
@@ -592,9 +594,9 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
     return T, mc, info
 
 
-def merge_paths(part_run, full_run, mdl, views, mvm, obj, specs, glctx, n_inst):
+def merge_paths(part_run, full_run, mdl, pmdl, views, mvm, obj, specs, glctx, n_inst):
     """Instances of an object with a part from both paths: each part-path instance, unless the full-mesh path posed the
-    same copy (object centres within max(2 cm, diameter / 4)) with a mask IoU (full mesh vs the merged masks) higher by
+    same copy (object centres, or part centres, within max(2 cm, diameter / 4)) with a mask IoU (full mesh vs the merged masks) higher by
     more than pose_part.refine_iou_drop (a short part's axis can be off where the whole object is plainly visible); then
     full-path instances no part-path instance explains, up to `instances`. -> (kept, cands, number from the full path)."""
     (kp, cp), (kf, cf) = part_run, full_run
@@ -603,15 +605,22 @@ def merge_paths(part_run, full_run, mdl, views, mvm, obj, specs, glctx, n_inst):
     def ctr(c):
         return c["T"][:3, :3] @ mdl.centre + c["T"][:3, 3]
 
+    def pctr(c):          # where the part is (a part-path pose: the posed part; a full-path pose: its part)
+        T = c.get("Treg") if c.get("part") else c["T"]
+        return T[:3, :3] @ pmdl.centre + T[:3, 3]
+
+    def dist(f, c):
+        return min(np.linalg.norm(ctr(f) - ctr(c)), np.linalg.norm(pctr(f) - pctr(c)))
+
     def iou(c):
         if "_iou_m" not in c:
             c["_iou_m"] = mask_check.check(c["T"], mdl, views, mvm, obj, specs, glctx, key_class)["iou"]
         return -1.0 if c["_iou_m"] is None else c["_iou_m"]
     out, used, n_full = [], set(), 0
     for c in kp:
-        near = [i for i, f in enumerate(kf) if i not in used and np.linalg.norm(ctr(f) - ctr(c)) < d]
+        near = [i for i, f in enumerate(kf) if i not in used and dist(f, c) < d]
         if near:
-            i = min(near, key=lambda i: np.linalg.norm(ctr(kf[i]) - ctr(c)))
+            i = min(near, key=lambda i: dist(kf[i], c))
             used.add(i)
             if iou(kf[i]) > (c["mask_iou"] if c["mask_iou"] is not None else -1.0) + PART_REFINE_IOU:
                 print(f"[pose_part] {obj}: full-mesh pose kept over the part's (mask iou {iou(kf[i]):.3f} vs "
@@ -621,7 +630,7 @@ def merge_paths(part_run, full_run, mdl, views, mvm, obj, specs, glctx, n_inst):
                 continue
         out.append(c)
     for i, f in enumerate(kf):
-        if i not in used and len(out) < n_inst and all(np.linalg.norm(ctr(f) - ctr(c)) >= d for c in out):
+        if i not in used and len(out) < n_inst and all(dist(f, c) >= d for c in out):
             out.append(f)
             n_full += 1
     return out, cp + cf, n_full
@@ -692,7 +701,7 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                         To, mc, pinfo = pose_from_part(Tp, rmdl, mdl, part, sp, views, vm, mvm, obj, specs, be.glctx, mask_min)
                     else:
                         mc = mask_check.check(Tp, mdl, views, vm, obj, specs, be.glctx, key_class)
-                    mok = mc["score"] is None or mc["score"] >= mask_min
+                    mok = (mc["score"] is None or mc["score"] >= mask_min) and (pinfo is None or pinfo["object_mask_seen"])
                     mine.append(dict(T=To, Treg=Tp, T0=Tw, src=f"{cam}:{key}", backend_score=round(s, 4), consistency=round(q, 4),
                                      n_agree=n_agree, icp=st, used=used, own=round(float(own), 3), t_reg=round(t_reg, 3),
                                      t_icp=round(time.time() - t2, 3), mask_score=mc["score"], mask_iou=mc["iou"],
@@ -736,7 +745,7 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
             runs["part" if part else "full"] = (kept, cands)
         part = part0
         if part:
-            kept, cands, n_full = merge_paths(runs["part"], runs["full"], mdl, views, mvm_p, obj, specs, be.glctx, n_inst)
+            kept, cands, n_full = merge_paths(runs["part"], runs["full"], mdl, mesh(sp["model"], part["mesh"]), views, mvm_p, obj, specs, be.glctx, n_inst)
         kept.sort(key=lambda c: -c["consistency"])
         cands.sort(key=lambda c: (-c["consistency"], -c["n_agree"]))
         names = [obj] if n_inst == 1 else [f"{obj}_{i + 1}" for i in range(n_inst)]
