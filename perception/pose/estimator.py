@@ -24,7 +24,8 @@ perception/config.yaml pose_part.enabled / $POSE_PART=1): steps 1-3 run on the P
 every part hypothesis is expanded into the object poses the part cannot tell apart (part_candidates: turns about the
 part axis, end-over-end flip, part x / y as the axis, all about the part centre), each one scored with the FULL mesh by
 the mask check against the object's masks united with the part masks; the best is kept (below the mask threshold, or
-no checked view with the object's own mask, i.e. the turn / flip unsettled: rejected), then refined by the ICP of the full mesh on the object's cloud if the mask check agrees at least as well
+no checked view with the object's own mask and a full-mesh depth consistency < POSE_MIN_SCORE, i.e. the turn / flip
+unsettled: rejected), then refined by the ICP of the full mesh on the object's cloud if the mask check agrees at least as well
 and the part stays within pose_part.refine_tol_m / refine_tol_deg. The object's normal (full mesh) path runs too and
 challenges each part-path instance by mask IoU (merge_paths); no part masks for an object -> only the normal path.
 Never reads <capture>/gt/ or any sim object pose.
@@ -570,11 +571,12 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
         if best is None or k > best[0]:
             best = (k, i, T, mc)
     kq, i, T, mc = best[0][2], best[1], best[2], best[3]
-    # the turn / flip is settled only by a view where the object's own mask (not just its part's) was checked
+    # the turn / flip is settled by a view where the object's own mask (not just its part's) was checked; with no such
+    # view (object not segmented anywhere) only by the full mesh's depth consistency (>= POSE_MIN_SCORE)
     seen = any(r["checked"] and r["key"] in vm.get(cam, {}) for cam, r in mc["views"].items())
     info = dict(T_part=Tp.round(5).tolist(), candidate=i, mask_score=mc["score"], mask_iou=mc["iou"], consistency=round(kq, 4),
-                refined=False, object_mask_seen=seen)
-    if not seen or (mc["score"] is not None and mc["score"] < mask_min):
+                refined=False, object_mask_seen=seen, settled=seen or kq >= MIN_SCORE)
+    if not info["settled"] or (mc["score"] is not None and mc["score"] < mask_min):
         return T, mc, info
     Tr, st, used = polish(T, mdl, views, vm, obj, specs)
     c = pmdl.centre
@@ -708,7 +710,7 @@ def estimate_capture(frames, masks, objects, specs=None, cams=None, good=0.8):
                         To, mc, pinfo = pose_from_part(Tp, rmdl, mdl, part, sp, views, vm, mvm, obj, specs, be.glctx, mask_min)
                     else:
                         mc = mask_check.check(Tp, mdl, views, vm, obj, specs, be.glctx, key_class)
-                    mok = (mc["score"] is None or mc["score"] >= mask_min) and (pinfo is None or pinfo["object_mask_seen"])
+                    mok = (mc["score"] is None or mc["score"] >= mask_min) and (pinfo is None or pinfo["settled"])
                     mine.append(dict(T=To, Treg=Tp, T0=Tw, src=f"{cam}:{key}", backend_score=round(s, 4), consistency=round(q, 4),
                                      n_agree=n_agree, icp=st, used=used, own=round(float(own), 3), t_reg=round(t_reg, 3),
                                      t_icp=round(time.time() - t2, 3), mask_score=mc["score"], mask_iou=mc["iou"],
