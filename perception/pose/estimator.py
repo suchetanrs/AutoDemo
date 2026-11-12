@@ -19,7 +19,7 @@ Pipeline (estimate_capture, one capture = several calibrated RGB-D cameras + ins
   4. symmetry canonicalisation from the metadata (canonicalize): z_continuous -> mesh x closest to world x;
      z_discrete N -> yaw folded into (-180/N, 180/N]; none -> unchanged.
 Objects with an objects.yaml `pose_part` (an opaque part of an object whose rest breaks depth, e.g. a clear body; on when
-perception/config.yaml pose_part.enabled / $POSE_PART=1): steps 1-3 run on the PART (its own masks
+perception/config.yaml pose_part.enabled, default on; $POSE_PART=0 off): steps 1-3 run on the PART (its own masks
 <cam>/part/<key>[_i]_mask.png from the part prompt, its mesh = one visual mesh of the model dir, in the object frame);
 every part hypothesis is expanded into the object poses the part cannot tell apart (part_candidates: turns about the
 part axis, end-over-end flip, part x / y as the axis, all about the part centre), each one scored with the FULL mesh by
