@@ -65,6 +65,7 @@ PART_ENABLED = os.environ.get("POSE_PART", "1" if _PCFG.get("enabled") else "0")
 PART_REFINE_M = float(_PCFG.get("refine_tol_m", 0.03))
 PART_REFINE_DEG = float(_PCFG.get("refine_tol_deg", 30.0))
 PART_REFINE_IOU = float(_PCFG.get("refine_iou_drop", 0.05))
+PART_IOU_TIE = float(_PCFG.get("iou_tie", 0.1))
 
 
 # ---------------------------------------------------------------- config + meshes
@@ -559,18 +560,20 @@ def merge_part_masks(vm_cam, pm_cam, obj, specs, raw_cam=None):
 
 def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, mask_min):
     """Object pose from a polished part pose: the best of part_candidates by the full-mesh mask check against the merged
-    masks (above the threshold first, then IoU, then full-mesh depth consistency; IoU, not the score, ranks: a candidate
-    buried in the support is mostly hidden, and its small visible silhouette keeps a high precision), then the full-mesh ICP on the object's cloud, kept only if
+    masks: of the candidates above the mask threshold, those within pose_part.iou_tie of the best mask IoU (IoU, not the
+    score: a candidate buried in the support is mostly hidden, and its small visible silhouette keeps a high precision;
+    the IoU is coarse where instance masks are missing or mismatched across views), the best by full-mesh depth
+    consistency, then the full-mesh ICP on the object's cloud, kept only if
     the part stays within the pose_part refine tolerances, the mask score stays above the threshold and the mask IoU
     drops by at most pose_part.refine_iou_drop (2D masks are coarser than the depth ICP at the mm level). -> (T, mask check, info)."""
-    best = None
+    cs = []
     for i, T in enumerate(part_candidates(Tp, pmdl, part, sp["symmetry"])):
         mc = mask_check.check(T, mdl, views, mvm, obj, specs, glctx, key_class)
         q = depth_consistency(T, mdl, views)[0]
-        k = (mc["score"] is None or mc["score"] >= mask_min, mc["iou"] if mc["iou"] is not None else -1.0, q)
-        if best is None or k > best[0]:
-            best = (k, i, T, mc)
-    kq, i, T, mc = best[0][2], best[1], best[2], best[3]
+        cs.append((mc["score"] is None or mc["score"] >= mask_min, mc["iou"] if mc["iou"] is not None else -1.0, q, i, T, mc))
+    ok = [c for c in cs if c[0]] or cs
+    top = max(c[1] for c in ok)
+    _, _, kq, i, T, mc = max((c for c in ok if c[1] >= top - PART_IOU_TIE), key=lambda c: (c[2], c[1]))
     # the turn / flip is settled by a view where the object's own mask (not just its part's) was checked; with no such
     # view (object not segmented anywhere) only by the full mesh's depth consistency (>= POSE_MIN_SCORE)
     seen = any(r["checked"] and r["key"] in vm.get(cam, {}) for cam, r in mc["views"].items())
@@ -597,9 +600,9 @@ def pose_from_part(Tp, pmdl, mdl, part, sp, views, vm, mvm, obj, specs, glctx, m
 
 def merge_paths(part_run, full_run, mdl, pmdl, views, mvm, obj, specs, glctx, n_inst):
     """Instances of an object with a part from both paths: each part-path instance, unless the full-mesh path posed the
-    same copy (object centres, or part centres, within max(2 cm, diameter / 4); nearest pairs first) with a mask IoU
-    (full mesh vs the merged masks) higher by more than pose_part.refine_iou_drop (a short part's axis can be off where
-    the whole object is plainly visible); unmatched part-path instances unless they duplicate a kept copy; then
+    same copy (object centres, or part centres, within max(2 cm, diameter / 4); nearest pairs first) with a better mask
+    IoU (full mesh vs the merged masks; higher by more than pose_part.iou_tie, or within it and a higher full-mesh depth
+    consistency: a short part's axis can be off where the whole object is plainly visible); unmatched part-path instances unless they duplicate a kept copy; then
     full-path instances no kept one explains, up to `instances`. -> (kept, cands, number from the full path)."""
     (kp, cp), (kf, cf) = part_run, full_run
     d = max(0.02, 0.25 * mdl.diameter)
@@ -626,10 +629,11 @@ def merge_paths(part_run, full_run, mdl, pmdl, views, mvm, obj, specs, glctx, n_
             used.add(j)
     out, n_full = [], 0
     for i, c in sorted(match.items()):
-        f = kf[c]
-        if iou(f) > (kp[i]["mask_iou"] if kp[i]["mask_iou"] is not None else -1.0) + PART_REFINE_IOU:
-            print(f"[pose_part] {obj}: full-mesh pose kept over the part's (mask iou {iou(f):.3f} vs {kp[i]['mask_iou']})",
-                  flush=True)
+        f, ip = kf[c], (kp[i]["mask_iou"] if kp[i]["mask_iou"] is not None else -1.0)
+        qp = depth_consistency(kp[i]["T"], mdl, views)[0]
+        if iou(f) > ip + PART_IOU_TIE or (iou(f) >= ip - PART_IOU_TIE and f["consistency"] > qp):
+            print(f"[pose_part] {obj}: full-mesh pose kept over the part's (mask iou {iou(f):.3f} vs {kp[i]['mask_iou']}, "
+                  f"consistency {f['consistency']:.3f} vs {qp:.3f})", flush=True)
             out.append(f)
             n_full += 1
         else:
