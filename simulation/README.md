@@ -67,7 +67,8 @@ the repo tree, and it is gone with the container. `SIM_KEEP_GENERATED=1 ./run.sh
 | `/joint_states` | sensor_msgs/JointState | both arms in one message (names as above), robot_state_publisher's input | - |
 
 Internal (sim only, not part of the rig interface): `/sim/joint_states` (all gz joints), `/piperx/joint_trajectory`
-(trajectory_msgs/JointTrajectory -> the controller), `/piperx/<arm>/trajectory_done` (std_msgs/Int32).
+(trajectory_msgs/JointTrajectory -> the controller), `/piperx/<arm>/trajectory_done`, `/piperx/<arm>/gripper_applied`
+(std_msgs/Int32: id of the last trajectory finished / gripper command applied).
 gz side only (never bridged, scorers / tests): `/piperx/state` (JSON, ECM truth), `/world/<world>/dynamic_pose/info`,
 segmentation cameras, `/<cam>/record_video` (MP4 of the scene camera, `system_tests/sim_test.py`).
 

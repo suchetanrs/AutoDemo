@@ -75,6 +75,7 @@ class Arm:
         self.grip_target = HOME_GRIP
         self.grip_goal, self.grip_speed = HOME_GRIP, 0.0      # <arm>_gripper command: grip_target slews to grip_goal
         self.grip_fmax = FINGER_FMAX
+        self.grip_meas = HOME_GRIP                            # measured opening (last step)
         self.tau_g = np.zeros(8)
         for j, q0 in zip(self.joints + self.fingers, list(self.sp) + [HOME_GRIP / 2, -HOME_GRIP / 2]):
             j.enable_position_check(ecm)
@@ -106,8 +107,10 @@ class PiperXRig:
         self.node.subscribe(JointTrajectory, "/piperx/joint_trajectory", self.on_traj)
         self.pub = self.node.advertise("/piperx/state", StringMsg)
         self.pub_done = {a: self.node.advertise(f"/piperx/{a}/trajectory_done", Int32) for a in pk.ARMS}
+        self.pub_grip = {a: self.node.advertise(f"/piperx/{a}/gripper_applied", Int32) for a in pk.ARMS}
         self.traj = {}                                   # arm -> {"t", "q", "t0", "id"}
         self.done_id = {a: -1 for a in pk.ARMS}
+        self.grip_id = {a: -1 for a in pk.ARMS}          # id of the last gripper command applied
         self.step = 0
         print(f"[piperx_rig] configured: arms {list(self.arms)}, {len(self.sensors)} camera sensors, "
               f"max joint vel {MAX_VEL} rad/s", flush=True)
@@ -146,8 +149,10 @@ class PiperXRig:
                 a = self.arms[arm]
                 a.grip_goal, a.grip_speed = float(np.clip(w, 0.0, 0.1)), max(0.0, v)
                 a.grip_fmax = float(np.clip(f, 0.0, FINGER_FMAX)) if f > 0 else FINGER_FMAX
-                if a.grip_speed == 0.0:
-                    a.grip_target = a.grip_goal
+                # a slow move starts from the measured opening (after a close stalled on an object the old target is
+                # far inside it: slewing from there held the jaws still for seconds)
+                a.grip_target = a.grip_goal if a.grip_speed == 0.0 else a.grip_meas
+                self.grip_id[arm] = tid
 
     def pre_update(self, info, ecm):
         if info.paused:
@@ -179,6 +184,7 @@ class PiperXRig:
             q = np.array([(j.position(ecm) or [0.0])[0] for j in a.joints])
             fq = [(j.position(ecm) or [0.0])[0] for j in a.fingers]
             fv = [(j.velocity(ecm) or [0.0])[0] for j in a.fingers]
+            a.grip_meas = fq[0] - fq[1]
             if self.step % GRAVITY_EVERY == 0:
                 a.tau_g = a.grav.torques(list(q) + fq)
             tau = np.clip(KP * (a.sp - q) + DAMPING * qd_sp + a.tau_g[:6], -TAU_MAX, TAU_MAX)
@@ -197,6 +203,7 @@ class PiperXRig:
             return
         for arm, pub in self.pub_done.items():
             pub.publish(Int32(data=self.done_id[arm]))
+            self.pub_grip[arm].publish(Int32(data=self.grip_id[arm]))
         st = {"t": info.sim_time.total_seconds(), "arms": {}, "cameras": {}}
         for n, a in self.arms.items():
             p = a.link6.world_pose(ecm)

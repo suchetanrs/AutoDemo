@@ -7,6 +7,8 @@
 - {ros_topic_name: /piperx/joint_trajectory, gz_topic_name: /piperx/joint_trajectory, ros_type_name: trajectory_msgs/msg/JointTrajectory, gz_type_name: gz.msgs.JointTrajectory, direction: ROS_TO_GZ}
 - {ros_topic_name: /piperx/left/trajectory_done, gz_topic_name: /piperx/left/trajectory_done, ros_type_name: std_msgs/msg/Int32, gz_type_name: gz.msgs.Int32, direction: GZ_TO_ROS}
 - {ros_topic_name: /piperx/right/trajectory_done, gz_topic_name: /piperx/right/trajectory_done, ros_type_name: std_msgs/msg/Int32, gz_type_name: gz.msgs.Int32, direction: GZ_TO_ROS}
+- {ros_topic_name: /piperx/left/gripper_applied, gz_topic_name: /piperx/left/gripper_applied, ros_type_name: std_msgs/msg/Int32, gz_type_name: gz.msgs.Int32, direction: GZ_TO_ROS}
+- {ros_topic_name: /piperx/right/gripper_applied, gz_topic_name: /piperx/right/gripper_applied, ros_type_name: std_msgs/msg/Int32, gz_type_name: gz.msgs.Int32, direction: GZ_TO_ROS}
 - {ros_topic_name: /table_clean/status, gz_topic_name: /table_clean/status, ros_type_name: std_msgs/msg/String, gz_type_name: gz.msgs.StringMsg, direction: ROS_TO_GZ}
 - {service_name: /world/@WORLD@/control, ros_type_name: ros_gz_interfaces/srv/ControlWorld, gz_req_type_name: gz.msgs.WorldControl, gz_rep_type_name: gz.msgs.Boolean}
 - {ros_topic_name: /cam_hal/cam_335lg/color/image_raw, gz_topic_name: /cam_hal/cam_335lg/color/image, ros_type_name: sensor_msgs/msg/Image, gz_type_name: gz.msgs.Image, direction: GZ_TO_ROS, lazy: true}

@@ -20,8 +20,9 @@ subscribed); the parameters left_gripper_speed / right_gripper_speed [m/s] (jaw 
 
 Behind it (simulation/ros/bridge.yaml): goals become ONE gz.msgs.JointTrajectory each on /piperx/joint_trajectory,
 played in-loop by simulation/rig/piperx_rig_system.py; a trajectory goal succeeds when the controller reports its id
-on /piperx/<arm>/trajectory_done; a cancel (or a newer goal) holds the arm where it is. Compressed images are encoded
-only while someone subscribes to them (the raw stream is subscribed, i.e. rendered, only then).
+on /piperx/<arm>/trajectory_done (a gripper goal is judged from when its id shows on /piperx/<arm>/gripper_applied);
+a cancel (or a newer goal) holds the arm where it is. Compressed images are encoded only while someone subscribes to
+them (the raw stream is subscribed, i.e. rendered, only then).
 
   python3 simulation/ros/sim_rig.py
 """
@@ -56,6 +57,7 @@ class SimRig(Node):
         self.lock = threading.Lock()
         self.js = {}                  # arm -> (stamp msg, q[6], qd[6], grip)
         self.done = {a: -1 for a in ARMS}
+        self.grip_ack = {a: -1 for a in ARMS}   # id of the last gripper command the controller applied
         self.ids = itertools.count(1)
         self.active = {}              # (arm, kind) -> goal id currently owning that arm / gripper
         self.pub_traj = self.create_publisher(JointTrajectory, "/piperx/joint_trajectory", 10)
@@ -65,6 +67,8 @@ class SimRig(Node):
         for a in ARMS:
             self.declare_parameter(f"{a}_gripper_speed", 0.0)
             self.create_subscription(Int32, f"/piperx/{a}/trajectory_done", lambda m, a=a: self.done.__setitem__(a, m.data),
+                                     10, callback_group=self.cbg)
+            self.create_subscription(Int32, f"/piperx/{a}/gripper_applied", lambda m, a=a: self.grip_ack.__setitem__(a, m.data),
                                      10, callback_group=self.cbg)
             ActionServer(self, FollowJointTrajectory, f"/{a}/arm_controller/follow_joint_trajectory",
                          execute_callback=lambda g, a=a: self.run_traj(a, g), goal_callback=lambda r, a=a: self.check_traj(a, r),
@@ -166,20 +170,31 @@ class SimRig(Node):
         v = max(0.0, float(self.get_parameter(f"{a}_gripper_speed").value))
         tid = next(self.ids)
         self.active[(a, "grip")] = tid
-        self.send([f"{a}_gripper"], [JointTrajectoryPoint(positions=[w], velocities=[v], effort=[f])])
+        self.send([f"{a}_gripper"], [JointTrajectoryPoint(positions=[w], velocities=[v], effort=[f])], tid)
         res = GripperCommand.Result()
+        # judge the jaws only from when the controller applied the command (the ros_gz bridge delays it by up to
+        # seconds of sim time; judged from the send, stalls were reported before the jaws had moved)
+        ts = self.now(a)[0]
+        while self.grip_ack[a] != tid:
+            if gh.is_cancel_requested:
+                gh.canceled()
+                return res
+            if self.active.get((a, "grip")) != tid or self.now(a)[0] - ts > GRIP_TIMEOUT_S:
+                gh.abort()
+                return res
+            time.sleep(0.005)
         t0, _, g = self.now(a)
-        last_move, g_ref = t0, g
+        best, last_gain = abs(g - w), t0
         while True:
             t, _, g = self.now(a)
             res.position = g
-            if abs(g - g_ref) > 2e-4:
-                last_move, g_ref = t, g
+            if abs(g - w) < best - 2e-4:                      # progress toward the goal (jitter on a contact is not)
+                best, last_gain = abs(g - w), t
             if abs(g - w) < GRIP_TOL:
                 res.reached_goal = True
                 break
             ramp = abs(w - g) / v if v > 0 else 0.0           # a slow close is still on its way, not stalled
-            if t - last_move > GRIP_STALL_S and t - t0 > ramp + GRIP_STALL_S:
+            if t - last_gain > GRIP_STALL_S and t - t0 > ramp + GRIP_STALL_S:
                 res.stalled = True                             # on an object (gripper_action_controller allow_stalling)
                 break
             if gh.is_cancel_requested:
